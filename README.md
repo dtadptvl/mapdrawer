@@ -45,7 +45,7 @@ While drag calibration is active:
    `Ctrl + Shift + Del to calibrate`
 3. Focus Dota 2 (in a match, demo hero, or lobby with the minimap visible) and press **`Ctrl + Shift + Delete`**.
 4. Drag a rectangle over the minimap's drawable area.
-5. Upon completion, a confirmation overlay appears inside the calibrated area for 4 seconds:
+5. Upon completion, a compact non-activating status bar stays visible **above** the calibrated minimap (without covering it) while Dota 2 is focused:
    ```
    Ctrl + Shift + Enter: Draw
    Ctrl + Shift + Del: Recalibrate
@@ -86,7 +86,7 @@ build\Release\mapdrawer_tests.exe
 
 ### Timing Tuning (`config.ini`)
 
-Stroke pacing defaults (`InitialSettleMs=24`, `CtrlSettleMs=6`, `PrePressSettleMs=6`, `PostPressSettleMs=5`, `MoveStepMs=2`, `MoveStepPx=11`, `CornerPauseMs=4`, `PostReleaseSettleMs=9`) are stored under `[Timing]` in `%LOCALAPPDATA%\Dota2MinimapDrawer\config.ini` and can be adjusted without recompiling if your frame rate or ping requires tighter or looser settles.
+Stroke pacing defaults (`Version=2`, `InitialSettleMs=80`, `CtrlSettleMs=16`, `PrePressSettleMs=12`, `PostPressSettleMs=12`, `MoveStepMs=6`, `MoveStepPx=2.2`, `CornerPauseMs=10`, `PostReleaseSettleMs=18`, `FinalSettleMs=12`) are stored under `[Timing]` in `%LOCALAPPDATA%\Dota2MinimapDrawer\config.ini` and tuned for 60+ FPS VSync frame registration. You can adjust them without recompiling if needed.
 
 ## Measured Performance & Verification Scope
 
@@ -97,7 +97,7 @@ Verified on Windows 10/11 (MSVC 19.44 x64 Release `/O1 /Os /GL /MT`):
 | Portable executable size (`MapDrawer.exe`) | **367,616 bytes (0.35 MB)** |
 | Idle memory (`WorkingSet64` / `PrivateMemorySize64`) | **0.14 MB / 2.17 MB** |
 | Idle CPU usage (3s window) | **0%** |
-| Overlay creation & render latency | **1.80 ms** (hint) / **4.55 ms** (input + preview) |
+| Overlay creation & render latency | **1.10 ms** (hint) / **2.36 ms** (input + preview) |
 | Unit & layout test suite (`mapdrawer_tests.exe`) | **All assertions passed** |
 
 Sample optimized layout outputs for a `260x256 px` (1080p) calibrated minimap:

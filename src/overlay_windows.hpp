@@ -47,18 +47,18 @@ private:
     bool m_visible = false;
 };
 
-// Renders the non-activating post-calibration confirmation inside the selected minimap area.
+// Renders the non-activating persistent two-line status overlay above the calibrated minimap area.
 class ConfirmationOverlay {
 public:
     bool create(HINSTANCE hInst);
     void destroy();
-    void showInMinimap(const ScreenRect& calRect);
+    void showAboveMinimap(const ScreenRect& calRect, const ScreenRect& dotaBounds);
     void hide();
     bool isVisible() const;
 
 private:
     static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
-    void render(const ScreenRect& calRect);
+    void render(const ScreenRect& calRect, const ScreenRect& dotaBounds);
     HWND m_hwnd = nullptr;
     bool m_visible = false;
 };

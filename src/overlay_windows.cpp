@@ -224,6 +224,7 @@ void HintOverlay::render(const ScreenRect& bounds) {
     Gdiplus::StringFormat sf;
     sf.SetAlignment(Gdiplus::StringAlignmentCenter);
     sf.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+    sf.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
 
     Gdiplus::RectF rf(0.0f, 0.0f, static_cast<Gdiplus::REAL>(w), static_cast<Gdiplus::REAL>(h));
     g.DrawString(L"Ctrl + Shift + Del to calibrate", -1, &font, rf, &sf, &textBrush);
@@ -355,6 +356,7 @@ void CalibrationOverlay::render(const ScreenRect& dotaBounds, bool dragging, POI
     Gdiplus::StringFormat sf;
     sf.SetAlignment(Gdiplus::StringAlignmentCenter);
     sf.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+    sf.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
     g.DrawString(L"Drag to select minimap drawable area   |   Esc to cancel", -1, &banFont,
                  Gdiplus::RectF(static_cast<Gdiplus::REAL>(banX), static_cast<Gdiplus::REAL>(banY),
                                 static_cast<Gdiplus::REAL>(banW), static_cast<Gdiplus::REAL>(banH)),
@@ -383,9 +385,9 @@ void ConfirmationOverlay::destroy() {
     m_visible = false;
 }
 
-void ConfirmationOverlay::showInMinimap(const ScreenRect& calRect) {
-    if (!m_hwnd || !calRect.isValid(36)) return;
-    render(calRect);
+void ConfirmationOverlay::showAboveMinimap(const ScreenRect& calRect, const ScreenRect& dotaBounds) {
+    if (!m_hwnd || !calRect.isValid(36) || !dotaBounds.isValid(100)) return;
+    render(calRect, dotaBounds);
     showTopmostNoActivate(m_hwnd);
     m_visible = true;
 }
@@ -399,52 +401,50 @@ void ConfirmationOverlay::hide() {
 
 bool ConfirmationOverlay::isVisible() const { return m_visible; }
 
-void ConfirmationOverlay::render(const ScreenRect& calRect) {
-    const int w = calRect.width();
-    const int h = calRect.height();
+void ConfirmationOverlay::render(const ScreenRect& calRect, const ScreenRect& dotaBounds) {
+    const int maxAvailW = std::max(180, dotaBounds.width() - 16);
+    const int cardW = std::clamp(std::max(calRect.width(), 230), 210, std::min(280, maxAvailW));
+    const int cardH = 46;
+
+    // Position cleanly ABOVE the calibrated minimap (not overlapping it), clearing the HUD bezel
+    int cardX = calRect.left + (calRect.width() - cardW) / 2;
+    cardX = std::clamp(cardX, dotaBounds.left + 6, std::max(dotaBounds.left + 6, dotaBounds.right - cardW - 6));
+
+    int cardY = calRect.top - cardH - 14;
+    if (cardY < dotaBounds.top + 6) {
+        // Fallback below minimap if user placed calibration near top edge
+        cardY = std::min(dotaBounds.bottom - cardH - 6, calRect.bottom + 14);
+    }
+
     LayeredSurface surf;
-    if (!surf.init(w, h)) return;
+    if (!surf.init(cardW, cardH)) return;
 
     Gdiplus::Graphics g(surf.memDc);
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
 
-    // Subtle calibrated region frame strictly inside calRect
-    fillAndStrokeRounded(g, 1.0f, 1.0f, static_cast<Gdiplus::REAL>(w - 2), static_cast<Gdiplus::REAL>(h - 2), 6.0f,
-                         Gdiplus::Color(40, 14, 18, 24),
-                         Gdiplus::Color(235, 88, 224, 162), 2.0f);
+    fillAndStrokeRounded(g, 1.0f, 1.0f, static_cast<Gdiplus::REAL>(cardW - 2), static_cast<Gdiplus::REAL>(cardH - 2), 7.0f,
+                         Gdiplus::Color(205, 14, 18, 24),
+                         Gdiplus::Color(205, 212, 168, 67), 1.2f);
 
-    // Centered card containing strictly the two required lines
-    const int cardW = std::max(40, w - 16);
-    const int cardH = std::min(std::max(36, h - 16), 76);
-    const int cardX = (w - cardW) / 2;
-    const int cardY = (h - cardH) / 2;
-
-    fillAndStrokeRounded(g, static_cast<Gdiplus::REAL>(cardX), static_cast<Gdiplus::REAL>(cardY),
-                         static_cast<Gdiplus::REAL>(cardW), static_cast<Gdiplus::REAL>(cardH), 8.0f,
-                         Gdiplus::Color(225, 16, 20, 26),
-                         Gdiplus::Color(200, 212, 168, 67), 1.2f);
-
-    // Dynamically size text so both lines fit cleanly without clipping on 720p..4K
-    const Gdiplus::REAL fontSize = std::clamp(static_cast<Gdiplus::REAL>(cardW) / 18.5f, 9.0f, 13.5f);
+    const Gdiplus::REAL fontSize = std::clamp(static_cast<Gdiplus::REAL>(cardW) / 20.5f, 10.0f, 12.0f);
     Gdiplus::FontFamily ff(L"Segoe UI");
     Gdiplus::Font font(&ff, fontSize, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
     Gdiplus::SolidBrush lineBrush(Gdiplus::Color(255, 242, 246, 252));
     Gdiplus::StringFormat sf;
     sf.SetAlignment(Gdiplus::StringAlignmentCenter);
     sf.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+    sf.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
 
-    const Gdiplus::REAL halfH = static_cast<Gdiplus::REAL>(cardH) * 0.5f;
+    const Gdiplus::REAL halfH = static_cast<Gdiplus::REAL>(cardH - 6) * 0.5f;
     g.DrawString(L"Ctrl + Shift + Enter: Draw", -1, &font,
-                 Gdiplus::RectF(static_cast<Gdiplus::REAL>(cardX + 4), static_cast<Gdiplus::REAL>(cardY + 3),
-                                static_cast<Gdiplus::REAL>(cardW - 8), halfH - 2.0f),
+                 Gdiplus::RectF(4.0f, 3.0f, static_cast<Gdiplus::REAL>(cardW - 8), halfH),
                  &sf, &lineBrush);
     g.DrawString(L"Ctrl + Shift + Del: Recalibrate", -1, &font,
-                 Gdiplus::RectF(static_cast<Gdiplus::REAL>(cardX + 4), static_cast<Gdiplus::REAL>(cardY) + halfH - 1.0f,
-                                static_cast<Gdiplus::REAL>(cardW - 8), halfH - 2.0f),
+                 Gdiplus::RectF(4.0f, 3.0f + halfH, static_cast<Gdiplus::REAL>(cardW - 8), halfH),
                  &sf, &lineBrush);
 
-    surf.commit(m_hwnd, calRect.left, calRect.top);
+    surf.commit(m_hwnd, cardX, cardY);
 }
 
 // ---------------- InputOverlay ----------------

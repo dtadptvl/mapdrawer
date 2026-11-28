@@ -55,6 +55,7 @@ private:
     void uninstallMouseHook();
 
     void showStartupHintIfNeeded();
+    void updatePersistentStatusOverlay();
 
     HINSTANCE m_hInst = nullptr;
     HWND m_hwnd = nullptr;

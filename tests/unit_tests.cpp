@@ -324,7 +324,8 @@ void testConfigPersistenceAndOverlays() {
     CHECK(inputOv.isVisible());
     CHECK(GetForegroundWindow() == fgBefore);
 
-    confirmOv.showInMinimap(md::ScreenRect{15, 816, 275, 1072});
+    confirmOv.showAboveMinimap(md::ScreenRect{15, 816, 275, 1072},
+                               md::ScreenRect{0, 0, 1920, 1080});
     CHECK(confirmOv.isVisible());
     CHECK(GetForegroundWindow() == fgBefore);
 

@@ -96,16 +96,23 @@ AppConfig loadConfig() {
         }
     }
 
-    cfg.timing.initialSettleMs = std::clamp(getIniInt(L"Timing", L"InitialSettleMs", cfg.timing.initialSettleMs, path), 5, 200);
-    cfg.timing.ctrlSettleMs = std::clamp(getIniInt(L"Timing", L"CtrlSettleMs", cfg.timing.ctrlSettleMs, path), 1, 100);
-    cfg.timing.prePressSettleMs = std::clamp(getIniInt(L"Timing", L"PrePressSettleMs", cfg.timing.prePressSettleMs, path), 1, 100);
-    cfg.timing.postPressSettleMs = std::clamp(getIniInt(L"Timing", L"PostPressSettleMs", cfg.timing.postPressSettleMs, path), 1, 100);
-    cfg.timing.moveStepMs = std::clamp(getIniInt(L"Timing", L"MoveStepMs", cfg.timing.moveStepMs, path), 0, 50);
-    cfg.timing.moveStepPx = std::clamp(getIniDouble(L"Timing", L"MoveStepPx", cfg.timing.moveStepPx, path), 1.0, 60.0);
-    cfg.timing.cornerPauseMs = std::clamp(getIniInt(L"Timing", L"CornerPauseMs", cfg.timing.cornerPauseMs, path), 0, 50);
-    cfg.timing.postReleaseSettleMs = std::clamp(getIniInt(L"Timing", L"PostReleaseSettleMs", cfg.timing.postReleaseSettleMs, path), 2, 100);
-    cfg.timing.finalSettleMs = std::clamp(getIniInt(L"Timing", L"FinalSettleMs", cfg.timing.finalSettleMs, path), 1, 100);
-    cfg.timing.waitModifiersMs = std::clamp(getIniInt(L"Timing", L"WaitModifiersMs", cfg.timing.waitModifiersMs, path), 0, 500);
+    const int timingVersion = getIniInt(L"Timing", L"Version", 1, path);
+    if (timingVersion >= cfg.timing.version) {
+        cfg.timing.version = timingVersion;
+        cfg.timing.initialSettleMs = std::clamp(getIniInt(L"Timing", L"InitialSettleMs", cfg.timing.initialSettleMs, path), 5, 300);
+        cfg.timing.ctrlSettleMs = std::clamp(getIniInt(L"Timing", L"CtrlSettleMs", cfg.timing.ctrlSettleMs, path), 1, 150);
+        cfg.timing.prePressSettleMs = std::clamp(getIniInt(L"Timing", L"PrePressSettleMs", cfg.timing.prePressSettleMs, path), 1, 150);
+        cfg.timing.postPressSettleMs = std::clamp(getIniInt(L"Timing", L"PostPressSettleMs", cfg.timing.postPressSettleMs, path), 1, 150);
+        cfg.timing.moveStepMs = std::clamp(getIniInt(L"Timing", L"MoveStepMs", cfg.timing.moveStepMs, path), 0, 50);
+        cfg.timing.moveStepPx = std::clamp(getIniDouble(L"Timing", L"MoveStepPx", cfg.timing.moveStepPx, path), 1.0, 60.0);
+        cfg.timing.cornerPauseMs = std::clamp(getIniInt(L"Timing", L"CornerPauseMs", cfg.timing.cornerPauseMs, path), 0, 100);
+        cfg.timing.postReleaseSettleMs = std::clamp(getIniInt(L"Timing", L"PostReleaseSettleMs", cfg.timing.postReleaseSettleMs, path), 2, 150);
+        cfg.timing.finalSettleMs = std::clamp(getIniInt(L"Timing", L"FinalSettleMs", cfg.timing.finalSettleMs, path), 1, 150);
+        cfg.timing.waitModifiersMs = std::clamp(getIniInt(L"Timing", L"WaitModifiersMs", cfg.timing.waitModifiersMs, path), 0, 500);
+    } else if (cfg.calib.valid) {
+        // Migrate older faster timing profiles to reliable v2 defaults while preserving calibration.
+        saveConfig(cfg);
+    }
 
     return cfg;
 }
@@ -123,6 +130,7 @@ bool saveConfig(const AppConfig& cfg) {
     writeIniInt(L"Calibration", L"RefWidth", cfg.calib.refClientWidth, path);
     writeIniInt(L"Calibration", L"RefHeight", cfg.calib.refClientHeight, path);
 
+    writeIniInt(L"Timing", L"Version", cfg.timing.version, path);
     writeIniInt(L"Timing", L"InitialSettleMs", cfg.timing.initialSettleMs, path);
     writeIniInt(L"Timing", L"CtrlSettleMs", cfg.timing.ctrlSettleMs, path);
     writeIniInt(L"Timing", L"PrePressSettleMs", cfg.timing.prePressSettleMs, path);

@@ -28,7 +28,6 @@ constexpr int HOTKEY_DRAW = 1;
 constexpr int HOTKEY_CALIBRATE = 2;
 
 constexpr UINT_PTR TIMER_HINT_AUTOHIDE = 1;
-constexpr UINT_PTR TIMER_CONFIRM_AUTOHIDE = 2;
 constexpr UINT_PTR TIMER_INPUT_CARET = 3;
 constexpr UINT_PTR TIMER_HOOK_UNINSTALL = 4;
 
@@ -271,6 +270,26 @@ void Application::showStartupHintIfNeeded() {
     }
 }
 
+void Application::updatePersistentStatusOverlay() {
+    if (!m_dotaFocused || !m_cfg.calib.valid || m_calibrating || m_inputOpen ||
+        m_isDrawing.load(std::memory_order_relaxed)) {
+        m_confirmOverlay.hide();
+        return;
+    }
+    HWND fg = GetForegroundWindow();
+    if (!isDotaWindow(fg)) {
+        m_confirmOverlay.hide();
+        return;
+    }
+    ScreenRect dotaClient = getWindowClientScreenRect(fg);
+    ScreenRect calRect = resolveCalibratedRect(m_cfg.calib, dotaClient);
+    if (calRect.isValid(36)) {
+        m_confirmOverlay.showAboveMinimap(calRect, dotaClient);
+    } else {
+        m_confirmOverlay.hide();
+    }
+}
+
 void Application::handleForegroundChanged() {
     HWND fg = nullptr;
     bool dotaNow = isDotaForeground(&fg);
@@ -286,7 +305,6 @@ void Application::handleForegroundChanged() {
             closeInputDialog(false);
         }
         m_confirmOverlay.hide();
-        KillTimer(m_hwnd, TIMER_CONFIRM_AUTOHIDE);
         m_hintOverlay.hide();
         KillTimer(m_hwnd, TIMER_HINT_AUTOHIDE);
         trimWorkingSetWhenIdle();
@@ -296,10 +314,13 @@ void Application::handleForegroundChanged() {
     // Dota 2 is foreground
     if (!m_cfg.calib.valid && !m_calibrating) {
         KillTimer(m_hwnd, TIMER_HINT_AUTOHIDE);
+        m_confirmOverlay.hide();
         ScreenRect r = getWindowClientScreenRect(fg);
         if (r.isValid(200)) {
             m_hintOverlay.showCenteredIn(r);
         }
+    } else {
+        updatePersistentStatusOverlay();
     }
 }
 
@@ -318,14 +339,7 @@ void Application::handleDotaLocationChanged() {
     if (m_hintOverlay.isVisible() && !m_cfg.calib.valid) {
         m_hintOverlay.showCenteredIn(r);
     }
-    if (m_confirmOverlay.isVisible() && m_cfg.calib.valid) {
-        ScreenRect cal = resolveCalibratedRect(m_cfg.calib, r);
-        if (cal.isValid(36)) {
-            m_confirmOverlay.showInMinimap(cal);
-        } else {
-            m_confirmOverlay.hide();
-        }
-    }
+    updatePersistentStatusOverlay();
 }
 
 void Application::beginCalibration() {
@@ -338,7 +352,6 @@ void Application::beginCalibration() {
     m_hintOverlay.hide();
     KillTimer(m_hwnd, TIMER_HINT_AUTOHIDE);
     m_confirmOverlay.hide();
-    KillTimer(m_hwnd, TIMER_CONFIRM_AUTOHIDE);
 
     HWND fg = GetForegroundWindow();
     ScreenRect dotaRect = getWindowClientScreenRect(fg);
@@ -362,7 +375,7 @@ void Application::finishCalibration(bool accepted, POINT startPt, POINT endPt) {
     uninstallKeyboardHookIfIdle();
 
     if (!accepted || !isDotaForeground()) {
-        if (!m_cfg.calib.valid && m_dotaFocused) {
+        if (m_dotaFocused) {
             handleForegroundChanged();
         }
         return;
@@ -378,7 +391,7 @@ void Application::finishCalibration(bool accepted, POINT startPt, POINT endPt) {
     };
     CalibrationData calib = createCalibrationFromSelection(sel, dotaClient);
     if (!calib.valid) {
-        if (!m_cfg.calib.valid && m_dotaFocused) {
+        if (m_dotaFocused) {
             handleForegroundChanged();
         }
         return;
@@ -386,12 +399,7 @@ void Application::finishCalibration(bool accepted, POINT startPt, POINT endPt) {
 
     m_cfg.calib = calib;
     saveConfig(m_cfg);
-
-    ScreenRect resolved = resolveCalibratedRect(m_cfg.calib, dotaClient);
-    if (resolved.isValid(36)) {
-        m_confirmOverlay.showInMinimap(resolved);
-        SetTimer(m_hwnd, TIMER_CONFIRM_AUTOHIDE, 4000, nullptr);
-    }
+    updatePersistentStatusOverlay();
 }
 
 void Application::cancelCalibration() {
@@ -406,7 +414,6 @@ void Application::openInputDialog() {
         cancelCalibration();
     }
     m_confirmOverlay.hide();
-    KillTimer(m_hwnd, TIMER_CONFIRM_AUTOHIDE);
 
     HWND fg = GetForegroundWindow();
     ScreenRect dotaClient = getWindowClientScreenRect(fg);
@@ -453,8 +460,11 @@ void Application::closeInputDialog(bool submit) {
         ScreenRect calRect = resolveCalibratedRect(m_cfg.calib, dotaClient);
         if (calRect.isValid(36)) {
             executeDrawAsync(std::move(textToDraw), calRect);
+            return;
         }
     }
+
+    updatePersistentStatusOverlay();
 }
 
 void Application::executeDrawAsync(std::wstring text, ScreenRect targetRect) {
@@ -814,6 +824,7 @@ LRESULT CALLBACK Application::mainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
         return 0;
 
     case WM_APP_DRAW_FINISHED:
+        app.updatePersistentStatusOverlay();
         return 0;
 
     case WM_TIMER:
@@ -823,10 +834,6 @@ LRESULT CALLBACK Application::mainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 app.m_hintOverlay.hide();
                 trimWorkingSetWhenIdle();
             }
-        } else if (wParam == TIMER_CONFIRM_AUTOHIDE) {
-            KillTimer(hwnd, TIMER_CONFIRM_AUTOHIDE);
-            app.m_confirmOverlay.hide();
-            trimWorkingSetWhenIdle();
         } else if (wParam == TIMER_INPUT_CARET) {
             if (app.m_inputOpen) {
                 app.m_inputOverlay.toggleCaret();
