@@ -297,9 +297,27 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
                 }
             }
 
-            // Preserve sharp corners and exact stroke endpoints before turning or releasing LMB
+            // Pause full cornerPauseMs at sharp turns (>35 deg) and final endpoints so 60Hz VSync
+            // always samples sharp tips (V, A, K, M, W, Z), while keeping smooth curves brisk.
             if (timing.cornerPauseMs > 0) {
-                sleepInterruptible(timing.cornerPauseMs, abortFlag);
+                bool isSharpOrEnd = (vi + 1 >= stroke.size());
+                if (!isSharpOrEnd) {
+                    const double nx0 = x1 - x0;
+                    const double ny0 = y1 - y0;
+                    const double nx1 = stroke[vi + 1].x - x1;
+                    const double ny1 = stroke[vi + 1].y - y1;
+                    const double l0 = std::hypot(nx0, ny0);
+                    const double l1 = std::hypot(nx1, ny1);
+                    if (l0 > 0.1 && l1 > 0.1) {
+                        const double cosA = (nx0 * nx1 + ny0 * ny1) / (l0 * l1);
+                        isSharpOrEnd = (cosA < 0.82); // > ~35 degrees turn
+                    }
+                }
+                const int pauseMs = isSharpOrEnd ? timing.cornerPauseMs
+                                                 : std::min(4, timing.cornerPauseMs);
+                if (pauseMs > 0) {
+                    sleepInterruptible(pauseMs, abortFlag);
+                }
             }
         }
 

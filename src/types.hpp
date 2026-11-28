@@ -51,16 +51,16 @@ struct CalibrationData {
 };
 
 struct TimingConfig {
-    int version = 7;
+    int version = 8;
     int initialSettleMs = 65;
-    int ctrlSettleMs = 6;
-    int prePressSettleMs = 10;
-    int postPressSettleMs = 9;
+    int ctrlSettleMs = 8;
+    int prePressSettleMs = 14;
+    int postPressSettleMs = 12;
     int moveStepMs = 5;
     double moveStepPx = 4.0;
-    int cornerPauseMs = 8;
-    int releaseGapMs = 3;
-    int postReleaseSettleMs = 22;
+    int cornerPauseMs = 17;
+    int releaseGapMs = 4;
+    int postReleaseSettleMs = 28;
     int finalSettleMs = 10;
     int waitModifiersMs = 150;
 };
