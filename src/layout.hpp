@@ -5,9 +5,11 @@
 namespace md {
 
 // Computes the centered multi-line layout maximizing readable glyph size within
-// `targetRect`, simplifies/merges/orders strokes to minimize mouse travel and
-// press/release overhead, and clamps all vertices strictly inside `targetRect`.
-// Both preview rendering and live input execution consume the resulting DrawingPlan.
+// `targetRect` (supporting bounded vertical expansion and one-word-per-line wrapping
+// when practical), cleans near-collinear intermediate vertices while preserving corners,
+// orders strokes in top-to-bottom left-to-right reading order per word and glyph, and
+// clamps all vertices strictly inside `targetRect`. Both preview rendering and live
+// input execution consume the resulting DrawingPlan.
 DrawingPlan planDrawing(const std::wstring& rawText, const ScreenRect& targetRect);
 
 } // namespace md

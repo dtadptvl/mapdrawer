@@ -99,19 +99,24 @@ AppConfig loadConfig() {
     const int timingVersion = getIniInt(L"Timing", L"Version", 1, path);
     if (timingVersion >= cfg.timing.version) {
         cfg.timing.version = timingVersion;
+        cfg.timing.interpolationMode = std::clamp(getIniInt(L"Timing", L"InterpolationMode", cfg.timing.interpolationMode, path), 0, 2);
+        cfg.timing.holdCtrlThroughout = (getIniInt(L"Timing", L"HoldCtrlThroughout", cfg.timing.holdCtrlThroughout ? 1 : 0, path) != 0);
         cfg.timing.initialSettleMs = std::clamp(getIniInt(L"Timing", L"InitialSettleMs", cfg.timing.initialSettleMs, path), 5, 300);
         cfg.timing.ctrlSettleMs = std::clamp(getIniInt(L"Timing", L"CtrlSettleMs", cfg.timing.ctrlSettleMs, path), 1, 150);
         cfg.timing.prePressSettleMs = std::clamp(getIniInt(L"Timing", L"PrePressSettleMs", cfg.timing.prePressSettleMs, path), 1, 150);
         cfg.timing.postPressSettleMs = std::clamp(getIniInt(L"Timing", L"PostPressSettleMs", cfg.timing.postPressSettleMs, path), 1, 150);
         cfg.timing.moveStepMs = std::clamp(getIniInt(L"Timing", L"MoveStepMs", cfg.timing.moveStepMs, path), 0, 50);
-        cfg.timing.moveStepPx = std::clamp(getIniDouble(L"Timing", L"MoveStepPx", cfg.timing.moveStepPx, path), 1.0, 60.0);
+        cfg.timing.moveStepPx = std::clamp(getIniDouble(L"Timing", L"MoveStepPx", cfg.timing.moveStepPx, path), 1.0, 100.0);
+        cfg.timing.bevelPauseMs = std::clamp(getIniInt(L"Timing", L"BevelPauseMs", cfg.timing.bevelPauseMs, path), 0, 100);
         cfg.timing.cornerPauseMs = std::clamp(getIniInt(L"Timing", L"CornerPauseMs", cfg.timing.cornerPauseMs, path), 0, 100);
+        cfg.timing.reversalPauseMs = std::clamp(getIniInt(L"Timing", L"ReversalPauseMs", cfg.timing.reversalPauseMs, path), 0, 100);
+        cfg.timing.endDwellMs = std::clamp(getIniInt(L"Timing", L"EndDwellMs", cfg.timing.endDwellMs, path), 0, 100);
         cfg.timing.releaseGapMs = std::clamp(getIniInt(L"Timing", L"ReleaseGapMs", cfg.timing.releaseGapMs, path), 0, 50);
         cfg.timing.postReleaseSettleMs = std::clamp(getIniInt(L"Timing", L"PostReleaseSettleMs", cfg.timing.postReleaseSettleMs, path), 2, 150);
         cfg.timing.finalSettleMs = std::clamp(getIniInt(L"Timing", L"FinalSettleMs", cfg.timing.finalSettleMs, path), 1, 150);
         cfg.timing.waitModifiersMs = std::clamp(getIniInt(L"Timing", L"WaitModifiersMs", cfg.timing.waitModifiersMs, path), 0, 500);
     } else if (cfg.calib.valid) {
-        // Migrate older faster timing profiles to reliable v2 defaults while preserving calibration.
+        // Migrate older timing profiles to reliable v13 defaults while preserving calibration.
         saveConfig(cfg);
     }
 
@@ -132,13 +137,18 @@ bool saveConfig(const AppConfig& cfg) {
     writeIniInt(L"Calibration", L"RefHeight", cfg.calib.refClientHeight, path);
 
     writeIniInt(L"Timing", L"Version", cfg.timing.version, path);
+    writeIniInt(L"Timing", L"InterpolationMode", cfg.timing.interpolationMode, path);
+    writeIniInt(L"Timing", L"HoldCtrlThroughout", cfg.timing.holdCtrlThroughout ? 1 : 0, path);
     writeIniInt(L"Timing", L"InitialSettleMs", cfg.timing.initialSettleMs, path);
     writeIniInt(L"Timing", L"CtrlSettleMs", cfg.timing.ctrlSettleMs, path);
     writeIniInt(L"Timing", L"PrePressSettleMs", cfg.timing.prePressSettleMs, path);
     writeIniInt(L"Timing", L"PostPressSettleMs", cfg.timing.postPressSettleMs, path);
     writeIniInt(L"Timing", L"MoveStepMs", cfg.timing.moveStepMs, path);
     writeIniDouble(L"Timing", L"MoveStepPx", cfg.timing.moveStepPx, path);
+    writeIniInt(L"Timing", L"BevelPauseMs", cfg.timing.bevelPauseMs, path);
     writeIniInt(L"Timing", L"CornerPauseMs", cfg.timing.cornerPauseMs, path);
+    writeIniInt(L"Timing", L"ReversalPauseMs", cfg.timing.reversalPauseMs, path);
+    writeIniInt(L"Timing", L"EndDwellMs", cfg.timing.endDwellMs, path);
     writeIniInt(L"Timing", L"ReleaseGapMs", cfg.timing.releaseGapMs, path);
     writeIniInt(L"Timing", L"PostReleaseSettleMs", cfg.timing.postReleaseSettleMs, path);
     writeIniInt(L"Timing", L"FinalSettleMs", cfg.timing.finalSettleMs, path);

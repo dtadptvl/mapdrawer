@@ -51,17 +51,22 @@ struct CalibrationData {
 };
 
 struct TimingConfig {
-    int version = 12;
-    int initialSettleMs = 55;
-    int ctrlSettleMs = 6;
-    int prePressSettleMs = 18;
-    int postPressSettleMs = 18;
-    int moveStepMs = 10;
-    double moveStepPx = 5.0;
-    int cornerPauseMs = 17;
-    int releaseGapMs = 5;
-    int postReleaseSettleMs = 38;
-    int finalSettleMs = 10;
+    int version = 13;
+    int interpolationMode = 0; // 0 = sparse geometry-aware, 1 = vertex-only, 2 = dense
+    bool holdCtrlThroughout = true;
+    int initialSettleMs = 45;
+    int ctrlSettleMs = 8;
+    int prePressSettleMs = 20;
+    int postPressSettleMs = 24;
+    int moveStepMs = 8;
+    double moveStepPx = 18.0; // sparse intermediate hop ceiling along long straight edges
+    int bevelPauseMs = 14;
+    int cornerPauseMs = 24;
+    int reversalPauseMs = 28;
+    int endDwellMs = 28;
+    int releaseGapMs = 4;
+    int postReleaseSettleMs = 36;
+    int finalSettleMs = 12;
     int waitModifiersMs = 150;
 };
 
@@ -75,6 +80,7 @@ struct DrawingPlan {
     std::vector<Stroke> strokes; // in absolute target pixel coordinates
     ScreenRect targetRect;
     double glyphHeightPx = 0.0;
+    double glyphWidthScalePx = 0.0;
     double totalInkPx = 0.0;
     double totalTravelPx = 0.0;
 };

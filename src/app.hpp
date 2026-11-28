@@ -47,7 +47,7 @@ private:
 
     void openInputDialog();
     void closeInputDialog(bool submit);
-    void executeDrawAsync(std::wstring text, ScreenRect targetRect);
+    void executeDrawAsync(DrawingPlan plan);
 
     void installKeyboardHook();
     void uninstallKeyboardHookIfIdle();

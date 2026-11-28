@@ -27,29 +27,41 @@ struct ScopedTimerPeriod {
     ScopedTimerPeriod& operator=(const ScopedTimerPeriod&) = delete;
 };
 
-void sendMouseFlags(DWORD flags, int32_t ax = 0, int32_t ay = 0) {
+bool sendSingleInput(const INPUT& in, DrawStats& stats) {
+    UINT sent = SendInput(1, const_cast<INPUT*>(&in), sizeof(INPUT));
+    if (sent == 1) {
+        ++stats.inputEventsSent;
+        return true;
+    }
+    ++stats.failedInputEvents;
+    stats.inputSendFailed = true;
+    return false;
+}
+
+bool sendMouseFlags(DWORD flags, DrawStats& stats, int32_t ax = 0, int32_t ay = 0) {
     INPUT in{};
     in.type = INPUT_MOUSE;
     in.mi.dx = ax;
     in.mi.dy = ay;
     in.mi.dwFlags = flags;
-    SendInput(1, &in, sizeof(INPUT));
+    return sendSingleInput(in, stats);
 }
 
-void sendKey(WORD vk, bool keyUp) {
+bool sendKey(WORD vk, bool keyUp, DrawStats& stats) {
     INPUT in{};
     in.type = INPUT_KEYBOARD;
     in.ki.wVk = vk;
     in.ki.wScan = static_cast<WORD>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
     in.ki.dwFlags = keyUp ? KEYEVENTF_KEYUP : 0;
-    SendInput(1, &in, sizeof(INPUT));
+    return sendSingleInput(in, stats);
 }
 
-void sendAbsoluteMove(int px, int py) {
+bool sendAbsoluteMove(int px, int py, DrawStats& stats) {
     int32_t ax = 0, ay = 0;
     screenPixelToVirtualAbsolute(px, py, ax, ay);
-    sendMouseFlags(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_MOVE_NOCOALESCE,
-                   ax, ay);
+    return sendMouseFlags(
+        MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_MOVE_NOCOALESCE,
+        stats, ax, ay);
 }
 
 struct InputCleanupGuard {
@@ -58,27 +70,51 @@ struct InputCleanupGuard {
     bool restoreCursor = false;
     POINT origCursor{0, 0};
 
-    void releaseMouse() {
-        if (mouseHeld) {
-            sendMouseFlags(MOUSEEVENTF_LEFTUP);
-            mouseHeld = false;
-        }
+    static void bestEffortMouseUp() {
+        INPUT in{};
+        in.type = INPUT_MOUSE;
+        in.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+        SendInput(1, &in, sizeof(INPUT));
     }
 
-    void releaseCtrl() {
+    static void bestEffortCtrlUp() {
+        INPUT in{};
+        in.type = INPUT_KEYBOARD;
+        in.ki.wVk = VK_CONTROL;
+        in.ki.wScan = static_cast<WORD>(MapVirtualKeyW(VK_CONTROL, MAPVK_VK_TO_VSC));
+        in.ki.dwFlags = KEYEVENTF_KEYUP;
+        SendInput(1, &in, sizeof(INPUT));
+    }
+
+    bool releaseMouse(DrawStats& stats) {
+        if (!mouseHeld) {
+            return true;
+        }
+        mouseHeld = false;
+        return sendMouseFlags(MOUSEEVENTF_LEFTUP, stats);
+    }
+
+    bool releaseCtrl(DrawStats& stats) {
+        if (!ctrlHeld) {
+            return true;
+        }
+        ctrlHeld = false;
+        return sendKey(VK_CONTROL, true, stats);
+    }
+
+    void releaseAllBestEffort() {
+        if (mouseHeld) {
+            bestEffortMouseUp();
+            mouseHeld = false;
+        }
         if (ctrlHeld) {
-            sendKey(VK_CONTROL, true);
+            bestEffortCtrlUp();
             ctrlHeld = false;
         }
     }
 
-    void releaseAll() {
-        releaseMouse();
-        releaseCtrl();
-    }
-
     ~InputCleanupGuard() {
-        releaseAll();
+        releaseAllBestEffort();
         if (restoreCursor) {
             SetCursorPos(origCursor.x, origCursor.y);
         }
@@ -93,14 +129,20 @@ void waitModifiersClear(int maxWaitMs, std::atomic<bool>& abortFlag) {
     if (maxWaitMs <= 0) {
         return;
     }
-    DWORD start = GetTickCount();
+    LARGE_INTEGER freq{}, now{};
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&now);
+    const double deadlineTick =
+        static_cast<double>(now.QuadPart) + static_cast<double>(maxWaitMs) * static_cast<double>(freq.QuadPart) / 1000.0;
+
     while (!abortFlag.load(std::memory_order_relaxed)) {
         if (!isPhysicallyDown(VK_CONTROL) && !isPhysicallyDown(VK_SHIFT) &&
             !isPhysicallyDown(VK_MENU) && !isPhysicallyDown(VK_LBUTTON) &&
             !isPhysicallyDown(VK_RETURN)) {
             return;
         }
-        if (static_cast<int>(GetTickCount() - start) >= maxWaitMs) {
+        QueryPerformanceCounter(&now);
+        if (static_cast<double>(now.QuadPart) >= deadlineTick) {
             return;
         }
         Sleep(2);
@@ -114,7 +156,6 @@ void sleepInterruptible(int ms, std::atomic<bool>& abortFlag) {
     LARGE_INTEGER freq{}, now{};
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&now);
-    // Use QPC instead of GetTickCount() so short waits (6-32 ms) avoid 15.6 ms OS tick quantization.
     const double targetTick =
         static_cast<double>(now.QuadPart) + static_cast<double>(ms) * static_cast<double>(freq.QuadPart) / 1000.0;
 
@@ -139,6 +180,142 @@ void sleepInterruptible(int ms, std::atomic<bool>& abortFlag) {
     }
 }
 
+int computeStepsForSegment(double segLen, const TimingConfig& timing) {
+    if (timing.interpolationMode == 1) {
+        // Vertex-only mode: single jump directly to next geometric vertex
+        return 1;
+    }
+    const double stepLimit = std::max(1.0, timing.moveStepPx);
+    if (segLen <= stepLimit) {
+        return 1;
+    }
+    return std::max(2, static_cast<int>(std::ceil(segLen / stepLimit)));
+}
+
+int classifyVertexDwellMs(const Stroke& stroke, size_t vi,
+                          double x0, double y0, double x1, double y1,
+                          const TimingConfig& timing) {
+    if (vi + 1 >= stroke.size()) {
+        return timing.endDwellMs;
+    }
+    const double nx0 = x1 - x0;
+    const double ny0 = y1 - y0;
+    const double nx1 = stroke[vi + 1].x - x1;
+    const double ny1 = stroke[vi + 1].y - y1;
+    const double l0 = std::hypot(nx0, ny0);
+    const double l1 = std::hypot(nx1, ny1);
+    if (l0 <= 0.1 || l1 <= 0.1) {
+        return timing.cornerPauseMs;
+    }
+    const double cosA = (nx0 * nx1 + ny0 * ny1) / (l0 * l1);
+    if (cosA < -0.75) {
+        return timing.reversalPauseMs; // direction reversal (~>138 deg / 180 deg)
+    }
+    if (cosA < 0.35) {
+        return timing.cornerPauseMs;   // sharp corner (~70-138 deg)
+    }
+    if (cosA < 0.90) {
+        return timing.bevelPauseMs;    // polygon bevel (~25-70 deg)
+    }
+    return std::min(4, timing.bevelPauseMs); // nearly collinear continuation
+}
+
+// Drives both live execution (EmitMoves = true) and exact duration/event estimation (EmitMoves = false)
+// from one shared geometry-aware step/dwell schedule.
+template <typename OnInitialClean, typename OnMove, typename OnKey, typename OnMouse, typename OnWait>
+bool runSchedule(const DrawingPlan& plan,
+                 const TimingConfig& timing,
+                 OnInitialClean&& onInitialClean,
+                 OnMove&& onMove,
+                 OnKey&& onKey,
+                 OnMouse&& onMouse,
+                 OnWait&& onWait) {
+    if (!onInitialClean()) return false;
+
+    const Vec2& firstPt = plan.strokes[0][0];
+    if (!onMove(static_cast<int>(std::lround(firstPt.x)),
+                static_cast<int>(std::lround(firstPt.y)))) {
+        return false;
+    }
+    if (!onWait(timing.initialSettleMs)) return false;
+
+    if (timing.holdCtrlThroughout) {
+        if (!onKey(VK_CONTROL, false)) return false;
+        if (!onWait(timing.ctrlSettleMs)) return false;
+    }
+
+    for (size_t si = 0; si < plan.strokes.size(); ++si) {
+        const Stroke& stroke = plan.strokes[si];
+        if (stroke.size() < 2) {
+            continue;
+        }
+
+        const int sx = static_cast<int>(std::lround(stroke[0].x));
+        const int sy = static_cast<int>(std::lround(stroke[0].y));
+        if (si > 0) {
+            if (!onMove(sx, sy)) return false;
+            if (!onWait(timing.prePressSettleMs)) return false;
+        }
+
+        if (!timing.holdCtrlThroughout) {
+            if (!onKey(VK_CONTROL, false)) return false;
+            if (!onWait(timing.ctrlSettleMs)) return false;
+        }
+
+        if (!onMouse(MOUSEEVENTF_LEFTDOWN)) return false;
+        if (!onWait(timing.postPressSettleMs)) return false;
+
+        int lastSentX = sx;
+        int lastSentY = sy;
+
+        for (size_t vi = 1; vi < stroke.size(); ++vi) {
+            const double x0 = stroke[vi - 1].x;
+            const double y0 = stroke[vi - 1].y;
+            const double x1 = stroke[vi].x;
+            const double y1 = stroke[vi].y;
+            const double segLen = std::hypot(x1 - x0, y1 - y0);
+            if (segLen < 0.4) {
+                continue;
+            }
+
+            const int steps = computeStepsForSegment(segLen, timing);
+            for (int step = 1; step <= steps; ++step) {
+                const double t = static_cast<double>(step) / static_cast<double>(steps);
+                const int px = static_cast<int>(std::lround(x0 + (x1 - x0) * t));
+                const int py = static_cast<int>(std::lround(y0 + (y1 - y0) * t));
+                if (px != lastSentX || py != lastSentY) {
+                    if (!onMove(px, py)) return false;
+                    lastSentX = px;
+                    lastSentY = py;
+                    if (step < steps) {
+                        if (!onWait(timing.moveStepMs)) return false;
+                    }
+                }
+            }
+
+            const int dwellMs = classifyVertexDwellMs(stroke, vi, x0, y0, x1, y1, timing);
+            if (!onWait(dwellMs)) return false;
+        }
+
+        if (!onMouse(MOUSEEVENTF_LEFTUP)) return false;
+
+        if (!timing.holdCtrlThroughout) {
+            if (!onWait(timing.releaseGapMs)) return false;
+            if (!onKey(VK_CONTROL, true)) return false;
+        }
+
+        if (si + 1 < plan.strokes.size()) {
+            if (!onWait(timing.postReleaseSettleMs)) return false;
+        }
+    }
+
+    if (!onWait(timing.finalSettleMs)) return false;
+    if (timing.holdCtrlThroughout) {
+        if (!onKey(VK_CONTROL, true)) return false;
+    }
+    return true;
+}
+
 } // namespace
 
 void screenPixelToVirtualAbsolute(int px, int py, int32_t& outAx, int32_t& outAy) {
@@ -150,7 +327,6 @@ void screenPixelToVirtualAbsolute(int px, int py, int32_t& outAx, int32_t& outAy
     const int cx = std::clamp(px, vx, vx + vw - 1);
     const int cy = std::clamp(py, vy, vy + vh - 1);
 
-    // Win32 maps [0..65535] onto [0..vw-1] with center-biased scaling
     if (vw == 1) {
         outAx = 0;
     } else {
@@ -161,6 +337,39 @@ void screenPixelToVirtualAbsolute(int px, int py, int32_t& outAx, int32_t& outAy
     } else {
         outAy = static_cast<int32_t>(std::lround(static_cast<double>(cy - vy) * 65535.0 / static_cast<double>(vh - 1)));
     }
+}
+
+ExecutionEstimate estimateExecution(const DrawingPlan& plan, const TimingConfig& timing) {
+    ExecutionEstimate est;
+    if (plan.strokes.empty() || !plan.targetRect.isValid(36)) {
+        return est;
+    }
+
+    runSchedule(
+        plan, timing,
+        [&]() {
+            est.inputEvents += 2; // initial LMB up + Ctrl up
+            return true;
+        },
+        [&](int, int) {
+            ++est.inputEvents;
+            return true;
+        },
+        [&](WORD, bool) {
+            ++est.inputEvents;
+            return true;
+        },
+        [&](DWORD) {
+            ++est.inputEvents;
+            return true;
+        },
+        [&](int ms) {
+            if (ms > 0) {
+                est.durationMs += static_cast<double>(ms);
+            }
+            return true;
+        });
+    return est;
 }
 
 DrawStats executeDrawingPlan(const DrawingPlan& plan,
@@ -203,162 +412,66 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
         return stats;
     }
 
-    // Ensure clean initial state before moving onto the minimap
-    sendMouseFlags(MOUSEEVENTF_LEFTUP);
-    sendKey(VK_CONTROL, true);
-    stats.inputEventsSent += 2;
+    const bool ok = runSchedule(
+        plan, timing,
+        [&]() -> bool {
+            return sendMouseFlags(MOUSEEVENTF_LEFTUP, stats) &&
+                   sendKey(VK_CONTROL, true, stats);
+        },
+        [&](int px, int py) -> bool {
+            if (!checkFocus()) return false;
+            return sendAbsoluteMove(px, py, stats);
+        },
+        [&](WORD vk, bool keyUp) -> bool {
+            if (!checkFocus()) return false;
+            if (!sendKey(vk, keyUp, stats)) {
+                if (!keyUp) guard.ctrlHeld = false;
+                return false;
+            }
+            if (vk == VK_CONTROL) {
+                guard.ctrlHeld = !keyUp;
+            }
+            return true;
+        },
+        [&](DWORD flags) -> bool {
+            if (!checkFocus()) return false;
+            const bool isDown = (flags & MOUSEEVENTF_LEFTDOWN) != 0;
+            const bool isUp = (flags & MOUSEEVENTF_LEFTUP) != 0;
+            if (!sendMouseFlags(flags, stats)) {
+                return false;
+            }
+            if (isDown) {
+                guard.mouseHeld = true;
+            } else if (isUp) {
+                guard.mouseHeld = false;
+                ++stats.strokesDrawn;
+            }
+            return true;
+        },
+        [&](int ms) -> bool {
+            sleepInterruptible(ms, abortFlag);
+            return checkFocus();
+        });
 
-    const Vec2& firstPt = plan.strokes[0][0];
-    sendAbsoluteMove(static_cast<int>(std::lround(firstPt.x)),
-                     static_cast<int>(std::lround(firstPt.y)));
-    ++stats.inputEventsSent;
-
-    // Initial hover settle inside minimap before first stroke
-    sleepInterruptible(timing.initialSettleMs, abortFlag);
-    if (!checkFocus()) {
-        guard.restoreCursor = restoreCursorOnAbort;
+    if (!ok) {
+        guard.releaseAllBestEffort();
+        guard.restoreCursor = restoreCursorOnAbort || stats.inputSendFailed;
+        QueryPerformanceCounter(&tEnd);
+        stats.elapsedMs = static_cast<double>(tEnd.QuadPart - tStart.QuadPart) * 1000.0 /
+                          static_cast<double>(freq.QuadPart);
         return stats;
     }
 
-    for (size_t si = 0; si < plan.strokes.size(); ++si) {
-        const Stroke& stroke = plan.strokes[si];
-        if (stroke.size() < 2) {
-            continue;
-        }
-        if (!checkFocus()) {
-            guard.releaseAll();
-            guard.restoreCursor = restoreCursorOnAbort;
-            return stats;
-        }
-
-        const int sx = static_cast<int>(std::lround(stroke[0].x));
-        const int sy = static_cast<int>(std::lround(stroke[0].y));
-        if (si > 0) {
-            // Move while BOTH LMB and Ctrl are released so Dota never bridges strokes
-            sendAbsoluteMove(sx, sy);
-            ++stats.inputEventsSent;
-            sleepInterruptible(timing.prePressSettleMs, abortFlag);
-            if (!checkFocus()) {
-                guard.releaseAll();
-                guard.restoreCursor = restoreCursorOnAbort;
-                return stats;
-            }
-        }
-
-        // Always press Ctrl before LMB so a click never registers as a hero-move command
-        sendKey(VK_CONTROL, false);
-        guard.ctrlHeld = true;
-        ++stats.inputEventsSent;
-        sleepInterruptible(timing.ctrlSettleMs, abortFlag);
-        if (!checkFocus()) {
-            guard.releaseAll();
-            guard.restoreCursor = restoreCursorOnAbort;
-            return stats;
-        }
-
-        sendMouseFlags(MOUSEEVENTF_LEFTDOWN);
-        guard.mouseHeld = true;
-        ++stats.inputEventsSent;
-        sleepInterruptible(timing.postPressSettleMs, abortFlag);
-        if (!checkFocus()) {
-            guard.releaseAll();
-            guard.restoreCursor = restoreCursorOnAbort;
-            return stats;
-        }
-
-        int lastSentX = sx;
-        int lastSentY = sy;
-
-        for (size_t vi = 1; vi < stroke.size(); ++vi) {
-            const double x0 = stroke[vi - 1].x;
-            const double y0 = stroke[vi - 1].y;
-            const double x1 = stroke[vi].x;
-            const double y1 = stroke[vi].y;
-            const double segLen = std::hypot(x1 - x0, y1 - y0);
-            if (segLen < 0.4) {
-                continue;
-            }
-
-            int steps = 1;
-            if (segLen > timing.moveStepPx) {
-                steps = std::max(2, static_cast<int>(std::ceil(segLen / timing.moveStepPx)));
-            } else if (segLen > 7.0) {
-                steps = 2;
-            }
-
-            for (int step = 1; step <= steps; ++step) {
-                if (!checkFocus()) {
-                    guard.releaseAll();
-                    guard.restoreCursor = restoreCursorOnAbort;
-                    return stats;
-                }
-                const double t = static_cast<double>(step) / static_cast<double>(steps);
-                const int px = static_cast<int>(std::lround(x0 + (x1 - x0) * t));
-                const int py = static_cast<int>(std::lround(y0 + (y1 - y0) * t));
-                if (px != lastSentX || py != lastSentY) {
-                    sendAbsoluteMove(px, py);
-                    ++stats.inputEventsSent;
-                    lastSentX = px;
-                    lastSentY = py;
-                    if (step < steps) {
-                        sleepInterruptible(timing.moveStepMs, abortFlag);
-                    }
-                }
-            }
-
-            // Pause full cornerPauseMs at sharp corners (>70 deg) and final endpoints so 60Hz VSync
-            // never clips tips (V, A, K, M, W, Z), use moderate pause at polygon bevels (35-70 deg),
-            // and keep smooth segments fast.
-            if (timing.cornerPauseMs > 0) {
-                int pauseMs = std::min(3, timing.cornerPauseMs);
-                if (vi + 1 >= stroke.size()) {
-                    pauseMs = timing.cornerPauseMs;
-                } else {
-                    const double nx0 = x1 - x0;
-                    const double ny0 = y1 - y0;
-                    const double nx1 = stroke[vi + 1].x - x1;
-                    const double ny1 = stroke[vi + 1].y - y1;
-                    const double l0 = std::hypot(nx0, ny0);
-                    const double l1 = std::hypot(nx1, ny1);
-                    if (l0 > 0.1 && l1 > 0.1) {
-                        const double cosA = (nx0 * nx1 + ny0 * ny1) / (l0 * l1);
-                        if (cosA < 0.35) {
-                            pauseMs = timing.cornerPauseMs; // sharp >~70 deg
-                        } else if (cosA < 0.90) {
-                            pauseMs = std::min(10, timing.cornerPauseMs); // polygon bevel 25-70 deg
-                        }
-                    }
-                }
-                if (pauseMs > 0) {
-                    sleepInterruptible(pauseMs, abortFlag);
-                }
-            }
-        }
-
-        // Release LMB first, brief settle, then release Ctrl so Dota cleanly closes the stroke
-        guard.releaseMouse();
-        ++stats.inputEventsSent;
-        if (timing.releaseGapMs > 0) {
-            sleepInterruptible(timing.releaseGapMs, abortFlag);
-        }
-        guard.releaseCtrl();
-        ++stats.inputEventsSent;
-        ++stats.strokesDrawn;
-
-        sleepInterruptible(timing.postReleaseSettleMs, abortFlag);
-    }
-
-    sleepInterruptible(timing.finalSettleMs, abortFlag);
-
+    guard.releaseAllBestEffort();
     if (guard.restoreCursor) {
         SetCursorPos(guard.origCursor.x, guard.origCursor.y);
-        guard.restoreCursor = false; // already restored before destructor
+        guard.restoreCursor = false;
     }
 
     QueryPerformanceCounter(&tEnd);
     stats.elapsedMs = static_cast<double>(tEnd.QuadPart - tStart.QuadPart) * 1000.0 /
                       static_cast<double>(freq.QuadPart);
-    stats.completed = !stats.abortedFocusLost;
+    stats.completed = true;
     return stats;
 }
 

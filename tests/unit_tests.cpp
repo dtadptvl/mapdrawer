@@ -110,19 +110,39 @@ void testFontAndNormalization() {
 void testLayoutAndGeometry() {
     const md::ScreenRect map1080{15, 816, 275, 1072}; // 260x256
     const std::vector<std::wstring> samples = {
+        L"I HAVE A BIG DICK",
+        L"DO U GET IT?",
+        L"BUY BKB",
+        L"UNDERSTAND",
+        L"IIII",
+        L"LLLL",
+        L"VVVV",
+        L"OOOO",
+        L"HHHH",
+        L"BBBB",
+        L"HI HI HI",
         L"FEEDER",
         L"GO ROSHAN",
         L"STOP FEEDING MID",
-        L"I HAVE A BIG DICK",
         L"PUSH TOP TOWER NOW OR LOSE",
-        L"ABCDEFG HIJKLMN OPQRSTU VWXYZ 0123456789"
+        L"ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789"
     };
+
+    md::TimingConfig sparseCfg;
+    md::TimingConfig vertexCfg = sparseCfg;
+    vertexCfg.interpolationMode = 1;
+    md::TimingConfig denseCfg = sparseCfg;
+    denseCfg.interpolationMode = 2;
+    denseCfg.moveStepPx = 5.0;
+    denseCfg.moveStepMs = 10;
 
     for (const auto& msg : samples) {
         md::DrawingPlan plan = md::planDrawing(msg, map1080);
         CHECK(!plan.lines.empty());
         CHECK(!plan.strokes.empty());
         CHECK(plan.glyphHeightPx >= 10.0);
+        CHECK(plan.glyphWidthScalePx >= 4.0);
+        CHECK(plan.glyphHeightPx <= plan.glyphWidthScalePx * 1.46 + 1e-6);
 
         // Verify no word was split across lines: rejoining lines with ' ' must match normalized input
         std::wstring rejoined;
@@ -150,9 +170,66 @@ void testLayoutAndGeometry() {
         CHECK(centerOffsetX < 18.0);
         CHECK(centerOffsetY < 18.0);
 
-        std::printf("Layout \"%ls\": lines=%zu height=%.1fpx strokes=%zu ink=%.0fpx travel=%.0fpx\n",
-                    msg.c_str(), plan.lines.size(), plan.glyphHeightPx,
-                    plan.strokes.size(), plan.totalInkPx, plan.totalTravelPx);
+        auto estSparse = md::estimateExecution(plan, sparseCfg);
+        auto estVertex = md::estimateExecution(plan, vertexCfg);
+        auto estDense = md::estimateExecution(plan, denseCfg);
+        CHECK(estSparse.inputEvents <= estDense.inputEvents);
+        CHECK(estVertex.inputEvents <= estSparse.inputEvents);
+        CHECK(estSparse.durationMs <= estDense.durationMs + 1.0);
+
+        std::printf("Layout \"%ls\": lines=%zu scale=%.1fx%.1fpx strokes=%zu ink=%.0fpx est=%.2fs ev=%zu\n",
+                    msg.c_str(), plan.lines.size(), plan.glyphWidthScalePx, plan.glyphHeightPx,
+                    plan.strokes.size(), plan.totalInkPx, estSparse.durationMs / 1000.0, estSparse.inputEvents);
+    }
+
+    // Verify repeated glyph consistency (same stroke count per glyph, monotonically advancing left-to-right)
+    for (const wchar_t* rep : {L"IIII", L"LLLL", L"VVVV", L"OOOO", L"HHHH", L"BBBB"}) {
+        auto plan = md::planDrawing(rep, map1080);
+        const auto* g = md::getGlyph(rep[0]);
+        CHECK(g != nullptr);
+        const size_t spg = g->strokes.size();
+        CHECK(plan.strokes.size() == 4 * spg);
+        for (size_t gi = 1; gi < 4; ++gi) {
+            for (size_t si = 0; si < spg; ++si) {
+                const auto& a = plan.strokes[si];
+                const auto& b = plan.strokes[gi * spg + si];
+                CHECK(a.size() == b.size());
+                if (a.size() == b.size() && !a.empty()) {
+                    const double dx = b[0].x - a[0].x;
+                    CHECK(dx > 4.0);
+                    for (size_t vi = 0; vi < a.size(); ++vi) {
+                        CHECK(std::abs((b[vi].x - a[vi].x) - dx) < 0.25);
+                        CHECK(std::abs(b[vi].y - a[vi].y) < 0.25);
+                    }
+                }
+            }
+        }
+    }
+
+    // Verify natural top-to-bottom reading order for multi-line messages ("GO ROSHAN", "HI HI HI")
+    {
+        auto pGo = md::planDrawing(L"GO ROSHAN", map1080);
+        CHECK(pGo.lines.size() == 2);
+        CHECK(pGo.lines[0] == L"GO");
+        CHECK(pGo.lines[1] == L"ROSHAN");
+        CHECK(pGo.strokes.front()[0].y < pGo.strokes.back()[0].y);
+
+        auto pHi = md::planDrawing(L"HI HI HI", map1080);
+        CHECK(pHi.lines.size() == 3);
+        CHECK(pHi.strokes.front()[0].y < pHi.strokes.back()[0].y);
+    }
+
+    // Verify full supported character & punctuation set plans cleanly within bounds
+    {
+        const wchar_t* fullSet = L"ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789 !?.,:;+-=/\\()[]_'\"*#%@&<>^~";
+        auto pFull = md::planDrawing(fullSet, md::ScreenRect{0, 0, 320, 320});
+        CHECK(!pFull.strokes.empty());
+        for (const auto& s : pFull.strokes) {
+            for (const auto& p : s) {
+                CHECK(p.x >= 0.0 && p.x <= 319.0);
+                CHECK(p.y >= 0.0 && p.y <= 319.0);
+            }
+        }
     }
 
     // Visual render sheets for inspection
@@ -174,6 +251,12 @@ void testLayoutAndGeometry() {
     renderPlanToPng(md::planDrawing(L"BUY BKB", md::ScreenRect{15, 846, 235, 1065}), L"BUY BKB", pathBuf);
     swprintf_s(pathBuf, L"%s\\preview_understand.png", outDir);
     renderPlanToPng(md::planDrawing(L"UNDERSTAND", md::ScreenRect{15, 846, 235, 1065}), L"UNDERSTAND", pathBuf);
+    swprintf_s(pathBuf, L"%s\\preview_bbbb.png", outDir);
+    renderPlanToPng(md::planDrawing(L"BBBB", md::ScreenRect{15, 846, 235, 1065}), L"BBBB", pathBuf);
+    swprintf_s(pathBuf, L"%s\\preview_hhhh.png", outDir);
+    renderPlanToPng(md::planDrawing(L"HHHH", md::ScreenRect{15, 846, 235, 1065}), L"HHHH", pathBuf);
+    swprintf_s(pathBuf, L"%s\\preview_hihihi.png", outDir);
+    renderPlanToPng(md::planDrawing(L"HI HI HI", md::ScreenRect{15, 846, 235, 1065}), L"HI HI HI", pathBuf);
     swprintf_s(pathBuf, L"%s\\preview_coffee.png", outDir);
     renderPlanToPng(md::planDrawing(L"CAN WE HAVE A COFFEE", md::ScreenRect{15, 846, 235, 1065}), L"CAN WE HAVE A COFFEE", pathBuf);
     swprintf_s(pathBuf, L"%s\\preview_charset.png", outDir);
@@ -334,6 +417,15 @@ void testConfigPersistenceAndOverlays() {
     double inputMs = (t1.QuadPart - t0.QuadPart) * 1000.0 / freq.QuadPart;
     CHECK(inputOv.isVisible());
     CHECK(GetForegroundWindow() == fgBefore);
+    const size_t computesAfterOpen = inputOv.planComputeCountForTest();
+    CHECK(computesAfterOpen == 1);
+    for (int blink = 0; blink < 5; ++blink) {
+        inputOv.toggleCaret();
+    }
+    CHECK(inputOv.planComputeCountForTest() == computesAfterOpen);
+    inputOv.updateText(L"BUY BKB");
+    CHECK(inputOv.planComputeCountForTest() == computesAfterOpen + 1);
+    CHECK(inputOv.cachedPlan().lines.size() == 2);
 
     confirmOv.showAboveMinimap(md::ScreenRect{15, 816, 275, 1072},
                                md::ScreenRect{0, 0, 1920, 1080});
@@ -453,7 +545,7 @@ void testSimulatedCanvasExecution() {
             return 0;
         }, &arg, 0, &tid);
 
-        while (MsgWaitForMultipleObjects(1, &threadDone, FALSE, 2000, QS_ALLINPUT) == WAIT_OBJECT_0 + 1) {
+        while (MsgWaitForMultipleObjects(1, &threadDone, FALSE, 10000, QS_ALLINPUT) == WAIT_OBJECT_0 + 1) {
             while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
                 TranslateMessage(&m);
                 DispatchMessageW(&m);
@@ -467,11 +559,13 @@ void testSimulatedCanvasExecution() {
         GetCursorPos(&afterCursor);
 
         std::printf("Simulated Win32 Canvas execution for \"STOP FEEDING MID\":\n");
-        std::printf("  completed=%d strokesDrawn=%zu/%zu captured=%zu elapsed=%.1fms events=%zu\n",
+        std::printf("  completed=%d strokesDrawn=%zu/%zu captured=%zu elapsed=%.1fms events=%zu failed=%zu\n",
                     stats.completed ? 1 : 0, stats.strokesDrawn, plan.strokes.size(),
-                    g_log.capturedStrokes.size(), stats.elapsedMs, stats.inputEventsSent);
+                    g_log.capturedStrokes.size(), stats.elapsedMs, stats.inputEventsSent, stats.failedInputEvents);
 
         CHECK(stats.completed);
+        CHECK(!stats.inputSendFailed);
+        CHECK(stats.failedInputEvents == 0);
         CHECK(stats.strokesDrawn == plan.strokes.size());
         CHECK(g_log.capturedStrokes.size() == plan.strokes.size());
         CHECK(std::abs(afterCursor.x - origCursor.x) <= 1);

@@ -3,17 +3,30 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
-#include <sstream>
+#include <vector>
 
 namespace md {
 namespace {
 
-constexpr double kSpaceWidthRatio = 0.42;
+constexpr double kSpaceWidthRatio = 0.44;
 constexpr double kLineGapRatio = 0.24;
+constexpr double kSpacingBreakpointPx = 26.0;
+constexpr double kMaxVerticalStretch = 1.45;
+constexpr double kMaxSingleLineFrac = 0.44;
+constexpr double kMaxScalePx = 84.0;
 
-double charSpacingRatio(double glyphH) {
-    return (glyphH < 24.0) ? 0.22 : 0.18;
+double charSpacingRatio(double scaleX) {
+    return (scaleX < kSpacingBreakpointPx) ? 0.24 : 0.20;
+}
+
+double dist2(const Vec2& a, const Vec2& b) {
+    double dx = b.x - a.x;
+    double dy = b.y - a.y;
+    return dx * dx + dy * dy;
+}
+
+double dist(const Vec2& a, const Vec2& b) {
+    return std::hypot(b.x - a.x, b.y - a.y);
 }
 
 double measureUnits(const std::wstring& s, double spacingRatio) {
@@ -92,7 +105,7 @@ std::vector<std::wstring> greedyWrap(const std::vector<std::wstring>& words,
 }
 
 // Re-breaks words into at most `maxLines` lines while minimizing raggedness
-// (squared unused width) so multi-line messages look balanced without changing glyph size.
+// without ever splitting a word across lines.
 std::vector<std::wstring> balanceLines(const std::vector<std::wstring>& words,
                                        size_t maxLines,
                                        double maxUnits,
@@ -100,6 +113,9 @@ std::vector<std::wstring> balanceLines(const std::vector<std::wstring>& words,
     const size_t n = words.size();
     if (n <= 1 || maxLines <= 1) {
         return greedyWrap(words, maxUnits, spacingRatio);
+    }
+    if (maxLines >= n) {
+        return words;
     }
 
     std::vector<double> wordW(n);
@@ -130,7 +146,6 @@ std::vector<std::wstring> balanceLines(const std::vector<std::wstring>& words,
                 double w = lineUnits(i, j);
                 if (w > maxUnits + 1e-6) {
                     if (j == i) {
-                        // Single oversized word forced onto its own line
                         double cost = dp[linesLeft - 1][j + 1];
                         if (cost < dp[linesLeft][i]) {
                             dp[linesLeft][i] = cost;
@@ -186,306 +201,126 @@ std::vector<std::wstring> balanceLines(const std::vector<std::wstring>& words,
     return out;
 }
 
-double dist2(const Vec2& a, const Vec2& b) {
-    double dx = b.x - a.x;
-    double dy = b.y - a.y;
-    return dx * dx + dy * dy;
+double totalVerticalUnits(size_t lineCount) {
+    if (lineCount == 0) return 0.0;
+    return static_cast<double>(lineCount) + static_cast<double>(lineCount - 1) * kLineGapRatio;
 }
 
-double dist(const Vec2& a, const Vec2& b) {
-    return std::hypot(b.x - a.x, b.y - a.y);
-}
-
-double pointSegDistSq(const Vec2& p, const Vec2& a, const Vec2& b) {
-    double dx = b.x - a.x;
-    double dy = b.y - a.y;
-    double lenSq = dx * dx + dy * dy;
-    double t = 0.0;
-    if (lenSq > 1e-12) {
-        t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq;
-        t = std::max(0.0, std::min(1.0, t));
+double computeBoundedScaleY(double scaleX, size_t lineCount, double usableH) {
+    const double vUnits = std::max(1.0, totalVerticalUnits(lineCount));
+    double maxByBox = usableH / vUnits;
+    if (lineCount == 1) {
+        maxByBox = std::min(maxByBox, usableH * kMaxSingleLineFrac);
     }
-    double cx = a.x + t * dx;
-    double cy = a.y + t * dy;
-    double px = p.x - cx;
-    double py = p.y - cy;
-    return px * px + py * py;
+    const double stretched = std::min({maxByBox, scaleX * kMaxVerticalStretch, kMaxScalePx});
+    // Prefer never squishing vertically below horizontal scale unless box forces it
+    return std::max(4.0, std::min(maxByBox, std::max(scaleX, stretched)));
 }
 
-// Douglas-Peucker simplification (adapted from vpype / vpype-js) preserving corners & endpoints.
-Stroke simplifyStrokeDP(const Stroke& pts, double tolerance) {
-    const size_t n = pts.size();
-    if (n <= 2 || tolerance <= 0.0) {
-        return pts;
+// Binary search within a constant-spacing interval [loStep, hiStep] (in 0.5 px units)
+// where spacingRatio is fixed, preserving exact monotonicity despite the 26 px breakpoint.
+bool searchIntervalHalfPx(const std::vector<std::wstring>& words,
+                          double maxWordWidthUnits,
+                          double spacingRatio,
+                          double usableW,
+                          double usableH,
+                          int loStep,
+                          int hiStep,
+                          double& outScaleX,
+                          size_t& outLineCount) {
+    const double wordCapX = usableW / maxWordWidthUnits;
+    const int cappedHi = std::min(hiStep, static_cast<int>(std::floor(wordCapX * 2.0)));
+    if (cappedHi < loStep) {
+        return false;
     }
 
-    const double tolSq = tolerance * tolerance;
-    std::vector<uint8_t> keep(n, 0);
-    keep[0] = 1;
-    keep[n - 1] = 1;
-
-    std::vector<std::pair<size_t, size_t>> stack;
-    stack.emplace_back(0, n - 1);
-    while (!stack.empty()) {
-        auto [a, b] = stack.back();
-        stack.pop_back();
-        double maxDistSq = -1.0;
-        size_t maxIdx = a;
-        for (size_t i = a + 1; i < b; ++i) {
-            double d = pointSegDistSq(pts[i], pts[a], pts[b]);
-            if (d > maxDistSq) {
-                maxDistSq = d;
-                maxIdx = i;
+    auto fitsAt = [&](double h, size_t& linesOut) -> bool {
+        const double maxUnits = usableW / h;
+        for (const auto& w : words) {
+            if (measureUnits(w, spacingRatio) > maxUnits + 1e-6) {
+                return false;
             }
         }
-        if (maxDistSq > tolSq && maxIdx > a && maxIdx < b) {
-            keep[maxIdx] = 1;
-            stack.emplace_back(a, maxIdx);
-            stack.emplace_back(maxIdx, b);
+        auto wrapped = greedyWrap(words, maxUnits, spacingRatio);
+        if (wrapped.empty()) {
+            return false;
         }
+        linesOut = wrapped.size();
+        const double minScaleY = h; // avoid compressed squat proportions during wrapping
+        return totalVerticalUnits(linesOut) * minScaleY <= usableH + 1e-6;
+    };
+
+    int l = loStep;
+    int r = cappedHi;
+    int bestStep = -1;
+    size_t bestLines = 0;
+
+    while (l <= r) {
+        int mid = l + (r - l) / 2;
+        double h = static_cast<double>(mid) * 0.5;
+        size_t lines = 0;
+        if (fitsAt(h, lines)) {
+            bestStep = mid;
+            bestLines = lines;
+            l = mid + 1;
+        } else {
+            r = mid - 1;
+        }
+    }
+
+    if (bestStep < 0) {
+        return false;
+    }
+    outScaleX = static_cast<double>(bestStep) * 0.5;
+    outLineCount = bestLines;
+    return true;
+}
+
+// Deduplicates nearly identical consecutive points and truly collinear interior points
+// (< 0.3 px deviation) without discarding deliberate geometric corners or bevels.
+Stroke cleanSparseVertices(const Stroke& pts) {
+    if (pts.size() <= 2) {
+        return pts;
+    }
+    Stroke dedup;
+    dedup.reserve(pts.size());
+    dedup.push_back(pts.front());
+    for (size_t i = 1; i + 1 < pts.size(); ++i) {
+        if (dist2(dedup.back(), pts[i]) > 0.25) {
+            dedup.push_back(pts[i]);
+        }
+    }
+    if (dist2(dedup.back(), pts.back()) > 0.04 || dedup.size() == 1) {
+        dedup.push_back(pts.back());
+    }
+    if (dedup.size() <= 2) {
+        return dedup;
     }
 
     Stroke out;
-    out.reserve(n);
-    for (size_t i = 0; i < n; ++i) {
-        if (keep[i]) {
-            if (out.empty() || dist2(out.back(), pts[i]) > 0.04) {
-                out.push_back(pts[i]);
+    out.reserve(dedup.size());
+    out.push_back(dedup.front());
+    for (size_t i = 1; i + 1 < dedup.size(); ++i) {
+        const Vec2& a = out.back();
+        const Vec2& b = dedup[i];
+        const Vec2& c = dedup[i + 1];
+        const double dx = c.x - a.x;
+        const double dy = c.y - a.y;
+        const double lenSq = dx * dx + dy * dy;
+        if (lenSq > 1e-9) {
+            const double t = ((b.x - a.x) * dx + (b.y - a.y) * dy) / lenSq;
+            if (t > 0.0 && t < 1.0) {
+                const double px = a.x + t * dx - b.x;
+                const double py = a.y + t * dy - b.y;
+                if (px * px + py * py <= 0.09) {
+                    continue; // truly collinear within 0.3 px
+                }
             }
         }
+        out.push_back(b);
     }
-    if (out.size() == 1 && pts.size() >= 2) {
-        out.push_back(pts.back());
-    }
+    out.push_back(dedup.back());
     return out;
-}
-
-void reverseStroke(Stroke& s) {
-    std::reverse(s.begin(), s.end());
-}
-
-// Merges strokes whose endpoints match within `tol` (adapted from vpype's linemerge),
-// cutting mouse press/release transitions without altering any visual segment.
-std::vector<Stroke> mergeTouchingStrokes(std::vector<Stroke> strokes, double tol) {
-    const double tolSq = tol * tol;
-    std::vector<uint8_t> used(strokes.size(), 0);
-    std::vector<Stroke> merged;
-    merged.reserve(strokes.size());
-
-    for (size_t seed = 0; seed < strokes.size(); ++seed) {
-        if (used[seed] || strokes[seed].size() < 2) {
-            continue;
-        }
-        used[seed] = 1;
-        Stroke chain = strokes[seed];
-
-        bool extended = true;
-        while (extended) {
-            extended = false;
-            // Try appending to chain.back()
-            for (size_t i = 0; i < strokes.size(); ++i) {
-                if (used[i] || strokes[i].size() < 2) {
-                    continue;
-                }
-                if (dist2(chain.back(), strokes[i].front()) <= tolSq) {
-                    used[i] = 1;
-                    chain.insert(chain.end(), strokes[i].begin() + 1, strokes[i].end());
-                    extended = true;
-                    break;
-                }
-                if (dist2(chain.back(), strokes[i].back()) <= tolSq) {
-                    used[i] = 1;
-                    Stroke rev = strokes[i];
-                    reverseStroke(rev);
-                    chain.insert(chain.end(), rev.begin() + 1, rev.end());
-                    extended = true;
-                    break;
-                }
-            }
-            if (extended) {
-                continue;
-            }
-            // Try prepending before chain.front()
-            for (size_t i = 0; i < strokes.size(); ++i) {
-                if (used[i] || strokes[i].size() < 2) {
-                    continue;
-                }
-                if (dist2(strokes[i].back(), chain.front()) <= tolSq) {
-                    used[i] = 1;
-                    Stroke next = strokes[i];
-                    next.insert(next.end(), chain.begin() + 1, chain.end());
-                    chain = std::move(next);
-                    extended = true;
-                    break;
-                }
-                if (dist2(strokes[i].front(), chain.front()) <= tolSq) {
-                    used[i] = 1;
-                    Stroke rev = strokes[i];
-                    reverseStroke(rev);
-                    rev.insert(rev.end(), chain.begin() + 1, chain.end());
-                    chain = std::move(rev);
-                    extended = true;
-                    break;
-                }
-            }
-        }
-        merged.push_back(std::move(chain));
-    }
-    return merged;
-}
-
-double penUpTravel(const std::vector<Stroke>& strokes) {
-    double total = 0.0;
-    for (size_t i = 1; i < strokes.size(); ++i) {
-        total += dist(strokes[i - 1].back(), strokes[i].front());
-    }
-    return total;
-}
-
-// Nearest-neighbor + bounded/exhaustive 2-opt ordering (adapted from vpype & Image-Draw-Bot)
-// with direction flipping to minimize total pen-up travel distance.
-std::vector<Stroke> optimizeStrokeOrder(std::vector<Stroke> strokes) {
-    const size_t n = strokes.size();
-    if (n < 2) {
-        return strokes;
-    }
-
-    std::vector<Stroke> bestRoute = strokes;
-    double bestTravel = penUpTravel(bestRoute);
-
-    // Try multiple starting strokes/orientations + nearest-neighbor greedy + 2-opt refinement.
-    const size_t totalEnds = n * 2;
-    const size_t maxStarts = (n <= 32) ? totalEnds : 24;
-    for (size_t sIdx = 0; sIdx < maxStarts; ++sIdx) {
-        const size_t cand = (maxStarts == totalEnds) ? sIdx : (sIdx * totalEnds) / maxStarts;
-        const size_t startStroke = cand / 2;
-        const bool startRev = (cand % 2) != 0;
-
-        std::vector<uint8_t> used(n, 0);
-        std::vector<Stroke> route;
-        route.reserve(n);
-
-        Stroke first = strokes[startStroke];
-        if (startRev) {
-            reverseStroke(first);
-        }
-        used[startStroke] = 1;
-        route.push_back(std::move(first));
-
-        while (route.size() < n) {
-            const Vec2& cur = route.back().back();
-            size_t bestIdx = 0;
-            bool bestFlip = false;
-            double bestD = std::numeric_limits<double>::infinity();
-            for (size_t i = 0; i < n; ++i) {
-                if (used[i]) {
-                    continue;
-                }
-                double d0 = dist(cur, strokes[i].front());
-                double d1 = dist(cur, strokes[i].back());
-                if (d0 < bestD) {
-                    bestD = d0;
-                    bestIdx = i;
-                    bestFlip = false;
-                }
-                if (d1 < bestD) {
-                    bestD = d1;
-                    bestIdx = i;
-                    bestFlip = true;
-                }
-            }
-            used[bestIdx] = 1;
-            Stroke chosen = strokes[bestIdx];
-            if (bestFlip) {
-                reverseStroke(chosen);
-            }
-            route.push_back(std::move(chosen));
-        }
-
-        // Exact 2-opt refinement (for N strokes in text, N is typically < 200 -> sub-ms)
-        bool improved = true;
-        for (int pass = 0; pass < 200 && improved; ++pass) {
-            improved = false;
-
-            // Try moving path start: flip [0..j]
-            {
-                const Vec2 firstPt = route[0].front();
-                double minDelta = -1e-6;
-                int bestJ = -1;
-                for (size_t j = 0; j + 1 < n; ++j) {
-                    double d = dist(firstPt, route[j + 1].front()) -
-                               dist(route[j].back(), route[j + 1].front());
-                    if (d < minDelta) {
-                        minDelta = d;
-                        bestJ = static_cast<int>(j);
-                    }
-                }
-                if (bestJ >= 0) {
-                    std::reverse(route.begin(), route.begin() + bestJ + 1);
-                    for (int k = 0; k <= bestJ; ++k) {
-                        reverseStroke(route[k]);
-                    }
-                    improved = true;
-                }
-            }
-
-            // Middle reversals [i..j]
-            for (size_t i = 1; i + 1 < n; ++i) {
-                const Vec2& prevPt = route[i - 1].back();
-                const Vec2& oldFirst = route[i].front();
-                double base = dist(prevPt, oldFirst);
-                double minDelta = -1e-6;
-                int bestJ = -1;
-                for (size_t j = i; j + 1 < n; ++j) {
-                    double d = dist(prevPt, route[j].back()) +
-                               dist(oldFirst, route[j + 1].front()) -
-                               dist(route[j].back(), route[j + 1].front()) -
-                               base;
-                    if (d < minDelta) {
-                        minDelta = d;
-                        bestJ = static_cast<int>(j);
-                    }
-                }
-                if (bestJ >= 0) {
-                    std::reverse(route.begin() + i, route.begin() + bestJ + 1);
-                    for (size_t k = i; k <= static_cast<size_t>(bestJ); ++k) {
-                        reverseStroke(route[k]);
-                    }
-                    improved = true;
-                }
-            }
-
-            // Try moving path end: flip [j+1..n-1]
-            {
-                const Vec2 lastPt = route[n - 1].back();
-                double minDelta = -1e-6;
-                int bestJ = -1;
-                for (size_t j = 0; j + 1 < n; ++j) {
-                    double d = dist(route[j].back(), lastPt) -
-                               dist(route[j].back(), route[j + 1].front());
-                    if (d < minDelta) {
-                        minDelta = d;
-                        bestJ = static_cast<int>(j);
-                    }
-                }
-                if (bestJ >= 0) {
-                    std::reverse(route.begin() + bestJ + 1, route.end());
-                    for (size_t k = static_cast<size_t>(bestJ) + 1; k < n; ++k) {
-                        reverseStroke(route[k]);
-                    }
-                    improved = true;
-                }
-            }
-        }
-
-        double t = penUpTravel(route);
-        if (t < bestTravel) {
-            bestTravel = t;
-            bestRoute = std::move(route);
-        }
-    }
-
-    return bestRoute;
 }
 
 } // namespace
@@ -515,87 +350,88 @@ DrawingPlan planDrawing(const std::wstring& rawText, const ScreenRect& targetRec
     const double usableW = std::max(8.0, mapW - 2.0 * padX);
     const double usableH = std::max(8.0, mapH - 2.0 * padY);
 
-    // Upper bound on glyph height: single longest word must fit horizontally without splitting,
-    // and single-line text shouldn't exceed ~46% of map height so glyphs stay crisp.
-    double maxWordWidthUnits = 0.25;
+    double maxWordLow = 0.24;
+    double maxWordHigh = 0.24;
     for (const auto& w : words) {
-        maxWordWidthUnits = std::max(maxWordWidthUnits, measureUnits(w, 0.22));
+        maxWordLow = std::max(maxWordLow, measureUnits(w, 0.24));
+        maxWordHigh = std::max(maxWordHigh, measureUnits(w, 0.20));
     }
 
-    const double hCapFromWords = usableW / maxWordWidthUnits;
-    const double hCapFromBox = std::min(usableH * 0.46, 88.0);
-    double hHi = std::floor(std::min(hCapFromWords, hCapFromBox) * 2.0) * 0.5;
-    if (hHi < 4.0) {
-        hHi = std::max(4.0, std::min(hCapFromWords, usableH * 0.85));
+    const double hCapFromBox = std::min(usableH * kMaxSingleLineFrac, kMaxScalePx);
+    const int breakStep = static_cast<int>(std::floor(kSpacingBreakpointPx * 2.0)); // 52
+    const int maxBoxStep = std::max(8, static_cast<int>(std::floor(hCapFromBox * 2.0)));
+
+    double chosenScaleX = 0.0;
+    size_t packedLineCount = 0;
+
+    // Search high-scale regime (>= 26 px, spacing 0.20) first; if none fits, search low-scale (< 26 px, spacing 0.24).
+    if (!searchIntervalHalfPx(words, maxWordHigh, 0.20, usableW, usableH,
+                              breakStep, maxBoxStep, chosenScaleX, packedLineCount)) {
+        if (!searchIntervalHalfPx(words, maxWordLow, 0.24, usableW, usableH,
+                                  8, breakStep - 1, chosenScaleX, packedLineCount)) {
+            chosenScaleX = std::max(4.0, std::min(usableW / maxWordLow, hCapFromBox));
+            packedLineCount = greedyWrap(words, usableW / chosenScaleX, charSpacingRatio(chosenScaleX)).size();
+        }
     }
 
-    double chosenH = 0.0;
-    std::vector<std::wstring> chosenLines;
+    double sp = charSpacingRatio(chosenScaleX);
+    std::vector<std::wstring> chosenLines =
+        balanceLines(words, std::max<size_t>(1, packedLineCount), usableW / chosenScaleX, sp);
+    double chosenScaleY = computeBoundedScaleY(chosenScaleX, chosenLines.size(), usableH);
 
-    for (double h = hHi; h >= 4.0; h -= 0.5) {
-        const double sp = charSpacingRatio(h);
-        const double maxUnits = usableW / h;
-
-        // Check longest word fits at this spacing too
-        bool wordFits = true;
-        for (const auto& w : words) {
-            if (measureUnits(w, sp) > maxUnits + 1e-6) {
-                wordFits = false;
-                break;
+    // Prefer one word per line when practical without sacrificing substantial readable size.
+    if (words.size() >= 2 && words.size() <= 4 && chosenLines.size() < words.size()) {
+        double oneMaxX = std::min(usableW / maxWordHigh, kMaxScalePx);
+        double oneSp = (oneMaxX >= kSpacingBreakpointPx) ? 0.20 : 0.24;
+        if (oneSp > 0.20) {
+            oneMaxX = std::min(usableW / maxWordLow, kMaxScalePx);
+        }
+        const double oneVertUnits = totalVerticalUnits(words.size());
+        const double maxOneByHeight = usableH / oneVertUnits;
+        const double oneScaleX = std::floor(std::min(oneMaxX, maxOneByHeight) * 2.0) * 0.5;
+        if (oneScaleX >= 4.0) {
+            const double oneScaleY = computeBoundedScaleY(oneScaleX, words.size(), usableH);
+            if (oneScaleY >= 28.0 && (oneScaleY >= 0.80 * chosenScaleY || (words.size() <= 3 && oneScaleY >= 36.0))) {
+                chosenLines = words;
+                chosenScaleX = oneScaleX;
+                chosenScaleY = oneScaleY;
+                sp = charSpacingRatio(chosenScaleX);
             }
         }
-        if (!wordFits) {
-            continue;
-        }
-
-        std::vector<std::wstring> wrapped = greedyWrap(words, maxUnits, sp);
-        if (wrapped.empty()) {
-            continue;
-        }
-        const double totalH = static_cast<double>(wrapped.size()) * h +
-                              static_cast<double>(wrapped.size() - 1) * (kLineGapRatio * h);
-        if (totalH <= usableH + 1e-6) {
-            chosenH = h;
-            chosenLines = balanceLines(words, wrapped.size(), maxUnits, sp);
-            break;
-        }
-    }
-
-    // Extreme fallback for huge text: fit as small as needed
-    if (chosenLines.empty()) {
-        chosenH = 4.0;
-        const double sp = charSpacingRatio(chosenH);
-        chosenLines = greedyWrap(words, usableW / chosenH, sp);
     }
 
     plan.lines = chosenLines;
-    plan.glyphHeightPx = chosenH;
+    plan.glyphWidthScalePx = chosenScaleX;
+    plan.glyphHeightPx = chosenScaleY;
 
-    const double sp = charSpacingRatio(chosenH);
-    const double linePitch = (1.0 + kLineGapRatio) * chosenH;
+    const double linePitch = (1.0 + kLineGapRatio) * chosenScaleY;
     const double totalBlockH =
-        chosenLines.empty() ? 0.0 : (static_cast<double>(chosenLines.size() - 1) * linePitch + chosenH);
+        chosenLines.empty() ? 0.0 : (static_cast<double>(chosenLines.size() - 1) * linePitch + chosenScaleY);
 
-    // Emit raw pixel-space strokes centered horizontally per line and vertically overall
+    // Emit strokes strictly in natural reading order: top-to-bottom, left-to-right,
+    // completing each glyph and word sequentially for consistent appearance and immediate readability.
     const double centerX = targetRect.left + mapW * 0.5;
     const double startY = targetRect.top + (mapH - totalBlockH) * 0.5;
-    const double dpEps = (chosenH < 28.0) ? 0.65 : 0.35;
+
+    const double minX = static_cast<double>(targetRect.left + 1);
+    const double maxX = static_cast<double>(std::max(targetRect.left + 1, targetRect.right - 2));
+    const double minY = static_cast<double>(targetRect.top + 1);
+    const double maxY = static_cast<double>(std::max(targetRect.top + 1, targetRect.bottom - 2));
 
     std::vector<Stroke> allStrokes;
     for (size_t li = 0; li < chosenLines.size(); ++li) {
         const std::wstring& line = chosenLines[li];
-        const double lineW = measureUnits(line, sp) * chosenH;
+        const double lineW = measureUnits(line, sp) * chosenScaleX;
         double cursorX = centerX - lineW * 0.5;
         const double lineY = startY + static_cast<double>(li) * linePitch;
         bool prevGlyph = false;
 
-        std::vector<Stroke> glyphMerged;
         for (wchar_t ch : line) {
             if (ch == L' ') {
                 if (prevGlyph) {
-                    cursorX += sp * chosenH;
+                    cursorX += sp * chosenScaleX;
                 }
-                cursorX += kSpaceWidthRatio * chosenH;
+                cursorX += kSpaceWidthRatio * chosenScaleX;
                 prevGlyph = false;
                 continue;
             }
@@ -604,50 +440,36 @@ DrawingPlan planDrawing(const std::wstring& rawText, const ScreenRect& targetRec
                 continue;
             }
             if (prevGlyph) {
-                cursorX += sp * chosenH;
+                cursorX += sp * chosenScaleX;
             }
-            std::vector<Stroke> perGlyph;
-            perGlyph.reserve(g->strokes.size());
+
             for (const auto& s : g->strokes) {
                 Stroke ps;
                 ps.reserve(s.size());
                 for (const auto& pt : s) {
-                    ps.push_back({cursorX + pt.x * chosenH, lineY + pt.y * chosenH});
+                    const double px = std::clamp(cursorX + pt.x * chosenScaleX, minX, maxX);
+                    const double py = std::clamp(lineY + pt.y * chosenScaleY, minY, maxY);
+                    ps.push_back({px, py});
                 }
-                ps = simplifyStrokeDP(ps, dpEps);
+                ps = cleanSparseVertices(ps);
                 if (ps.size() >= 2) {
-                    perGlyph.push_back(std::move(ps));
+                    allStrokes.push_back(std::move(ps));
                 }
             }
-            // Merge shared-endpoint strokes within each glyph first
-            perGlyph = mergeTouchingStrokes(std::move(perGlyph), 0.75);
-            for (auto& s : perGlyph) {
-                allStrokes.push_back(std::move(s));
-            }
-            cursorX += g->width * chosenH;
+            cursorX += g->width * chosenScaleX;
             prevGlyph = true;
         }
     }
 
-    // Optimize stroke ordering & direction across the layout without merging across separate letters
-    allStrokes = optimizeStrokeOrder(std::move(allStrokes));
-
-    // Strictly clamp all stroke coordinates inside the calibrated region
-    const double minX = static_cast<double>(targetRect.left + 1);
-    const double maxX = static_cast<double>(std::max(targetRect.left + 1, targetRect.right - 2));
-    const double minY = static_cast<double>(targetRect.top + 1);
-    const double maxY = static_cast<double>(std::max(targetRect.top + 1, targetRect.bottom - 2));
-
-    for (auto& s : allStrokes) {
-        for (auto& p : s) {
-            p.x = std::max(minX, std::min(maxX, p.x));
-            p.y = std::max(minY, std::min(maxY, p.y));
+    for (size_t i = 0; i < allStrokes.size(); ++i) {
+        const Stroke& s = allStrokes[i];
+        for (size_t j = 1; j < s.size(); ++j) {
+            plan.totalInkPx += dist(s[j - 1], s[j]);
         }
-        for (size_t i = 1; i < s.size(); ++i) {
-            plan.totalInkPx += dist(s[i - 1], s[i]);
+        if (i > 0) {
+            plan.totalTravelPx += dist(allStrokes[i - 1].back(), s.front());
         }
     }
-    plan.totalTravelPx = penUpTravel(allStrokes);
     plan.strokes = std::move(allStrokes);
     return plan;
 }

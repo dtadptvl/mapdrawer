@@ -16,70 +16,9 @@ ULONG_PTR g_gdiplusToken = 0;
 constexpr DWORD kOverlayExStyle =
     WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED;
 
-struct LayeredSurface {
-    HDC memDc = nullptr;
-    HBITMAP dib = nullptr;
-    HGDIOBJ oldBmp = nullptr;
-    int width = 0;
-    int height = 0;
-
-    bool init(int w, int h) {
-        if (w <= 0 || h <= 0) {
-            return false;
-        }
-        width = w;
-        height = h;
-        HDC screenDc = GetDC(nullptr);
-        memDc = CreateCompatibleDC(screenDc);
-        BITMAPINFO bmi{};
-        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-        bmi.bmiHeader.biWidth = w;
-        bmi.bmiHeader.biHeight = -h; // top-down DIB
-        bmi.bmiHeader.biPlanes = 1;
-        bmi.bmiHeader.biBitCount = 32;
-        bmi.bmiHeader.biCompression = BI_RGB;
-        void* bits = nullptr;
-        dib = CreateDIBSection(screenDc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
-        ReleaseDC(nullptr, screenDc);
-        if (!memDc || !dib || !bits) {
-            cleanup();
-            return false;
-        }
-        ZeroMemory(bits, static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
-        oldBmp = SelectObject(memDc, dib);
-        return true;
-    }
-
-    void commit(HWND hwnd, int x, int y) {
-        if (!hwnd || !memDc) {
-            return;
-        }
-        POINT dst{x, y};
-        SIZE sz{width, height};
-        POINT src{0, 0};
-        BLENDFUNCTION bf{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-        UpdateLayeredWindow(hwnd, nullptr, &dst, &sz, memDc, &src, 0, &bf, ULW_ALPHA);
-    }
-
-    void cleanup() {
-        if (memDc && oldBmp) {
-            SelectObject(memDc, oldBmp);
-            oldBmp = nullptr;
-        }
-        if (dib) {
-            DeleteObject(dib);
-            dib = nullptr;
-        }
-        if (memDc) {
-            DeleteDC(memDc);
-            memDc = nullptr;
-        }
-    }
-
-    ~LayeredSurface() {
-        cleanup();
-    }
-};
+bool sameRect(const ScreenRect& a, const ScreenRect& b) {
+    return a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom;
+}
 
 void addRoundedRectPath(Gdiplus::GraphicsPath& path, Gdiplus::REAL x, Gdiplus::REAL y,
                         Gdiplus::REAL w, Gdiplus::REAL h, Gdiplus::REAL r) {
@@ -149,6 +88,79 @@ void showTopmostNoActivate(HWND hwnd) {
 
 } // namespace
 
+// ---------------- LayeredSurface ----------------
+
+bool LayeredSurface::ensureSize(int w, int h) {
+    if (w <= 0 || h <= 0) {
+        return false;
+    }
+    if (memDc && dib && bits && width == w && height == h) {
+        clearPixels();
+        return true;
+    }
+
+    cleanup();
+    width = w;
+    height = h;
+    HDC screenDc = GetDC(nullptr);
+    memDc = CreateCompatibleDC(screenDc);
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h; // top-down DIB
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    dib = CreateDIBSection(screenDc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    ReleaseDC(nullptr, screenDc);
+    if (!memDc || !dib || !bits) {
+        cleanup();
+        return false;
+    }
+    oldBmp = SelectObject(memDc, dib);
+    clearPixels();
+    return true;
+}
+
+void LayeredSurface::clearPixels() {
+    if (bits && width > 0 && height > 0) {
+        ZeroMemory(bits, static_cast<size_t>(width) * static_cast<size_t>(height) * 4);
+    }
+}
+
+void LayeredSurface::commit(HWND hwnd, int x, int y) const {
+    if (!hwnd || !memDc) {
+        return;
+    }
+    POINT dst{x, y};
+    SIZE sz{width, height};
+    POINT src{0, 0};
+    BLENDFUNCTION bf{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    UpdateLayeredWindow(hwnd, nullptr, &dst, &sz, memDc, &src, 0, &bf, ULW_ALPHA);
+}
+
+void LayeredSurface::cleanup() {
+    if (memDc && oldBmp) {
+        SelectObject(memDc, oldBmp);
+        oldBmp = nullptr;
+    }
+    if (dib) {
+        DeleteObject(dib);
+        dib = nullptr;
+    }
+    if (memDc) {
+        DeleteDC(memDc);
+        memDc = nullptr;
+    }
+    bits = nullptr;
+    width = 0;
+    height = 0;
+}
+
+LayeredSurface::~LayeredSurface() {
+    cleanup();
+}
+
 void initOverlayGraphics() {
     if (g_gdiplusToken == 0) {
         Gdiplus::GdiplusStartupInput input;
@@ -176,6 +188,7 @@ bool HintOverlay::create(HINSTANCE hInst) {
 }
 
 void HintOverlay::destroy() {
+    m_surface.cleanup();
     if (m_hwnd) {
         DestroyWindow(m_hwnd);
         m_hwnd = nullptr;
@@ -195,6 +208,7 @@ void HintOverlay::hide() {
         ShowWindow(m_hwnd, SW_HIDE);
     }
     m_visible = false;
+    m_surface.cleanup();
 }
 
 bool HintOverlay::isVisible() const { return m_visible; }
@@ -205,10 +219,9 @@ void HintOverlay::render(const ScreenRect& bounds) {
     const int x = bounds.left + (bounds.width() - w) / 2;
     const int y = bounds.top + (bounds.height() - h) / 2;
 
-    LayeredSurface surf;
-    if (!surf.init(w, h)) return;
+    if (!m_surface.ensureSize(w, h)) return;
 
-    Gdiplus::Graphics g(surf.memDc);
+    Gdiplus::Graphics g(m_surface.memDc);
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
 
@@ -229,7 +242,7 @@ void HintOverlay::render(const ScreenRect& bounds) {
     Gdiplus::RectF rf(0.0f, 0.0f, static_cast<Gdiplus::REAL>(w), static_cast<Gdiplus::REAL>(h));
     g.DrawString(L"Ctrl + Shift + Del to calibrate", -1, &font, rf, &sf, &textBrush);
 
-    surf.commit(m_hwnd, x, y);
+    m_surface.commit(m_hwnd, x, y);
 }
 
 // ---------------- CalibrationOverlay ----------------
@@ -245,6 +258,7 @@ bool CalibrationOverlay::create(HINSTANCE hInst) {
 }
 
 void CalibrationOverlay::destroy() {
+    m_surface.cleanup();
     if (m_hwnd) {
         DestroyWindow(m_hwnd);
         m_hwnd = nullptr;
@@ -273,6 +287,7 @@ void CalibrationOverlay::hide() {
         ShowWindow(m_hwnd, SW_HIDE);
     }
     m_visible = false;
+    m_surface.cleanup();
 }
 
 bool CalibrationOverlay::isVisible() const { return m_visible; }
@@ -280,10 +295,9 @@ bool CalibrationOverlay::isVisible() const { return m_visible; }
 void CalibrationOverlay::render(const ScreenRect& dotaBounds, bool dragging, POINT startPt, POINT curPt) {
     const int w = dotaBounds.width();
     const int h = dotaBounds.height();
-    LayeredSurface surf;
-    if (!surf.init(w, h)) return;
+    if (!m_surface.ensureSize(w, h)) return;
 
-    Gdiplus::Graphics g(surf.memDc);
+    Gdiplus::Graphics g(m_surface.memDc);
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
 
@@ -301,7 +315,6 @@ void CalibrationOverlay::render(const ScreenRect& dotaBounds, bool dragging, POI
     }
 
     if (hasRect) {
-        // Leave the selected minimap area completely clear so user sees exact map bounds
         Gdiplus::Region reg(Gdiplus::Rect(0, 0, w, h));
         reg.Exclude(Gdiplus::Rect(sx0, sy0, sx1 - sx0, sy1 - sy0));
         g.FillRegion(&scrimBrush, &reg);
@@ -310,8 +323,6 @@ void CalibrationOverlay::render(const ScreenRect& dotaBounds, bool dragging, POI
         g.DrawRectangle(&borderPen, static_cast<Gdiplus::REAL>(sx0), static_cast<Gdiplus::REAL>(sy0),
                         static_cast<Gdiplus::REAL>(sx1 - sx0), static_cast<Gdiplus::REAL>(sy1 - sy0));
 
-        // Corner ticks
-        Gdiplus::Pen cornerPen(Gdiplus::Color(255, 245, 200, 82), 3.0f);
         const int bw = sx1 - sx0;
         const int bh = sy1 - sy0;
         wchar_t sizeLabel[64] = {};
@@ -340,7 +351,6 @@ void CalibrationOverlay::render(const ScreenRect& dotaBounds, bool dragging, POI
         g.FillRectangle(&scrimBrush, 0, 0, w, h);
     }
 
-    // Top instruction banner
     const int banW = std::min(460, std::max(260, w - 32));
     const int banH = 44;
     const int banX = (w - banW) / 2;
@@ -362,7 +372,7 @@ void CalibrationOverlay::render(const ScreenRect& dotaBounds, bool dragging, POI
                                 static_cast<Gdiplus::REAL>(banW), static_cast<Gdiplus::REAL>(banH)),
                  &sf, &banBrush);
 
-    surf.commit(m_hwnd, dotaBounds.left, dotaBounds.top);
+    m_surface.commit(m_hwnd, dotaBounds.left, dotaBounds.top);
 }
 
 // ---------------- ConfirmationOverlay ----------------
@@ -378,6 +388,7 @@ bool ConfirmationOverlay::create(HINSTANCE hInst) {
 }
 
 void ConfirmationOverlay::destroy() {
+    m_surface.cleanup();
     if (m_hwnd) {
         DestroyWindow(m_hwnd);
         m_hwnd = nullptr;
@@ -397,6 +408,7 @@ void ConfirmationOverlay::hide() {
         ShowWindow(m_hwnd, SW_HIDE);
     }
     m_visible = false;
+    m_surface.cleanup();
 }
 
 bool ConfirmationOverlay::isVisible() const { return m_visible; }
@@ -406,20 +418,17 @@ void ConfirmationOverlay::render(const ScreenRect& calRect, const ScreenRect& do
     const int cardW = std::clamp(std::max(calRect.width(), 230), 210, std::min(280, maxAvailW));
     const int cardH = 46;
 
-    // Position cleanly ABOVE the calibrated minimap (not overlapping it), clearing the HUD bezel
     int cardX = calRect.left + (calRect.width() - cardW) / 2;
     cardX = std::clamp(cardX, dotaBounds.left + 6, std::max(dotaBounds.left + 6, dotaBounds.right - cardW - 6));
 
     int cardY = calRect.top - cardH - 14;
     if (cardY < dotaBounds.top + 6) {
-        // Fallback below minimap if user placed calibration near top edge
         cardY = std::min(dotaBounds.bottom - cardH - 6, calRect.bottom + 14);
     }
 
-    LayeredSurface surf;
-    if (!surf.init(cardW, cardH)) return;
+    if (!m_surface.ensureSize(cardW, cardH)) return;
 
-    Gdiplus::Graphics g(surf.memDc);
+    Gdiplus::Graphics g(m_surface.memDc);
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
 
@@ -444,7 +453,7 @@ void ConfirmationOverlay::render(const ScreenRect& calRect, const ScreenRect& do
                  Gdiplus::RectF(4.0f, 3.0f + halfH, static_cast<Gdiplus::REAL>(cardW - 8), halfH),
                  &sf, &lineBrush);
 
-    surf.commit(m_hwnd, cardX, cardY);
+    m_surface.commit(m_hwnd, cardX, cardY);
 }
 
 // ---------------- InputOverlay ----------------
@@ -460,27 +469,32 @@ bool InputOverlay::create(HINSTANCE hInst) {
 }
 
 void InputOverlay::destroy() {
+    m_surface.cleanup();
     if (m_hwnd) {
         DestroyWindow(m_hwnd);
         m_hwnd = nullptr;
     }
     m_visible = false;
+    m_planValid = false;
 }
 
-void InputOverlay::showForMinimap(const ScreenRect& calRect, const ScreenRect& dotaBounds, const std::wstring& text) {
+void InputOverlay::showForMinimap(const ScreenRect& calRect,
+                                  const ScreenRect& dotaBounds,
+                                  const std::wstring& text,
+                                  const TimingConfig& timing) {
     if (!m_hwnd || !calRect.isValid(36)) return;
     m_calRect = calRect;
     m_dotaBounds = dotaBounds;
     m_text = text;
+    m_timing = timing;
     m_caretOn = true;
+    m_planValid = false;
 
     const int maxW = std::max(200, dotaBounds.width() - 16);
     const int maxH = std::max(180, dotaBounds.height() - 16);
     const int dlgW = std::min(300, maxW);
     const int dlgH = std::min(340, maxH);
 
-    // Prefer placing the dialog neatly above the calibrated minimap (without obscuring it),
-    // or beside/below if near the top edge, clamped cleanly inside Dota's client rect.
     int x = calRect.left + (calRect.width() - dlgW) / 2;
     x = std::clamp(x, dotaBounds.left + 8, std::max(dotaBounds.left + 8, dotaBounds.right - dlgW - 8));
 
@@ -499,7 +513,10 @@ void InputOverlay::showForMinimap(const ScreenRect& calRect, const ScreenRect& d
 }
 
 void InputOverlay::updateText(const std::wstring& text) {
-    m_text = text;
+    if (m_text != text) {
+        m_text = text;
+        m_planValid = false;
+    }
     m_caretOn = true;
     if (m_visible) {
         render();
@@ -518,23 +535,35 @@ void InputOverlay::hide() {
         ShowWindow(m_hwnd, SW_HIDE);
     }
     m_visible = false;
+    m_surface.cleanup();
 }
 
 bool InputOverlay::isVisible() const { return m_visible; }
+
+void InputOverlay::ensurePlanUpToDate() {
+    if (m_planValid && m_cachedText == m_text && sameRect(m_cachedCalRect, m_calRect)) {
+        return;
+    }
+    m_cachedText = m_text;
+    m_cachedCalRect = m_calRect;
+    m_cachedPlan = planDrawing(m_text, m_calRect);
+    m_cachedEst = estimateExecution(m_cachedPlan, m_timing);
+    m_planValid = true;
+    ++m_planComputeCount;
+}
 
 void InputOverlay::render() {
     const int w = m_dialogRect.width();
     const int h = m_dialogRect.height();
     if (w <= 0 || h <= 0) return;
 
-    LayeredSurface surf;
-    if (!surf.init(w, h)) return;
+    ensurePlanUpToDate();
+    if (!m_surface.ensureSize(w, h)) return;
 
-    Gdiplus::Graphics g(surf.memDc);
+    Gdiplus::Graphics g(m_surface.memDc);
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
 
-    // Card shell
     fillAndStrokeRounded(g, 1.5f, 1.5f, static_cast<Gdiplus::REAL>(w - 3), static_cast<Gdiplus::REAL>(h - 3), 10.0f,
                          Gdiplus::Color(235, 16, 20, 26),
                          Gdiplus::Color(230, 212, 168, 67), 1.5f);
@@ -550,14 +579,15 @@ void InputOverlay::render() {
     Gdiplus::SolidBrush textBrush(Gdiplus::Color(255, 244, 247, 252));
 
     const int pad = 12;
-    const DrawingPlan plan = planDrawing(m_text, m_calRect);
+    const DrawingPlan& plan = m_cachedPlan;
 
-    // Header
+    // Header + execution duration estimate from actual timing model
     g.DrawString(L"MINIMAP DRAWER", -1, &titleFont,
                  Gdiplus::PointF(static_cast<Gdiplus::REAL>(pad), 10.0f), &goldBrush);
     if (!plan.strokes.empty()) {
-        wchar_t stats[64] = {};
-        swprintf_s(stats, L"%.0fpx | %zu strokes", plan.glyphHeightPx, plan.strokes.size());
+        wchar_t stats[80] = {};
+        swprintf_s(stats, L"%.0fpx | %zu st | ~%.1fs",
+                   plan.glyphHeightPx, plan.strokes.size(), m_cachedEst.durationMs / 1000.0);
         Gdiplus::StringFormat sfRight;
         sfRight.SetAlignment(Gdiplus::StringAlignmentFar);
         g.DrawString(stats, -1, &metaFont,
@@ -589,7 +619,6 @@ void InputOverlay::render() {
                                     static_cast<Gdiplus::REAL>(w - pad * 2 - 16), static_cast<Gdiplus::REAL>(boxH)),
                      &sfPh, &dimBrush);
     } else {
-        // Keep trailing end visible if longer than box width
         if (displayStr.size() > 26) {
             displayStr = L"..." + displayStr.substr(displayStr.size() - 24);
         }
@@ -626,7 +655,6 @@ void InputOverlay::render() {
                          Gdiplus::Color(255, 13, 19, 24),
                          Gdiplus::Color(170, 62, 78, 96), 1.0f);
 
-    // Subtle minimap diagonal river / center crosshairs to mimic in-game minimap context
     {
         Gdiplus::Pen gridPen(Gdiplus::Color(40, 120, 145, 170), 1.0f);
         g.DrawLine(&gridPen, static_cast<Gdiplus::REAL>(prevX + 4), static_cast<Gdiplus::REAL>(prevY + 4),
@@ -637,7 +665,6 @@ void InputOverlay::render() {
                    static_cast<Gdiplus::REAL>(prevX + prevW - 4), static_cast<Gdiplus::REAL>(prevY + prevH / 2));
     }
 
-    // Render the EXACT planned strokes mapped linearly from m_calRect to preview box
     if (!plan.strokes.empty()) {
         const double sx = static_cast<double>(prevW) / static_cast<double>(m_calRect.width());
         const double sy = static_cast<double>(prevH) / static_cast<double>(m_calRect.height());
@@ -667,7 +694,6 @@ void InputOverlay::render() {
         }
     }
 
-    // Footer hints
     Gdiplus::StringFormat sfFoot;
     sfFoot.SetAlignment(Gdiplus::StringAlignmentCenter);
     sfFoot.SetLineAlignment(Gdiplus::StringAlignmentCenter);
@@ -676,7 +702,7 @@ void InputOverlay::render() {
                                 static_cast<Gdiplus::REAL>(w - pad * 2), static_cast<Gdiplus::REAL>(footerH)),
                  &sfFoot, &dimBrush);
 
-    surf.commit(m_hwnd, m_dialogRect.left, m_dialogRect.top);
+    m_surface.commit(m_hwnd, m_dialogRect.left, m_dialogRect.top);
 }
 
 } // namespace md

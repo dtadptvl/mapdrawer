@@ -431,7 +431,7 @@ void Application::openInputDialog() {
 
     m_inputOpen = true;
     m_inputText.clear();
-    m_inputOverlay.showForMinimap(calRect, dotaClient, m_inputText);
+    m_inputOverlay.showForMinimap(calRect, dotaClient, m_inputText, m_cfg.timing);
     SetTimer(m_hwnd, TIMER_INPUT_CARET, 500, nullptr);
     installKeyboardHook();
 }
@@ -442,6 +442,7 @@ void Application::closeInputDialog(bool submit) {
     }
     m_inputOpen = false;
     KillTimer(m_hwnd, TIMER_INPUT_CARET);
+    DrawingPlan previewPlan = m_inputOverlay.cachedPlan();
     m_inputOverlay.hide();
 
     std::wstring textToDraw;
@@ -459,7 +460,15 @@ void Application::closeInputDialog(bool submit) {
         ScreenRect dotaClient = getWindowClientScreenRect(fg);
         ScreenRect calRect = resolveCalibratedRect(m_cfg.calib, dotaClient);
         if (calRect.isValid(36)) {
-            executeDrawAsync(std::move(textToDraw), calRect);
+            if (previewPlan.targetRect.left == calRect.left &&
+                previewPlan.targetRect.top == calRect.top &&
+                previewPlan.targetRect.right == calRect.right &&
+                previewPlan.targetRect.bottom == calRect.bottom &&
+                !previewPlan.strokes.empty()) {
+                executeDrawAsync(std::move(previewPlan));
+            } else {
+                executeDrawAsync(planDrawing(textToDraw, calRect));
+            }
             return;
         }
     }
@@ -467,7 +476,7 @@ void Application::closeInputDialog(bool submit) {
     updatePersistentStatusOverlay();
 }
 
-void Application::executeDrawAsync(std::wstring text, ScreenRect targetRect) {
+void Application::executeDrawAsync(DrawingPlan plan) {
     if (m_isDrawing.exchange(true)) {
         return;
     }
@@ -476,7 +485,6 @@ void Application::executeDrawAsync(std::wstring text, ScreenRect targetRect) {
     }
 
     m_abortDraw.store(false, std::memory_order_relaxed);
-    DrawingPlan plan = planDrawing(text, targetRect);
     if (plan.strokes.empty()) {
         m_isDrawing.store(false);
         return;
