@@ -1,0 +1,500 @@
+#include "config.hpp"
+#include "dota_window.hpp"
+#include "font.hpp"
+#include "input_engine.hpp"
+#include "layout.hpp"
+#include "overlay_windows.hpp"
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <objidl.h>
+#include <gdiplus.h>
+
+#include <atomic>
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+namespace {
+
+int g_failures = 0;
+
+#define CHECK(cond)                                                                      \
+    do {                                                                                 \
+        if (!(cond)) {                                                                   \
+            std::fprintf(stderr, "FAIL [%s:%d]: %s\n", __FILE__, __LINE__, #cond);       \
+            ++g_failures;                                                                \
+        }                                                                                \
+    } while (0)
+
+int getEncoderClsid(const WCHAR* format, CLSID* pClsid) {
+    UINT num = 0, size = 0;
+    Gdiplus::GetImageEncodersSize(&num, &size);
+    if (size == 0) return -1;
+    std::vector<BYTE> buf(size);
+    auto* pInfo = reinterpret_cast<Gdiplus::ImageCodecInfo*>(buf.data());
+    Gdiplus::GetImageEncoders(num, size, pInfo);
+    for (UINT j = 0; j < num; ++j) {
+        if (wcscmp(pInfo[j].MimeType, format) == 0) {
+            *pClsid = pInfo[j].Clsid;
+            return static_cast<int>(j);
+        }
+    }
+    return -1;
+}
+
+void renderPlanToPng(const md::DrawingPlan& plan, const wchar_t* title, const wchar_t* outPath) {
+    const int w = std::max(100, plan.targetRect.width());
+    const int h = std::max(100, plan.targetRect.height());
+
+    Gdiplus::Bitmap bmp(w, h, PixelFormat32bppARGB);
+    Gdiplus::Graphics g(&bmp);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    g.Clear(Gdiplus::Color(255, 16, 22, 28));
+
+    // Faint minimap border & river diagonal
+    Gdiplus::Pen borderPen(Gdiplus::Color(180, 90, 110, 130), 1.0f);
+    g.DrawRectangle(&borderPen, 0, 0, w - 1, h - 1);
+    Gdiplus::Pen gridPen(Gdiplus::Color(40, 120, 150, 180), 1.0f);
+    g.DrawLine(&gridPen, 0, 0, w, h);
+
+    // Draw strokes exactly as executed
+    Gdiplus::Pen inkPen(Gdiplus::Color(255, 110, 246, 178), 2.4f);
+    inkPen.SetStartCap(Gdiplus::LineCapRound);
+    inkPen.SetEndCap(Gdiplus::LineCapRound);
+    inkPen.SetLineJoin(Gdiplus::LineJoinRound);
+
+    for (const auto& s : plan.strokes) {
+        if (s.size() < 2) continue;
+        std::vector<Gdiplus::PointF> pts;
+        pts.reserve(s.size());
+        for (const auto& p : s) {
+            pts.push_back(Gdiplus::PointF(
+                static_cast<float>(p.x - plan.targetRect.left),
+                static_cast<float>(p.y - plan.targetRect.top)));
+        }
+        g.DrawLines(&inkPen, pts.data(), static_cast<INT>(pts.size()));
+    }
+
+    Gdiplus::FontFamily ff(L"Segoe UI");
+    Gdiplus::Font font(&ff, 10.0f, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+    Gdiplus::SolidBrush lblBrush(Gdiplus::Color(180, 200, 210, 220));
+    wchar_t label[128] = {};
+    swprintf_s(label, L"%s (%.0fpx, %zu st)", title, plan.glyphHeightPx, plan.strokes.size());
+    g.DrawString(label, -1, &font, Gdiplus::PointF(4.0f, 2.0f), &lblBrush);
+
+    CLSID clsid{};
+    if (getEncoderClsid(L"image/png", &clsid) >= 0) {
+        bmp.Save(outPath, &clsid, nullptr);
+    }
+}
+
+void testFontAndNormalization() {
+    for (wchar_t c = L'A'; c <= L'Z'; ++c) {
+        CHECK(md::getGlyph(c) != nullptr);
+        wchar_t lower = static_cast<wchar_t>(c - L'A' + L'a');
+        CHECK(md::getGlyph(lower) == md::getGlyph(c));
+    }
+    for (wchar_t c = L'0'; c <= L'9'; ++c) {
+        CHECK(md::getGlyph(c) != nullptr);
+    }
+    CHECK(md::normalizeInputText(L"  go   roshan! ") == L"GO ROSHAN!");
+    CHECK(md::normalizeInputText(L"stop feeding mid") == L"STOP FEEDING MID");
+    CHECK(md::normalizeInputText(L"   ") == L"");
+}
+
+void testLayoutAndGeometry() {
+    const md::ScreenRect map1080{15, 816, 275, 1072}; // 260x256
+    const std::vector<std::wstring> samples = {
+        L"FEEDER",
+        L"GO ROSHAN",
+        L"STOP FEEDING MID",
+        L"PUSH TOP TOWER NOW OR LOSE",
+        L"ABCDEFG HIJKLMN OPQRSTU VWXYZ 0123456789"
+    };
+
+    for (const auto& msg : samples) {
+        md::DrawingPlan plan = md::planDrawing(msg, map1080);
+        CHECK(!plan.lines.empty());
+        CHECK(!plan.strokes.empty());
+        CHECK(plan.glyphHeightPx >= 10.0);
+
+        // Verify no word was split across lines: rejoining lines with ' ' must match normalized input
+        std::wstring rejoined;
+        for (size_t i = 0; i < plan.lines.size(); ++i) {
+            if (i > 0) rejoined.push_back(L' ');
+            rejoined += plan.lines[i];
+        }
+        CHECK(rejoined == msg);
+
+        // Verify all coordinates stay strictly inside calibrated region and check symmetry
+        double minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+        for (const auto& s : plan.strokes) {
+            CHECK(s.size() >= 2);
+            for (const auto& p : s) {
+                CHECK(p.x >= map1080.left && p.x <= map1080.right - 1);
+                CHECK(p.y >= map1080.top && p.y <= map1080.bottom - 1);
+                minX = std::min(minX, p.x);
+                maxX = std::max(maxX, p.x);
+                minY = std::min(minY, p.y);
+                maxY = std::max(maxY, p.y);
+            }
+        }
+        double centerOffsetX = std::abs(((minX + maxX) * 0.5) - ((map1080.left + map1080.right) * 0.5));
+        double centerOffsetY = std::abs(((minY + maxY) * 0.5) - ((map1080.top + map1080.bottom) * 0.5));
+        CHECK(centerOffsetX < 18.0);
+        CHECK(centerOffsetY < 18.0);
+
+        std::printf("Layout \"%ls\": lines=%zu height=%.1fpx strokes=%zu ink=%.0fpx travel=%.0fpx\n",
+                    msg.c_str(), plan.lines.size(), plan.glyphHeightPx,
+                    plan.strokes.size(), plan.totalInkPx, plan.totalTravelPx);
+    }
+
+    // Visual render sheets for inspection
+    const wchar_t* outDir = L"C:\\Users\\PC\\.gemini\\antigravity\\brain\\cd1dbaf5-5431-43c1-a61c-501aaee6ca41\\scratch";
+    wchar_t pathBuf[512] = {};
+    swprintf_s(pathBuf, L"%s\\preview_feeder.png", outDir);
+    renderPlanToPng(md::planDrawing(L"FEEDER", map1080), L"FEEDER", pathBuf);
+    swprintf_s(pathBuf, L"%s\\preview_roshan.png", outDir);
+    renderPlanToPng(md::planDrawing(L"GO ROSHAN", map1080), L"GO ROSHAN", pathBuf);
+    swprintf_s(pathBuf, L"%s\\preview_stop_feeding.png", outDir);
+    renderPlanToPng(md::planDrawing(L"STOP FEEDING MID", map1080), L"STOP FEEDING MID", pathBuf);
+    swprintf_s(pathBuf, L"%s\\preview_long.png", outDir);
+    renderPlanToPng(md::planDrawing(L"PUSH TOP TOWER NOW OR LOSE", map1080), L"LONG MSG", pathBuf);
+    swprintf_s(pathBuf, L"%s\\preview_charset.png", outDir);
+    renderPlanToPng(md::planDrawing(L"ABCDEFG HIJKLMN OPQRSTU VWXYZ 0123456789", md::ScreenRect{0, 0, 320, 320}), L"CHARSET", pathBuf);
+
+    // Also verify unbroken giant single word is never split across lines
+    auto giant = md::planDrawing(L"ABCDEFGHIJKLMNOPQRSTUVWXYZ", map1080);
+    CHECK(giant.lines.size() == 1);
+    CHECK(giant.lines[0] == L"ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+}
+
+void testCalibrationAndResolutionAdaptation() {
+    // 1920x1080 left-sided minimap
+    md::ScreenRect client1080{0, 0, 1920, 1080};
+    md::ScreenRect leftSel{14, 818, 274, 1072}; // 260x254
+    auto calLeft = md::createCalibrationFromSelection(leftSel, client1080);
+    CHECK(calLeft.valid);
+    CHECK(calLeft.side == md::MinimapSide::Left);
+
+    // Same resolution round-trip
+    auto r1080 = md::resolveCalibratedRect(calLeft, client1080);
+    CHECK(std::abs(r1080.left - leftSel.left) <= 1);
+    CHECK(std::abs(r1080.top - leftSel.top) <= 1);
+    CHECK(std::abs(r1080.width() - leftSel.width()) <= 1);
+    CHECK(std::abs(r1080.height() - leftSel.height()) <= 1);
+
+    // Adapted to 1280x720 (0.6667x scale)
+    auto r720 = md::resolveCalibratedRect(calLeft, md::ScreenRect{0, 0, 1280, 720});
+    CHECK(r720.isValid(36));
+    CHECK(std::abs(r720.width() - 173) <= 2);
+    CHECK(r720.left >= 0 && r720.bottom <= 720);
+
+    // Adapted to 2560x1080 ultrawide (height-anchored to left edge!)
+    auto rUltra = md::resolveCalibratedRect(calLeft, md::ScreenRect{0, 0, 2560, 1080});
+    CHECK(rUltra.left == 14);
+    CHECK(rUltra.width() == 260);
+
+    // Windowed mode shifted to (100, 50)
+    auto rWin = md::resolveCalibratedRect(calLeft, md::ScreenRect{100, 50, 1380, 770});
+    CHECK(rWin.left >= 100 && rWin.bottom <= 770);
+    CHECK(std::abs((rWin.left - 100) - r720.left) <= 1);
+
+    // Right-sided minimap
+    md::ScreenRect rightSel{1646, 818, 1906, 1072};
+    auto calRight = md::createCalibrationFromSelection(rightSel, client1080);
+    CHECK(calRight.valid);
+    CHECK(calRight.side == md::MinimapSide::Right);
+    auto rRightUltra = md::resolveCalibratedRect(calRight, md::ScreenRect{0, 0, 2560, 1080});
+    CHECK(rRightUltra.right == 2560 - 14);
+    CHECK(rRightUltra.width() == 260);
+
+    // Invalid tiny selection rejected
+    auto badCal = md::createCalibrationFromSelection(md::ScreenRect{10, 10, 25, 25}, client1080);
+    CHECK(!badCal.valid);
+    auto badRes = md::resolveCalibratedRect(badCal, client1080);
+    CHECK(!badRes.isValid());
+}
+
+void testFocusLossSafetyAndPixelMapping() {
+    // Verify virtual desktop coordinate conversion round-trip stays within bounds
+    const int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    const int vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    const int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    const int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    int32_t ax = 0, ay = 0;
+    md::screenPixelToVirtualAbsolute(vx, vy, ax, ay);
+    CHECK(ax == 0 && ay == 0);
+    md::screenPixelToVirtualAbsolute(vx + vw - 1, vy + vh - 1, ax, ay);
+    CHECK(ax == 65535 && ay == 65535);
+
+    // Verify drawing refuses to execute if Dota 2 is NOT foreground
+    md::setTargetProcessNameForTest(L"nonexistent_dota_process_12345.exe");
+    md::DrawingPlan plan = md::planDrawing(L"FEEDER", md::ScreenRect{20, 820, 270, 1060});
+    std::atomic<bool> abortFlag{false};
+    md::DrawStats stats = md::executeDrawingPlan(plan, md::TimingConfig{}, abortFlag);
+    CHECK(!stats.completed);
+    CHECK(stats.abortedFocusLost);
+    CHECK(stats.strokesDrawn == 0);
+    md::setTargetProcessNameForTest(nullptr);
+}
+
+void testConfigPersistenceAndOverlays() {
+    // Save/load round-trip (preserving any existing user config)
+    const std::wstring cfgPath = md::getConfigFilePath();
+    std::vector<BYTE> backup;
+    bool hadBackup = false;
+    {
+        HANDLE h = CreateFileW(cfgPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            DWORD sz = GetFileSize(h, nullptr);
+            if (sz > 0 && sz < 1024 * 1024) {
+                backup.resize(sz);
+                DWORD rd = 0;
+                if (ReadFile(h, backup.data(), sz, &rd, nullptr)) {
+                    hadBackup = true;
+                }
+            }
+            CloseHandle(h);
+        }
+    }
+
+    md::AppConfig cfg;
+    cfg.calib = md::createCalibrationFromSelection(
+        md::ScreenRect{1646, 818, 1906, 1072},
+        md::ScreenRect{0, 0, 1920, 1080});
+    CHECK(cfg.calib.valid);
+    CHECK(md::saveConfig(cfg));
+
+    md::AppConfig reloaded = md::loadConfig();
+    CHECK(reloaded.calib.valid);
+    CHECK(reloaded.calib.side == md::MinimapSide::Right);
+    CHECK(std::abs(reloaded.calib.widthRatio - cfg.calib.widthRatio) < 1e-4);
+    CHECK(std::abs(reloaded.calib.marginHorizRatio - cfg.calib.marginHorizRatio) < 1e-4);
+
+    if (hadBackup) {
+        HANDLE h = CreateFileW(cfgPath.c_str(), GENERIC_WRITE, 0, nullptr,
+                               CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            DWORD wr = 0;
+            WriteFile(h, backup.data(), static_cast<DWORD>(backup.size()), &wr, nullptr);
+            CloseHandle(h);
+        }
+    } else {
+        DeleteFileW(cfgPath.c_str());
+    }
+
+    // Verify all overlays create, render, preserve non-activating behavior, and activate near-instantly
+    md::initOverlayGraphics();
+    HINSTANCE hInst = GetModuleHandleW(nullptr);
+    HWND fgBefore = GetForegroundWindow();
+
+    LARGE_INTEGER freq{}, t0{}, t1{};
+    QueryPerformanceFrequency(&freq);
+
+    md::HintOverlay hint;
+    md::CalibrationOverlay calibOv;
+    md::ConfirmationOverlay confirmOv;
+    md::InputOverlay inputOv;
+
+    CHECK(hint.create(hInst));
+    CHECK(calibOv.create(hInst));
+    CHECK(confirmOv.create(hInst));
+    CHECK(inputOv.create(hInst));
+
+    QueryPerformanceCounter(&t0);
+    hint.showCenteredIn(md::ScreenRect{0, 0, 1920, 1080});
+    QueryPerformanceCounter(&t1);
+    double hintMs = (t1.QuadPart - t0.QuadPart) * 1000.0 / freq.QuadPart;
+    CHECK(hint.isVisible());
+    CHECK(GetForegroundWindow() == fgBefore);
+
+    QueryPerformanceCounter(&t0);
+    inputOv.showForMinimap(md::ScreenRect{15, 816, 275, 1072},
+                           md::ScreenRect{0, 0, 1920, 1080},
+                           L"STOP FEEDING MID");
+    QueryPerformanceCounter(&t1);
+    double inputMs = (t1.QuadPart - t0.QuadPart) * 1000.0 / freq.QuadPart;
+    CHECK(inputOv.isVisible());
+    CHECK(GetForegroundWindow() == fgBefore);
+
+    confirmOv.showInMinimap(md::ScreenRect{15, 816, 275, 1072});
+    CHECK(confirmOv.isVisible());
+    CHECK(GetForegroundWindow() == fgBefore);
+
+    calibOv.show(md::ScreenRect{0, 0, 1920, 1080});
+    calibOv.updateDrag(md::ScreenRect{0, 0, 1920, 1080}, true, POINT{20, 820}, POINT{270, 1070});
+    CHECK(calibOv.isVisible());
+    CHECK(GetForegroundWindow() == fgBefore);
+
+    std::printf("Overlay activation+render latency: Hint=%.2fms Input+Preview=%.2fms\n",
+                hintMs, inputMs);
+
+    hint.destroy();
+    calibOv.destroy();
+    confirmOv.destroy();
+    inputOv.destroy();
+    md::shutdownOverlayGraphics();
+}
+
+void testSimulatedCanvasExecution() {
+    // Create a local window on the active test desktop to verify real SendInput strokes,
+    // Ctrl key state, zero unintended connections, cursor restoration, and real timing.
+    struct CanvasLog {
+        bool ctrlDown = false;
+        bool mouseDown = false;
+        std::vector<std::vector<POINT>> capturedStrokes;
+        std::vector<POINT> currentStroke;
+    };
+    static CanvasLog g_log;
+    g_log = CanvasLog{};
+
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(WNDCLASSEXW);
+    wc.lpfnWndProc = [](HWND hwnd, UINT msg, WPARAM, LPARAM lParam) -> LRESULT {
+        switch (msg) {
+        case WM_LBUTTONDOWN: {
+            g_log.mouseDown = true;
+            g_log.ctrlDown = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+            POINT p{static_cast<LONG>(static_cast<short>(LOWORD(lParam))),
+                    static_cast<LONG>(static_cast<short>(HIWORD(lParam)))};
+            ClientToScreen(hwnd, &p);
+            g_log.currentStroke.clear();
+            if (g_log.ctrlDown) g_log.currentStroke.push_back(p);
+            return 0;
+        }
+        case WM_MOUSEMOVE: {
+            if (g_log.mouseDown && (GetKeyState(VK_CONTROL) & 0x8000) != 0) {
+                POINT p{static_cast<LONG>(static_cast<short>(LOWORD(lParam))),
+                        static_cast<LONG>(static_cast<short>(HIWORD(lParam)))};
+                ClientToScreen(hwnd, &p);
+                g_log.currentStroke.push_back(p);
+            }
+            return 0;
+        }
+        case WM_LBUTTONUP: {
+            g_log.mouseDown = false;
+            if (g_log.currentStroke.size() >= 2) {
+                g_log.capturedStrokes.push_back(g_log.currentStroke);
+            }
+            g_log.currentStroke.clear();
+            return 0;
+        }
+        }
+        return DefWindowProcW(hwnd, msg, 0, lParam);
+    };
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"MD_TestCanvasWnd";
+    RegisterClassExW(&wc);
+
+    HWND hwnd = CreateWindowExW(WS_EX_TOPMOST, wc.lpszClassName, L"TestCanvas",
+                                WS_POPUP | WS_VISIBLE, 100, 100, 400, 400,
+                                nullptr, nullptr, wc.hInstance, nullptr);
+    if (!hwnd) return;
+    SetForegroundWindow(hwnd);
+    UpdateWindow(hwnd);
+
+    // Pump initial paint/activation messages
+    MSG m{};
+    while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&m);
+        DispatchMessageW(&m);
+    }
+
+    if (GetForegroundWindow() == hwnd) {
+        // Point target checker to this test executable so we can exercise live SendInput
+        wchar_t exePath[MAX_PATH] = {};
+        GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+        std::wstring exeName(exePath);
+        size_t pos = exeName.find_last_of(L"\\/");
+        if (pos != std::wstring::npos) exeName = exeName.substr(pos + 1);
+        md::setTargetProcessNameForTest(exeName.c_str());
+
+        POINT origCursor{550, 550};
+        SetCursorPos(origCursor.x, origCursor.y);
+
+        md::ScreenRect box{120, 120, 380, 380};
+        md::DrawingPlan plan = md::planDrawing(L"STOP FEEDING MID", box);
+        std::atomic<bool> abortFlag{false};
+
+        // Run message pump on main thread while executeDrawingPlan runs on worker thread
+        md::DrawStats stats{};
+        HANDLE threadDone = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        DWORD tid = 0;
+        struct ThreadArg {
+            const md::DrawingPlan* plan;
+            std::atomic<bool>* abortFlag;
+            md::DrawStats* stats;
+            HANDLE done;
+        } arg{&plan, &abortFlag, &stats, threadDone};
+
+        HANDLE hThread = CreateThread(nullptr, 0, [](LPVOID p) -> DWORD {
+            auto* a = static_cast<ThreadArg*>(p);
+            *a->stats = md::executeDrawingPlan(*a->plan, md::TimingConfig{}, *a->abortFlag);
+            SetEvent(a->done);
+            return 0;
+        }, &arg, 0, &tid);
+
+        while (MsgWaitForMultipleObjects(1, &threadDone, FALSE, 2000, QS_ALLINPUT) == WAIT_OBJECT_0 + 1) {
+            while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+                TranslateMessage(&m);
+                DispatchMessageW(&m);
+            }
+        }
+        WaitForSingleObject(hThread, INFINITE);
+        CloseHandle(hThread);
+        CloseHandle(threadDone);
+
+        POINT afterCursor{};
+        GetCursorPos(&afterCursor);
+
+        std::printf("Simulated Win32 Canvas execution for \"STOP FEEDING MID\":\n");
+        std::printf("  completed=%d strokesDrawn=%zu/%zu captured=%zu elapsed=%.1fms events=%zu\n",
+                    stats.completed ? 1 : 0, stats.strokesDrawn, plan.strokes.size(),
+                    g_log.capturedStrokes.size(), stats.elapsedMs, stats.inputEventsSent);
+
+        CHECK(stats.completed);
+        CHECK(stats.strokesDrawn == plan.strokes.size());
+        CHECK(g_log.capturedStrokes.size() == plan.strokes.size());
+        CHECK(std::abs(afterCursor.x - origCursor.x) <= 1);
+        CHECK(std::abs(afterCursor.y - origCursor.y) <= 1);
+        CHECK((GetAsyncKeyState(VK_CONTROL) & 0x8000) == 0);
+        CHECK((GetAsyncKeyState(VK_LBUTTON) & 0x8000) == 0);
+
+        md::setTargetProcessNameForTest(nullptr);
+    } else {
+        std::printf("Note: headless/non-foreground desktop prevented live SetForegroundWindow canvas test.\n");
+    }
+
+    DestroyWindow(hwnd);
+}
+
+} // namespace
+
+int main() {
+    ULONG_PTR token = 0;
+    Gdiplus::GdiplusStartupInput gi;
+    Gdiplus::GdiplusStartup(&token, &gi, nullptr);
+
+    testFontAndNormalization();
+    testLayoutAndGeometry();
+    testCalibrationAndResolutionAdaptation();
+    testFocusLossSafetyAndPixelMapping();
+    testConfigPersistenceAndOverlays();
+    testSimulatedCanvasExecution();
+
+    Gdiplus::GdiplusShutdown(token);
+
+    if (g_failures == 0) {
+        std::printf("ALL UNIT TESTS PASSED.\n");
+        return 0;
+    }
+    std::fprintf(stderr, "TESTS FAILED: %d\n", g_failures);
+    return 1;
+}

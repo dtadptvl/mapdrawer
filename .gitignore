@@ -1,0 +1,12 @@
+build/
+*.exe
+*.user
+*.suo
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.obj
+.vs/
+.vscode/
+config.ini

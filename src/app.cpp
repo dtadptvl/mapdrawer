@@ -1,0 +1,852 @@
+#include "app.hpp"
+#include "dota_window.hpp"
+#include "font.hpp"
+#include "input_engine.hpp"
+#include "layout.hpp"
+#include "../resources/resource.h"
+
+#include <shellapi.h>
+#include <algorithm>
+#include <cstdlib>
+#include <cwctype>
+
+namespace md {
+namespace {
+
+constexpr UINT WM_APP_TRAY = WM_APP + 1;
+constexpr UINT WM_APP_EXECUTE_DRAW = WM_APP + 2;
+constexpr UINT WM_APP_CALIB_DONE = WM_APP + 3;
+constexpr UINT WM_APP_CALIB_CANCEL = WM_APP + 4;
+constexpr UINT WM_APP_INPUT_SUBMIT = WM_APP + 5;
+constexpr UINT WM_APP_INPUT_CANCEL = WM_APP + 6;
+constexpr UINT WM_APP_INPUT_REPAINT = WM_APP + 7;
+constexpr UINT WM_APP_CALIB_UPDATE = WM_APP + 8;
+constexpr UINT WM_APP_DRAW_FINISHED = WM_APP + 9;
+constexpr UINT WM_APP_FOREGROUND_PING = WM_APP + 10;
+
+constexpr int HOTKEY_DRAW = 1;
+constexpr int HOTKEY_CALIBRATE = 2;
+
+constexpr UINT_PTR TIMER_HINT_AUTOHIDE = 1;
+constexpr UINT_PTR TIMER_CONFIRM_AUTOHIDE = 2;
+constexpr UINT_PTR TIMER_INPUT_CARET = 3;
+constexpr UINT_PTR TIMER_HOOK_UNINSTALL = 4;
+
+constexpr UINT MENU_RESET_CALIB = 1001;
+constexpr UINT MENU_EXIT = 1002;
+
+bool isModifierKey(DWORD vk) {
+    return vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL ||
+           vk == VK_SHIFT || vk == VK_LSHIFT || vk == VK_RSHIFT ||
+           vk == VK_MENU || vk == VK_LMENU || vk == VK_RMENU ||
+           vk == VK_LWIN || vk == VK_RWIN;
+}
+
+bool isDotaInputSafeForHook() {
+    return isDotaForeground();
+}
+
+void trimWorkingSetWhenIdle() {
+    SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
+}
+
+} // namespace
+
+Application& Application::instance() {
+    static Application inst;
+    return inst;
+}
+
+Application::~Application() {
+    shutdown();
+}
+
+int Application::run(HINSTANCE hInst, bool /*testSkipDotaCheck*/) {
+    if (!init(hInst)) {
+        return 1;
+    }
+
+    MSG msg{};
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+
+    shutdown();
+    return static_cast<int>(msg.wParam);
+}
+
+bool Application::init(HINSTANCE hInst) {
+    m_hInst = hInst;
+    initOverlayGraphics();
+    m_cfg = loadConfig();
+
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(WNDCLASSEXW);
+    wc.lpfnWndProc = &Application::mainWndProc;
+    wc.hInstance = hInst;
+    wc.lpszClassName = L"Dota2MinimapDrawerMainWnd";
+    RegisterClassExW(&wc);
+
+    m_hwnd = CreateWindowExW(
+        WS_EX_TOOLWINDOW,
+        wc.lpszClassName,
+        L"Dota 2 Minimap Drawer",
+        WS_POPUP,
+        0, 0, 0, 0,
+        nullptr,
+        nullptr,
+        hInst,
+        nullptr);
+    if (!m_hwnd) {
+        return false;
+    }
+
+    m_taskbarCreatedMsg = RegisterWindowMessageW(L"TaskbarCreated");
+
+    // Load embedded multi-res app icon for system tray
+    m_trayIcon = static_cast<HICON>(LoadImageW(
+        hInst,
+        MAKEINTRESOURCEW(IDI_APP_ICON),
+        IMAGE_ICON,
+        GetSystemMetrics(SM_CXSMICON),
+        GetSystemMetrics(SM_CYSMICON),
+        LR_DEFAULTCOLOR));
+    if (!m_trayIcon) {
+        m_trayIcon = LoadIconW(hInst, MAKEINTRESOURCEW(IDI_APP_ICON));
+    }
+
+    m_hintOverlay.create(hInst);
+    m_calibOverlay.create(hInst);
+    m_confirmOverlay.create(hInst);
+    m_inputOverlay.create(hInst);
+
+    registerTrayIcon();
+
+    m_fgHook = SetWinEventHook(
+        EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
+        nullptr, &Application::winEventProc,
+        0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+
+    m_locHook = SetWinEventHook(
+        EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE,
+        nullptr, &Application::winEventProc,
+        0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+
+    handleForegroundChanged();
+    showStartupHintIfNeeded();
+    return true;
+}
+
+void Application::shutdown() {
+    m_abortDraw.store(true, std::memory_order_relaxed);
+    if (m_drawThread.joinable()) {
+        m_drawThread.join();
+    }
+
+    uninstallMouseHook();
+    if (m_kbHook) {
+        UnhookWindowsHookEx(m_kbHook);
+        m_kbHook = nullptr;
+    }
+
+    if (m_fgHook) {
+        UnhookWinEvent(m_fgHook);
+        m_fgHook = nullptr;
+    }
+    if (m_locHook) {
+        UnhookWinEvent(m_locHook);
+        m_locHook = nullptr;
+    }
+
+    updateHotkeysForForeground(false);
+
+    m_hintOverlay.destroy();
+    m_calibOverlay.destroy();
+    m_confirmOverlay.destroy();
+    m_inputOverlay.destroy();
+
+    removeTrayIcon();
+
+    if (m_trayIcon) {
+        DestroyIcon(m_trayIcon);
+        m_trayIcon = nullptr;
+    }
+    if (m_hwnd) {
+        DestroyWindow(m_hwnd);
+        m_hwnd = nullptr;
+    }
+    shutdownOverlayGraphics();
+}
+
+void Application::registerTrayIcon() {
+    if (!m_hwnd) return;
+    NOTIFYICONDATAW nid{};
+    nid.cbSize = sizeof(NOTIFYICONDATAW);
+    nid.hWnd = m_hwnd;
+    nid.uID = 1;
+    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    nid.uCallbackMessage = WM_APP_TRAY;
+    nid.hIcon = m_trayIcon;
+    wcscpy_s(nid.szTip, L"Dota 2 Minimap Drawer");
+    Shell_NotifyIconW(NIM_ADD, &nid);
+}
+
+void Application::removeTrayIcon() {
+    if (!m_hwnd) return;
+    NOTIFYICONDATAW nid{};
+    nid.cbSize = sizeof(NOTIFYICONDATAW);
+    nid.hWnd = m_hwnd;
+    nid.uID = 1;
+    Shell_NotifyIconW(NIM_DELETE, &nid);
+}
+
+void Application::showTrayContextMenu() {
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+
+    const wchar_t* status = m_cfg.calib.valid
+        ? L"Status: Calibrated (Ctrl+Shift+Enter: Draw)"
+        : L"Status: Not calibrated (Ctrl+Shift+Del in Dota 2)";
+    AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, status);
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, MENU_RESET_CALIB, L"Reset Calibration");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, MENU_EXIT, L"Exit");
+
+    POINT pt{};
+    GetCursorPos(&pt);
+    SetForegroundWindow(m_hwnd);
+    UINT cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
+                              pt.x, pt.y, 0, m_hwnd, nullptr);
+    PostMessageW(m_hwnd, WM_NULL, 0, 0);
+    DestroyMenu(menu);
+
+    if (cmd == MENU_RESET_CALIB) {
+        clearCalibration(m_cfg);
+        handleForegroundChanged();
+        if (!m_dotaFocused) {
+            showStartupHintIfNeeded();
+        }
+    } else if (cmd == MENU_EXIT) {
+        PostQuitMessage(0);
+    }
+}
+
+void Application::updateHotkeysForForeground(bool dotaFocused) {
+    if (!m_hwnd) return;
+    if (dotaFocused && !m_hotkeysRegistered) {
+        bool ok1 = RegisterHotKey(m_hwnd, HOTKEY_DRAW, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_RETURN) != 0;
+        bool ok2 = RegisterHotKey(m_hwnd, HOTKEY_CALIBRATE, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_DELETE) != 0;
+        m_hotkeysRegistered = (ok1 || ok2);
+    } else if (!dotaFocused && m_hotkeysRegistered) {
+        UnregisterHotKey(m_hwnd, HOTKEY_DRAW);
+        UnregisterHotKey(m_hwnd, HOTKEY_CALIBRATE);
+        m_hotkeysRegistered = false;
+    }
+}
+
+void Application::showStartupHintIfNeeded() {
+    if (m_cfg.calib.valid) {
+        return;
+    }
+    if (m_dotaFocused) {
+        HWND fg = GetForegroundWindow();
+        ScreenRect r = getWindowClientScreenRect(fg);
+        if (r.isValid(200)) {
+            KillTimer(m_hwnd, TIMER_HINT_AUTOHIDE);
+            m_hintOverlay.showCenteredIn(r);
+            return;
+        }
+    }
+
+    // First launch while Dota 2 is not yet focused: display centered on work area
+    // briefly so first-launch instructions are immediately visible without lingering forever.
+    RECT wa{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+    ScreenRect scr{wa.left, wa.top, wa.right, wa.bottom};
+    if (scr.isValid(200)) {
+        m_hintOverlay.showCenteredIn(scr);
+        SetTimer(m_hwnd, TIMER_HINT_AUTOHIDE, 5000, nullptr);
+    }
+}
+
+void Application::handleForegroundChanged() {
+    HWND fg = nullptr;
+    bool dotaNow = isDotaForeground(&fg);
+    m_dotaFocused = dotaNow;
+    updateHotkeysForForeground(dotaNow);
+
+    if (!dotaNow) {
+        m_abortDraw.store(true, std::memory_order_relaxed);
+        if (m_calibrating) {
+            cancelCalibration();
+        }
+        if (m_inputOpen) {
+            closeInputDialog(false);
+        }
+        m_confirmOverlay.hide();
+        KillTimer(m_hwnd, TIMER_CONFIRM_AUTOHIDE);
+        m_hintOverlay.hide();
+        KillTimer(m_hwnd, TIMER_HINT_AUTOHIDE);
+        trimWorkingSetWhenIdle();
+        return;
+    }
+
+    // Dota 2 is foreground
+    if (!m_cfg.calib.valid && !m_calibrating) {
+        KillTimer(m_hwnd, TIMER_HINT_AUTOHIDE);
+        ScreenRect r = getWindowClientScreenRect(fg);
+        if (r.isValid(200)) {
+            m_hintOverlay.showCenteredIn(r);
+        }
+    }
+}
+
+void Application::handleDotaLocationChanged() {
+    if (!m_dotaFocused) {
+        return;
+    }
+    HWND fg = GetForegroundWindow();
+    if (!isDotaWindow(fg)) {
+        return;
+    }
+    ScreenRect r = getWindowClientScreenRect(fg);
+    if (!r.isValid(200)) {
+        return;
+    }
+    if (m_hintOverlay.isVisible() && !m_cfg.calib.valid) {
+        m_hintOverlay.showCenteredIn(r);
+    }
+    if (m_confirmOverlay.isVisible() && m_cfg.calib.valid) {
+        ScreenRect cal = resolveCalibratedRect(m_cfg.calib, r);
+        if (cal.isValid(36)) {
+            m_confirmOverlay.showInMinimap(cal);
+        } else {
+            m_confirmOverlay.hide();
+        }
+    }
+}
+
+void Application::beginCalibration() {
+    if (!isDotaForeground() || m_isDrawing.load(std::memory_order_relaxed)) {
+        return;
+    }
+    if (m_inputOpen) {
+        closeInputDialog(false);
+    }
+    m_hintOverlay.hide();
+    KillTimer(m_hwnd, TIMER_HINT_AUTOHIDE);
+    m_confirmOverlay.hide();
+    KillTimer(m_hwnd, TIMER_CONFIRM_AUTOHIDE);
+
+    HWND fg = GetForegroundWindow();
+    ScreenRect dotaRect = getWindowClientScreenRect(fg);
+    if (!dotaRect.isValid(200)) {
+        return;
+    }
+
+    m_calibrating = true;
+    m_calibDragging = false;
+    m_calibDotaRect = dotaRect;
+    m_calibOverlay.show(dotaRect);
+    installMouseHook();
+    installKeyboardHook();
+}
+
+void Application::finishCalibration(bool accepted, POINT startPt, POINT endPt) {
+    uninstallMouseHook();
+    m_calibrating = false;
+    m_calibDragging = false;
+    m_calibOverlay.hide();
+    uninstallKeyboardHookIfIdle();
+
+    if (!accepted || !isDotaForeground()) {
+        if (!m_cfg.calib.valid && m_dotaFocused) {
+            handleForegroundChanged();
+        }
+        return;
+    }
+
+    HWND fg = GetForegroundWindow();
+    ScreenRect dotaClient = getWindowClientScreenRect(fg);
+    ScreenRect sel{
+        std::min(startPt.x, endPt.x),
+        std::min(startPt.y, endPt.y),
+        std::max(startPt.x, endPt.x),
+        std::max(startPt.y, endPt.y)
+    };
+    CalibrationData calib = createCalibrationFromSelection(sel, dotaClient);
+    if (!calib.valid) {
+        if (!m_cfg.calib.valid && m_dotaFocused) {
+            handleForegroundChanged();
+        }
+        return;
+    }
+
+    m_cfg.calib = calib;
+    saveConfig(m_cfg);
+
+    ScreenRect resolved = resolveCalibratedRect(m_cfg.calib, dotaClient);
+    if (resolved.isValid(36)) {
+        m_confirmOverlay.showInMinimap(resolved);
+        SetTimer(m_hwnd, TIMER_CONFIRM_AUTOHIDE, 4000, nullptr);
+    }
+}
+
+void Application::cancelCalibration() {
+    finishCalibration(false, POINT{0, 0}, POINT{0, 0});
+}
+
+void Application::openInputDialog() {
+    if (!isDotaForeground() || m_isDrawing.load(std::memory_order_relaxed)) {
+        return;
+    }
+    if (m_calibrating) {
+        cancelCalibration();
+    }
+    m_confirmOverlay.hide();
+    KillTimer(m_hwnd, TIMER_CONFIRM_AUTOHIDE);
+
+    HWND fg = GetForegroundWindow();
+    ScreenRect dotaClient = getWindowClientScreenRect(fg);
+    ScreenRect calRect = resolveCalibratedRect(m_cfg.calib, dotaClient);
+    if (!m_cfg.calib.valid || !calRect.isValid(36)) {
+        // Cannot execute drawing without valid calibration: show calibration prompt
+        if (dotaClient.isValid(200)) {
+            m_hintOverlay.showCenteredIn(dotaClient);
+        }
+        return;
+    }
+
+    m_hintOverlay.hide();
+    KillTimer(m_hwnd, TIMER_HINT_AUTOHIDE);
+
+    m_inputOpen = true;
+    m_inputText.clear();
+    m_inputOverlay.showForMinimap(calRect, dotaClient, m_inputText);
+    SetTimer(m_hwnd, TIMER_INPUT_CARET, 500, nullptr);
+    installKeyboardHook();
+}
+
+void Application::closeInputDialog(bool submit) {
+    if (!m_inputOpen) {
+        return;
+    }
+    m_inputOpen = false;
+    KillTimer(m_hwnd, TIMER_INPUT_CARET);
+    m_inputOverlay.hide();
+
+    std::wstring textToDraw;
+    if (submit) {
+        textToDraw = normalizeInputText(m_inputText);
+    }
+    m_inputText.clear();
+
+    // Keep keyboard hook alive briefly until swallowed Enter/Esc keyup passes
+    m_hookReleaseDeadline = GetTickCount() + 260;
+    SetTimer(m_hwnd, TIMER_HOOK_UNINSTALL, 40, nullptr);
+
+    if (submit && !textToDraw.empty() && isDotaForeground()) {
+        HWND fg = GetForegroundWindow();
+        ScreenRect dotaClient = getWindowClientScreenRect(fg);
+        ScreenRect calRect = resolveCalibratedRect(m_cfg.calib, dotaClient);
+        if (calRect.isValid(36)) {
+            executeDrawAsync(std::move(textToDraw), calRect);
+        }
+    }
+}
+
+void Application::executeDrawAsync(std::wstring text, ScreenRect targetRect) {
+    if (m_isDrawing.exchange(true)) {
+        return;
+    }
+    if (m_drawThread.joinable()) {
+        m_drawThread.join();
+    }
+
+    m_abortDraw.store(false, std::memory_order_relaxed);
+    DrawingPlan plan = planDrawing(text, targetRect);
+    if (plan.strokes.empty()) {
+        m_isDrawing.store(false);
+        return;
+    }
+
+    const TimingConfig timing = m_cfg.timing;
+    HWND notifyWnd = m_hwnd;
+    m_drawThread = std::thread([this, plan = std::move(plan), timing, notifyWnd]() {
+        executeDrawingPlan(plan, timing, m_abortDraw, false);
+        m_isDrawing.store(false, std::memory_order_release);
+        if (notifyWnd) {
+            PostMessageW(notifyWnd, WM_APP_DRAW_FINISHED, 0, 0);
+        }
+    });
+}
+
+void Application::installKeyboardHook() {
+    if (!m_kbHook) {
+        m_kbHook = SetWindowsHookExW(WH_KEYBOARD_LL, &Application::lowLevelKeyboardProc, m_hInst, 0);
+    }
+}
+
+void Application::uninstallKeyboardHookIfIdle() {
+    if (m_kbHook && !m_inputOpen && !m_calibrating) {
+        bool anyPendingUp = false;
+        for (bool b : m_swallowKeyUp) {
+            if (b) {
+                anyPendingUp = true;
+                break;
+            }
+        }
+        if (!anyPendingUp || GetTickCount() >= m_hookReleaseDeadline) {
+            UnhookWindowsHookEx(m_kbHook);
+            m_kbHook = nullptr;
+            KillTimer(m_hwnd, TIMER_HOOK_UNINSTALL);
+            ZeroMemory(m_swallowKeyUp, sizeof(m_swallowKeyUp));
+        }
+    }
+}
+
+void Application::installMouseHook() {
+    if (!m_mouseHook) {
+        m_mouseHook = SetWindowsHookExW(WH_MOUSE_LL, &Application::lowLevelMouseProc, m_hInst, 0);
+    }
+}
+
+void Application::uninstallMouseHook() {
+    if (m_mouseHook) {
+        UnhookWindowsHookEx(m_mouseHook);
+        m_mouseHook = nullptr;
+    }
+}
+
+void CALLBACK Application::winEventProc(HWINEVENTHOOK /*hook*/, DWORD event, HWND hwnd,
+                                      LONG idObject, LONG idChild, DWORD /*dwEventThread*/, DWORD /*dwmsEventTime*/) {
+    auto& app = Application::instance();
+    if (!app.m_hwnd) return;
+    if (event == EVENT_SYSTEM_FOREGROUND) {
+        app.handleForegroundChanged();
+    } else if (event == EVENT_OBJECT_LOCATIONCHANGE && idObject == OBJID_WINDOW && idChild == CHILDID_SELF) {
+        if (app.m_dotaFocused && hwnd == GetForegroundWindow()) {
+            app.handleDotaLocationChanged();
+        }
+    }
+}
+
+LRESULT CALLBACK Application::lowLevelMouseProc(int nCode, WPARAM wParam, LPARAM lParam) {
+    auto& app = Application::instance();
+    if (nCode < 0 || !app.m_calibrating) {
+        return CallNextHookEx(nullptr, nCode, wParam, lParam);
+    }
+
+    const auto* ms = reinterpret_cast<const MSLLHOOKSTRUCT*>(lParam);
+    if (ms->flags & LLMHF_INJECTED) {
+        return CallNextHookEx(nullptr, nCode, wParam, lParam);
+    }
+
+    if (!isDotaInputSafeForHook()) {
+        PostMessageW(app.m_hwnd, WM_APP_CALIB_CANCEL, 0, 0);
+        return CallNextHookEx(nullptr, nCode, wParam, lParam);
+    }
+
+    auto clampToDota = [&](POINT pt) -> POINT {
+        pt.x = std::clamp(pt.x, static_cast<LONG>(app.m_calibDotaRect.left),
+                          static_cast<LONG>(std::max(app.m_calibDotaRect.left, app.m_calibDotaRect.right - 1)));
+        pt.y = std::clamp(pt.y, static_cast<LONG>(app.m_calibDotaRect.top),
+                          static_cast<LONG>(std::max(app.m_calibDotaRect.top, app.m_calibDotaRect.bottom - 1)));
+        return pt;
+    };
+
+    if (wParam == WM_LBUTTONDOWN) {
+        app.m_calibDragging = true;
+        app.m_calibStart = clampToDota(ms->pt);
+        app.m_calibCurrent = app.m_calibStart;
+        PostMessageW(app.m_hwnd, WM_APP_CALIB_UPDATE, 0, 0);
+        return 1; // swallow click so Dota 2 does not move hero or ping
+    }
+    if (wParam == WM_MOUSEMOVE) {
+        if (app.m_calibDragging) {
+            app.m_calibCurrent = clampToDota(ms->pt);
+            PostMessageW(app.m_hwnd, WM_APP_CALIB_UPDATE, 0, 0);
+        }
+        return CallNextHookEx(nullptr, nCode, wParam, lParam);
+    }
+    if (wParam == WM_LBUTTONUP) {
+        if (app.m_calibDragging) {
+            app.m_calibCurrent = clampToDota(ms->pt);
+            app.m_calibDragging = false;
+            const int bw = std::abs(app.m_calibCurrent.x - app.m_calibStart.x);
+            const int bh = std::abs(app.m_calibCurrent.y - app.m_calibStart.y);
+            if (bw >= 40 && bh >= 40) {
+                PostMessageW(app.m_hwnd, WM_APP_CALIB_DONE, 0, 0);
+            } else {
+                // Tiny accidental click: reset box so user can drag cleanly
+                PostMessageW(app.m_hwnd, WM_APP_CALIB_UPDATE, 0, 0);
+            }
+            return 1;
+        }
+    }
+    if (wParam == WM_RBUTTONDOWN || wParam == WM_RBUTTONUP) {
+        PostMessageW(app.m_hwnd, WM_APP_CALIB_CANCEL, 0, 0);
+        return 1;
+    }
+
+    return CallNextHookEx(nullptr, nCode, wParam, lParam);
+}
+
+LRESULT CALLBACK Application::lowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
+    auto& app = Application::instance();
+    if (nCode < 0) {
+        return CallNextHookEx(nullptr, nCode, wParam, lParam);
+    }
+
+    const auto* kb = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam);
+    if (kb->flags & LLKHF_INJECTED) {
+        return CallNextHookEx(nullptr, nCode, wParam, lParam);
+    }
+
+    const DWORD vk = kb->vkCode;
+    const bool isDown = (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN);
+    const bool isUp = (wParam == WM_KEYUP || wParam == WM_SYSKEYUP);
+
+    // Always consume matching KEYUP for any KEYDOWN we consumed, even right after dialog closes
+    if (isUp && vk < 256 && app.m_swallowKeyUp[vk]) {
+        app.m_swallowKeyUp[vk] = false;
+        PostMessageW(app.m_hwnd, WM_APP_FOREGROUND_PING, 0, 0);
+        return 1;
+    }
+
+    if (!app.m_calibrating && !app.m_inputOpen) {
+        return CallNextHookEx(nullptr, nCode, wParam, lParam);
+    }
+
+    if (!isDotaInputSafeForHook()) {
+        if (app.m_calibrating) PostMessageW(app.m_hwnd, WM_APP_CALIB_CANCEL, 0, 0);
+        if (app.m_inputOpen) PostMessageW(app.m_hwnd, WM_APP_INPUT_CANCEL, 0, 0);
+        return CallNextHookEx(nullptr, nCode, wParam, lParam);
+    }
+
+    // Never block modifier state or Alt+Tab / Alt+F4 / Win shortcuts
+    if (isModifierKey(vk)) {
+        return CallNextHookEx(nullptr, nCode, wParam, lParam);
+    }
+    const bool altDown = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+    const bool ctrlDown = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+    const bool shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+    if (altDown && (vk == VK_TAB || vk == VK_F4 || vk == VK_ESCAPE)) {
+        return CallNextHookEx(nullptr, nCode, wParam, lParam);
+    }
+
+    if (app.m_calibrating) {
+        if (vk == VK_ESCAPE && isDown) {
+            if (vk < 256) app.m_swallowKeyUp[vk] = true;
+            PostMessageW(app.m_hwnd, WM_APP_CALIB_CANCEL, 0, 0);
+            return 1;
+        }
+        return CallNextHookEx(nullptr, nCode, wParam, lParam);
+    }
+
+    // Input dialog is open: intercept typing keys cleanly without leaking to Dota 2
+    if (app.m_inputOpen) {
+        // Allow Ctrl+Shift+Del hotkey to switch directly to recalibration
+        if (ctrlDown && shiftDown && vk == VK_DELETE) {
+            return CallNextHookEx(nullptr, nCode, wParam, lParam);
+        }
+
+        if (!isDown) {
+            return CallNextHookEx(nullptr, nCode, wParam, lParam);
+        }
+
+        if (vk == VK_RETURN) {
+            if (vk < 256) app.m_swallowKeyUp[vk] = true;
+            PostMessageW(app.m_hwnd, WM_APP_INPUT_SUBMIT, 0, 0);
+            return 1;
+        }
+        if (vk == VK_ESCAPE) {
+            if (vk < 256) app.m_swallowKeyUp[vk] = true;
+            PostMessageW(app.m_hwnd, WM_APP_INPUT_CANCEL, 0, 0);
+            return 1;
+        }
+        if (vk == VK_BACK) {
+            if (vk < 256) app.m_swallowKeyUp[vk] = true;
+            if (ctrlDown) {
+                while (!app.m_inputText.empty() && app.m_inputText.back() == L' ') {
+                    app.m_inputText.pop_back();
+                }
+                while (!app.m_inputText.empty() && app.m_inputText.back() != L' ') {
+                    app.m_inputText.pop_back();
+                }
+            } else if (!app.m_inputText.empty()) {
+                app.m_inputText.pop_back();
+            }
+            PostMessageW(app.m_hwnd, WM_APP_INPUT_REPAINT, 0, 0);
+            return 1;
+        }
+        if (ctrlDown && (vk == 'U' || vk == VK_DELETE)) {
+            if (vk < 256) app.m_swallowKeyUp[vk] = true;
+            app.m_inputText.clear();
+            PostMessageW(app.m_hwnd, WM_APP_INPUT_REPAINT, 0, 0);
+            return 1;
+        }
+        if (vk == VK_SPACE) {
+            if (vk < 256) app.m_swallowKeyUp[vk] = true;
+            if (app.m_inputText.size() < 120) {
+                app.m_inputText.push_back(L' ');
+                PostMessageW(app.m_hwnd, WM_APP_INPUT_REPAINT, 0, 0);
+            }
+            return 1;
+        }
+
+        // Translate virtual key using Dota's keyboard layout with clean Shift/Caps state
+        BYTE kbState[256] = {};
+        if (shiftDown) kbState[VK_SHIFT] = 0x80;
+        if ((GetKeyState(VK_CAPITAL) & 0x0001) != 0) kbState[VK_CAPITAL] = 0x01;
+
+        HWND fg = GetForegroundWindow();
+        DWORD tid = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+        HKL layout = GetKeyboardLayout(tid);
+        wchar_t buf[8] = {};
+        int ret = ToUnicodeEx(vk, kb->scanCode, kbState, buf, 8, 0, layout);
+
+        wchar_t outCh = 0;
+        if (ret > 0) {
+            wchar_t c = buf[0];
+            if (c >= L'a' && c <= L'z') c = static_cast<wchar_t>(c - L'a' + L'A');
+            if (isSupportedInputChar(c)) {
+                outCh = c;
+            }
+        }
+        // Fallback for direct Latin VK_A..VK_Z / VK_0..VK_9 if layout is non-Latin (e.g. Cyrillic/IME)
+        if (outCh == 0 && !ctrlDown && !altDown) {
+            if (vk >= 'A' && vk <= 'Z') {
+                outCh = static_cast<wchar_t>(vk);
+            } else if (vk >= '0' && vk <= '9' && !shiftDown) {
+                outCh = static_cast<wchar_t>(vk);
+            } else if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) {
+                outCh = static_cast<wchar_t>(L'0' + (vk - VK_NUMPAD0));
+            }
+        }
+
+        if (outCh != 0 && app.m_inputText.size() < 120) {
+            app.m_inputText.push_back(outCh);
+            PostMessageW(app.m_hwnd, WM_APP_INPUT_REPAINT, 0, 0);
+        }
+
+        // Swallow all printable, numeric, OEM, and navigation keys so typing never hits Dota
+        const bool isTypingOrNav =
+            (vk >= '0' && vk <= '9') ||
+            (vk >= 'A' && vk <= 'Z') ||
+            (vk >= VK_NUMPAD0 && vk <= VK_DIVIDE) ||
+            (vk >= VK_OEM_1 && vk <= VK_OEM_8) ||
+            vk == VK_OEM_102 || vk == VK_TAB ||
+            vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP || vk == VK_DOWN ||
+            vk == VK_HOME || vk == VK_END || vk == VK_PRIOR || vk == VK_NEXT ||
+            vk == VK_INSERT || vk == VK_DELETE;
+        if (isTypingOrNav || outCh != 0) {
+            if (vk < 256) app.m_swallowKeyUp[vk] = true;
+            return 1;
+        }
+    }
+
+    return CallNextHookEx(nullptr, nCode, wParam, lParam);
+}
+
+LRESULT CALLBACK Application::mainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    auto& app = Application::instance();
+
+    if (app.m_taskbarCreatedMsg != 0 && msg == app.m_taskbarCreatedMsg) {
+        app.registerTrayIcon();
+        return 0;
+    }
+
+    switch (msg) {
+    case WM_HOTKEY:
+        if (wParam == HOTKEY_DRAW) {
+            app.openInputDialog();
+        } else if (wParam == HOTKEY_CALIBRATE) {
+            app.beginCalibration();
+        }
+        return 0;
+
+    case WM_APP_TRAY:
+        if (lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU) {
+            app.showTrayContextMenu();
+        } else if (lParam == WM_LBUTTONDBLCLK) {
+            app.showTrayContextMenu();
+        }
+        return 0;
+
+    case WM_APP_CALIB_UPDATE:
+        if (app.m_calibrating) {
+            app.m_calibOverlay.updateDrag(app.m_calibDotaRect, app.m_calibDragging,
+                                          app.m_calibStart, app.m_calibCurrent);
+        }
+        return 0;
+
+    case WM_APP_CALIB_DONE:
+        if (app.m_calibrating) {
+            app.finishCalibration(true, app.m_calibStart, app.m_calibCurrent);
+        }
+        return 0;
+
+    case WM_APP_CALIB_CANCEL:
+        if (app.m_calibrating) {
+            app.cancelCalibration();
+        }
+        return 0;
+
+    case WM_APP_INPUT_SUBMIT:
+        app.closeInputDialog(true);
+        return 0;
+
+    case WM_APP_INPUT_CANCEL:
+        app.closeInputDialog(false);
+        return 0;
+
+    case WM_APP_INPUT_REPAINT:
+        if (app.m_inputOpen) {
+            app.m_inputOverlay.updateText(app.m_inputText);
+        }
+        return 0;
+
+    case WM_APP_FOREGROUND_PING:
+        app.uninstallKeyboardHookIfIdle();
+        return 0;
+
+    case WM_APP_DRAW_FINISHED:
+        return 0;
+
+    case WM_TIMER:
+        if (wParam == TIMER_HINT_AUTOHIDE) {
+            KillTimer(hwnd, TIMER_HINT_AUTOHIDE);
+            if (!app.m_dotaFocused || app.m_cfg.calib.valid) {
+                app.m_hintOverlay.hide();
+                trimWorkingSetWhenIdle();
+            }
+        } else if (wParam == TIMER_CONFIRM_AUTOHIDE) {
+            KillTimer(hwnd, TIMER_CONFIRM_AUTOHIDE);
+            app.m_confirmOverlay.hide();
+            trimWorkingSetWhenIdle();
+        } else if (wParam == TIMER_INPUT_CARET) {
+            if (app.m_inputOpen) {
+                app.m_inputOverlay.toggleCaret();
+            } else {
+                KillTimer(hwnd, TIMER_INPUT_CARET);
+            }
+        } else if (wParam == TIMER_HOOK_UNINSTALL) {
+            app.uninstallKeyboardHookIfIdle();
+            if (!app.m_kbHook && !app.m_inputOpen && !app.m_calibrating) {
+                trimWorkingSetWhenIdle();
+            }
+        }
+        return 0;
+
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
+    }
+
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+} // namespace md
