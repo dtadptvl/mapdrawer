@@ -50,23 +50,40 @@ struct CalibrationData {
     int refClientHeight = 0;
 };
 
+enum class TimingProfile {
+    Reference = 0,
+    AdaptiveVelocity = 1,
+    AdaptiveFast = 2,
+    AdaptiveHoldCtrl = 3,
+    Custom = 4
+};
+
 struct TimingConfig {
-    int version = 13;
-    int interpolationMode = 0; // 0 = sparse geometry-aware, 1 = vertex-only, 2 = dense
-    bool holdCtrlThroughout = true;
-    int initialSettleMs = 45;
-    int ctrlSettleMs = 8;
-    int prePressSettleMs = 20;
-    int postPressSettleMs = 24;
-    int moveStepMs = 8;
-    double moveStepPx = 18.0; // sparse intermediate hop ceiling along long straight edges
-    int bevelPauseMs = 14;
-    int cornerPauseMs = 24;
-    int reversalPauseMs = 28;
-    int endDwellMs = 28;
-    int releaseGapMs = 4;
-    int postReleaseSettleMs = 36;
-    int finalSettleMs = 12;
+    int version = 14;
+    TimingProfile profile = TimingProfile::Reference;
+    TimingProfile appliedProfile = TimingProfile::Reference;
+    int interpolationMode = 2; // 0 = sparse, 1 = vertex-only, 2 = dense (Reference), 3 = adaptive (V14)
+    bool holdCtrlThroughout = false;
+    int initialSettleMs = 70;
+    int ctrlSettleMs = 35;
+    int prePressSettleMs = 35;
+    int postPressSettleMs = 40;
+    int moveStepMs = 10;
+    double moveStepPx = 3.0;         // fixed hop ceiling for dense/sparse modes
+    double cruiseStepPx = 6.5;       // long straight segment step in adaptive mode
+    double nearCornerStepPx = 3.0;   // bevel zone step in adaptive mode
+    double cornerStepPx = 2.5;       // sharp corner zone step in adaptive mode
+    double reversalStepPx = 2.0;     // reversal zone step in adaptive mode
+    int reversalStepMs = 12;         // reversal zone interval in adaptive mode
+    double endpointStepPx = 2.5;     // start takeoff & endpoint approach step in adaptive mode
+    double precisionZonePx = 4.5;    // deceleration/takeoff window around important vertices
+    int bevelPauseMs = 35;
+    int cornerPauseMs = 40;
+    int reversalPauseMs = 40;
+    int endDwellMs = 40;
+    int releaseGapMs = 15;
+    int postReleaseSettleMs = 45;
+    int finalSettleMs = 30;
     int waitModifiersMs = 150;
 };
 

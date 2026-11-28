@@ -10,6 +10,12 @@ AppConfig loadConfig();
 bool saveConfig(const AppConfig& cfg);
 bool clearCalibration(AppConfig& cfg);
 
+// Built-in timing preset construction and selection helpers for controlled comparison.
+const wchar_t* timingProfileKeyName(TimingProfile profile);
+TimingProfile parseTimingProfileName(const std::wstring& name);
+TimingConfig makeTimingPreset(TimingProfile profile);
+void applyTimingPreset(TimingConfig& timing, TimingProfile profile);
+
 // Converts a user-selected screen rect inside `dotaClient` into normalized
 // side/height-anchored calibration data. Returns invalid CalibrationData if too small.
 CalibrationData createCalibrationFromSelection(const ScreenRect& selectionScreen,

@@ -130,6 +130,10 @@ void testLayoutAndGeometry() {
     };
 
     md::TimingConfig sparseCfg;
+    sparseCfg.interpolationMode = 0;
+    sparseCfg.holdCtrlThroughout = true;
+    sparseCfg.moveStepPx = 18.0;
+    sparseCfg.moveStepMs = 8;
     md::TimingConfig vertexCfg = sparseCfg;
     vertexCfg.interpolationMode = 1;
     md::TimingConfig denseCfg = sparseCfg;
@@ -725,6 +729,189 @@ void testRemoteAndInjectedInputHandling() {
     }
 }
 
+void testAdaptiveVelocityAndTimingProfiles() {
+    // 1. Verify Reference profile stays safe default and preserves exact empirical V13 numbers.
+    const md::TimingConfig defCfg;
+    CHECK(defCfg.profile == md::TimingProfile::Reference);
+    CHECK(defCfg.interpolationMode == 2);
+    CHECK(!defCfg.holdCtrlThroughout);
+    CHECK(std::abs(defCfg.moveStepPx - 3.0) < 1e-6);
+    CHECK(defCfg.moveStepMs == 10);
+    CHECK(defCfg.ctrlSettleMs == 35);
+    CHECK(defCfg.prePressSettleMs == 35);
+    CHECK(defCfg.postPressSettleMs == 40);
+    CHECK(defCfg.cornerPauseMs == 40);
+    CHECK(defCfg.endDwellMs == 40);
+    CHECK(defCfg.releaseGapMs == 15);
+    CHECK(defCfg.postReleaseSettleMs == 45);
+
+    const md::TimingConfig velOnly = md::makeTimingPreset(md::TimingProfile::AdaptiveVelocity);
+    CHECK(velOnly.interpolationMode == 3);
+    CHECK(!velOnly.holdCtrlThroughout);
+    CHECK(velOnly.cornerPauseMs == defCfg.cornerPauseMs);
+    CHECK(velOnly.postReleaseSettleMs == defCfg.postReleaseSettleMs);
+
+    const md::TimingConfig fastProf = md::makeTimingPreset(md::TimingProfile::AdaptiveFast);
+    CHECK(fastProf.interpolationMode == 3);
+    CHECK(!fastProf.holdCtrlThroughout);
+
+    const md::TimingConfig holdCtrlProf = md::makeTimingPreset(md::TimingProfile::AdaptiveHoldCtrl);
+    CHECK(holdCtrlProf.interpolationMode == 3);
+    CHECK(holdCtrlProf.holdCtrlThroughout);
+
+    // 2. Verify Adaptive Velocity accelerates long straight edges while slowing near starts, corners,
+    // reversals, and endpoints, and never accelerates short segments.
+    {
+        md::DrawingPlan longPlan;
+        longPlan.targetRect = md::ScreenRect{0, 0, 300, 300};
+        longPlan.strokes = {
+            {{50.0, 50.0}, {150.0, 50.0}, {150.0, 150.0}}
+        };
+        const std::vector<INPUT> adaptiveInputs =
+            md::collectDrawingInputsForTest(longPlan, fastProf, POINT{10, 10}, false);
+        const std::vector<INPUT> refInputs =
+            md::collectDrawingInputsForTest(longPlan, defCfg, POINT{10, 10}, false);
+        CHECK(adaptiveInputs.size() < refInputs.size());
+
+        const auto estRef = md::estimateExecution(longPlan, defCfg);
+        const auto estVel = md::estimateExecution(longPlan, velOnly);
+        const auto estFast = md::estimateExecution(longPlan, fastProf);
+        const auto estCtrl = md::estimateExecution(longPlan, holdCtrlProf);
+        CHECK(estVel.durationMs < estRef.durationMs);
+        CHECK(estFast.durationMs < estVel.durationMs);
+        CHECK(estCtrl.durationMs <= estFast.durationMs);
+
+        // Short segment test (10 px): adaptive step count must remain >= 3 (no cruise jump across 10 px)
+        md::DrawingPlan shortPlan;
+        shortPlan.targetRect = md::ScreenRect{0, 0, 300, 300};
+        shortPlan.strokes = {{{50.0, 50.0}, {60.0, 50.0}}};
+        const auto estShort = md::estimateExecution(shortPlan, fastProf);
+        // initial move + leftdown + >=3 move steps + leftup + ctrl up + ctrl down >= 8 events
+        CHECK(estShort.inputEvents >= 8);
+    }
+
+    // 3. Verify closed-path seam relocation & collinear overlap on O, 0, D, Q, 8, B.
+    for (wchar_t ch : {L'O', L'0', L'D', L'Q'}) {
+        const md::GlyphDef* g = md::getGlyph(ch);
+        CHECK(g != nullptr && !g->strokes.empty());
+        const auto& loop = g->strokes[0];
+        CHECK(loop.size() >= 6);
+        // Start and end must sit away from the (0,0) corner on the left edge with vertical overlap
+        CHECK(loop.front().x == 0.0 && loop.front().y > 0.25 && loop.front().y < 0.75);
+        CHECK(loop.back().x == 0.0 && loop.back().y < loop.front().y - 0.05);
+    }
+    {
+        const md::GlyphDef* g8 = md::getGlyph(L'8');
+        CHECK(g8 != nullptr && g8->strokes.size() == 1);
+        CHECK(g8->strokes[0].front().y > 0.50);
+        CHECK(g8->strokes[0].back().x > 0.60 && g8->strokes[0].back().y < 0.45);
+
+        const md::GlyphDef* gB = md::getGlyph(L'B');
+        CHECK(gB != nullptr && gB->strokes.size() == 1);
+        CHECK(gB->strokes[0].front().x == 0.0 && gB->strokes[0].front().y < 0.45);
+        CHECK(gB->strokes[0].back().x < 0.45 && std::abs(gB->strokes[0].back().y - 0.48) < 1e-6);
+    }
+
+    // 4. Verify INI persistence preserves legacy V13 manual Reference settings and supports Profile switching.
+    {
+        const std::wstring cfgPath = md::getConfigFilePath();
+        std::vector<BYTE> backup;
+        bool hadBackup = false;
+        {
+            HANDLE h = CreateFileW(cfgPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                   OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (h != INVALID_HANDLE_VALUE) {
+                DWORD sz = GetFileSize(h, nullptr);
+                if (sz > 0 && sz < 1024 * 1024) {
+                    backup.resize(sz);
+                    DWORD rd = 0;
+                    if (ReadFile(h, backup.data(), sz, &rd, nullptr)) {
+                        hadBackup = true;
+                    }
+                }
+                CloseHandle(h);
+            }
+        }
+
+        // Write a V13 Reference config without Profile= keys and ensure loadConfig preserves it.
+        WritePrivateProfileStringW(L"Calibration", L"Valid", L"1", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Calibration", L"Side", L"0", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Calibration", L"MarginHorizRatio", L"0.013889", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Calibration", L"MarginBottomRatio", L"0.013889", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Calibration", L"WidthRatio", L"0.200926", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Calibration", L"HeightRatio", L"0.201852", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Timing", L"Version", L"13", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Timing", L"Profile", nullptr, cfgPath.c_str());
+        WritePrivateProfileStringW(L"Timing", L"AppliedProfile", nullptr, cfgPath.c_str());
+        WritePrivateProfileStringW(L"Timing", L"InterpolationMode", L"2", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Timing", L"HoldCtrlThroughout", L"0", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Timing", L"MoveStepPx", L"3.0", cfgPath.c_str());
+
+        md::AppConfig v13Loaded = md::loadConfig();
+        CHECK(v13Loaded.timing.interpolationMode == 2);
+        CHECK(!v13Loaded.timing.holdCtrlThroughout);
+        CHECK(std::abs(v13Loaded.timing.moveStepPx - 3.0) < 1e-6);
+
+        // Save AdaptiveFast, confirm reload matches AdaptiveFast, then test editing Profile=AdaptiveHoldCtrl.
+        md::applyTimingPreset(v13Loaded.timing, md::TimingProfile::AdaptiveFast);
+        CHECK(md::saveConfig(v13Loaded));
+        md::AppConfig reloadedFast = md::loadConfig();
+        CHECK(reloadedFast.timing.profile == md::TimingProfile::AdaptiveFast);
+        CHECK(reloadedFast.timing.interpolationMode == 3);
+        CHECK(!reloadedFast.timing.holdCtrlThroughout);
+
+        WritePrivateProfileStringW(L"Timing", L"Profile", L"AdaptiveHoldCtrl", cfgPath.c_str());
+        md::AppConfig switched = md::loadConfig();
+        CHECK(switched.timing.profile == md::TimingProfile::AdaptiveHoldCtrl);
+        CHECK(switched.timing.holdCtrlThroughout);
+
+        if (hadBackup) {
+            HANDLE h = CreateFileW(cfgPath.c_str(), GENERIC_WRITE, 0, nullptr,
+                                   CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (h != INVALID_HANDLE_VALUE) {
+                DWORD wr = 0;
+                WriteFile(h, backup.data(), static_cast<DWORD>(backup.size()), &wr, nullptr);
+                CloseHandle(h);
+            }
+        } else {
+            DeleteFileW(cfgPath.c_str());
+        }
+    }
+
+    // 5. Compare all 11 regression inputs across all 4 profiles on the 217x218 calibrated minimap.
+    const md::ScreenRect cal217{15, 847, 232, 1065}; // 217x218
+    const wchar_t* regInputs[] = {
+        L"IIII", L"LLLL", L"OOOO", L"BBBB", L"HHHH", L"VVVV",
+        L"BUY BKB", L"UNDERSTAND", L"STOP FEEDING MID",
+        L"I HAVE A BIG DICK", L"DO U GET IT?"
+    };
+    std::printf("=== V14 Profile Benchmark (217x218 px) ===\n");
+    for (const wchar_t* s : regInputs) {
+        md::DrawingPlan p = md::planDrawing(s, cal217);
+        auto eRef = md::estimateExecution(p, defCfg);
+        auto eVel = md::estimateExecution(p, velOnly);
+        auto eFast = md::estimateExecution(p, fastProf);
+        auto eCtrl = md::estimateExecution(p, holdCtrlProf);
+        CHECK(eVel.durationMs < eRef.durationMs);
+        CHECK(eFast.durationMs < eVel.durationMs);
+        CHECK(eCtrl.durationMs <= eFast.durationMs);
+        std::printf("%-18ls | st=%2zu | Ref:%5.2fs(%3zu) Vel:%5.2fs(%3zu) Fast:%5.2fs(%3zu) Ctrl:%5.2fs(%3zu)\n",
+                    s, p.strokes.size(),
+                    eRef.durationMs / 1000.0, eRef.inputEvents,
+                    eVel.durationMs / 1000.0, eVel.inputEvents,
+                    eFast.durationMs / 1000.0, eFast.inputEvents,
+                    eCtrl.durationMs / 1000.0, eCtrl.inputEvents);
+    }
+
+    // Render updated closed-seam previews for visual verification.
+    const wchar_t* outDir = L"C:\\Users\\PC\\.gemini\\antigravity\\brain\\cd1dbaf5-5431-43c1-a61c-501aaee6ca41\\scratch";
+    wchar_t pathBuf[512] = {};
+    swprintf_s(pathBuf, L"%s\\preview_oooo.png", outDir);
+    renderPlanToPng(md::planDrawing(L"OOOO", cal217), L"OOOO", pathBuf);
+    swprintf_s(pathBuf, L"%s\\preview_8888.png", outDir);
+    renderPlanToPng(md::planDrawing(L"8888", cal217), L"8888", pathBuf);
+}
+
 } // namespace
 
 int main() {
@@ -739,6 +926,7 @@ int main() {
     testConfigPersistenceAndOverlays();
     testSimulatedCanvasExecution();
     testRemoteAndInjectedInputHandling();
+    testAdaptiveVelocityAndTimingProfiles();
 
     Gdiplus::GdiplusShutdown(token);
 

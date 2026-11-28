@@ -35,6 +35,10 @@ constexpr UINT_PTR TIMER_HOOK_UNINSTALL = 4;
 
 constexpr UINT MENU_RESET_CALIB = 1001;
 constexpr UINT MENU_EXIT = 1002;
+constexpr UINT MENU_PROFILE_REFERENCE = 1010;
+constexpr UINT MENU_PROFILE_ADAPTIVE_VEL = 1011;
+constexpr UINT MENU_PROFILE_ADAPTIVE_FAST = 1012;
+constexpr UINT MENU_PROFILE_ADAPTIVE_CTRL = 1013;
 
 bool isModifierKey(DWORD vk) {
     return vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL ||
@@ -210,6 +214,24 @@ void Application::showTrayContextMenu() {
         ? L"Status: Calibrated (Ctrl+Shift+Enter: Draw)"
         : L"Status: Not calibrated (Ctrl+Shift+Del in Dota 2)";
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, status);
+
+    HMENU profileMenu = CreatePopupMenu();
+    if (profileMenu) {
+        auto addProfileItem = [&](UINT id, const wchar_t* label, TimingProfile prof) {
+            UINT flags = MF_STRING | ((m_cfg.timing.profile == prof) ? MF_CHECKED : 0);
+            AppendMenuW(profileMenu, flags, id, label);
+        };
+        addProfileItem(MENU_PROFILE_REFERENCE, L"Reference (Safe Default, 3px/10ms)", TimingProfile::Reference);
+        addProfileItem(MENU_PROFILE_ADAPTIVE_VEL, L"Adaptive Velocity (Experimental, Same Pauses)", TimingProfile::AdaptiveVelocity);
+        addProfileItem(MENU_PROFILE_ADAPTIVE_FAST, L"Adaptive Fast (Experimental, HoldCtrl=0)", TimingProfile::AdaptiveFast);
+        addProfileItem(MENU_PROFILE_ADAPTIVE_CTRL, L"Adaptive + Hold Ctrl (Experimental, HoldCtrl=1)", TimingProfile::AdaptiveHoldCtrl);
+        if (m_cfg.timing.profile == TimingProfile::Custom) {
+            AppendMenuW(profileMenu, MF_SEPARATOR, 0, nullptr);
+            AppendMenuW(profileMenu, MF_STRING | MF_CHECKED | MF_GRAYED, 0, L"Custom (config.ini)");
+        }
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(profileMenu), L"Timing Profile");
+    }
+
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, MENU_RESET_CALIB, L"Reset Calibration");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -229,6 +251,18 @@ void Application::showTrayContextMenu() {
         if (!m_dotaFocused) {
             showStartupHintIfNeeded();
         }
+    } else if (cmd == MENU_PROFILE_REFERENCE) {
+        applyTimingPreset(m_cfg.timing, TimingProfile::Reference);
+        saveConfig(m_cfg);
+    } else if (cmd == MENU_PROFILE_ADAPTIVE_VEL) {
+        applyTimingPreset(m_cfg.timing, TimingProfile::AdaptiveVelocity);
+        saveConfig(m_cfg);
+    } else if (cmd == MENU_PROFILE_ADAPTIVE_FAST) {
+        applyTimingPreset(m_cfg.timing, TimingProfile::AdaptiveFast);
+        saveConfig(m_cfg);
+    } else if (cmd == MENU_PROFILE_ADAPTIVE_CTRL) {
+        applyTimingPreset(m_cfg.timing, TimingProfile::AdaptiveHoldCtrl);
+        saveConfig(m_cfg);
     } else if (cmd == MENU_EXIT) {
         PostQuitMessage(0);
     }

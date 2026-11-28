@@ -179,6 +179,134 @@ void sleepInterruptible(int ms, std::atomic<bool>& abortFlag) {
     }
 }
 
+double vertexTurnCosine(const Stroke& stroke, size_t vertexIdx) {
+    if (vertexIdx == 0 || vertexIdx + 1 >= stroke.size()) {
+        return 1.0;
+    }
+    const double dx0 = stroke[vertexIdx].x - stroke[vertexIdx - 1].x;
+    const double dy0 = stroke[vertexIdx].y - stroke[vertexIdx - 1].y;
+    const double dx1 = stroke[vertexIdx + 1].x - stroke[vertexIdx].x;
+    const double dy1 = stroke[vertexIdx + 1].y - stroke[vertexIdx].y;
+    const double l0 = std::hypot(dx0, dy0);
+    const double l1 = std::hypot(dx1, dy1);
+    if (l0 <= 0.1 || l1 <= 0.1) {
+        return 0.0;
+    }
+    return std::clamp((dx0 * dx1 + dy0 * dy1) / (l0 * l1), -1.0, 1.0);
+}
+
+void classifyPrecisionBoundary(bool isStrokeEndpoint,
+                               double turnCos,
+                               bool isExitSide,
+                               const TimingConfig& timing,
+                               double& outZonePx,
+                               double& outStepPx,
+                               int& outStepMs) {
+    const double zone = std::max(2.0, timing.precisionZonePx);
+    if (isStrokeEndpoint) {
+        outZonePx = isExitSide ? (zone * 1.15) : zone;
+        outStepPx = std::max(1.0, timing.endpointStepPx);
+        outStepMs = timing.moveStepMs;
+        return;
+    }
+    if (turnCos < -0.75) {
+        outZonePx = zone;
+        outStepPx = std::max(1.0, timing.reversalStepPx);
+        outStepMs = std::max(timing.moveStepMs, timing.reversalStepMs);
+        return;
+    }
+    if (turnCos < 0.35) {
+        outZonePx = zone;
+        outStepPx = std::max(1.0, timing.cornerStepPx);
+        outStepMs = timing.moveStepMs;
+        return;
+    }
+    if (turnCos < 0.90) {
+        outZonePx = zone * 0.75;
+        outStepPx = std::max(1.0, timing.nearCornerStepPx);
+        outStepMs = timing.moveStepMs;
+        return;
+    }
+    outZonePx = 0.0;
+    outStepPx = std::max(1.0, timing.cruiseStepPx);
+    outStepMs = timing.moveStepMs;
+}
+
+template <typename OnMove, typename OnWait>
+bool emitAdaptiveSegment(const Stroke& stroke,
+                         size_t vi,
+                         double x0,
+                         double y0,
+                         double x1,
+                         double y1,
+                         double segLen,
+                         const TimingConfig& timing,
+                         int& lastSentX,
+                         int& lastSentY,
+                         OnMove& onMove,
+                         OnWait& onWait) {
+    double entryZonePx = 0.0, entryStepPx = 3.0;
+    int entryStepMs = timing.moveStepMs;
+    double exitZonePx = 0.0, exitStepPx = 3.0;
+    int exitStepMs = timing.moveStepMs;
+
+    classifyPrecisionBoundary(
+        vi == 1, (vi == 1) ? 1.0 : vertexTurnCosine(stroke, vi - 1), false,
+        timing, entryZonePx, entryStepPx, entryStepMs);
+    classifyPrecisionBoundary(
+        vi + 1 >= stroke.size(), (vi + 1 >= stroke.size()) ? 1.0 : vertexTurnCosine(stroke, vi), true,
+        timing, exitZonePx, exitStepPx, exitStepMs);
+
+    // On short segments, scale precision windows proportionally so adaptive mode never
+    // crawls slower than the 3 px / 10 ms reference step across short small-glyph strokes.
+    entryZonePx = std::min(entryZonePx, segLen * 0.28);
+    exitZonePx = std::min(exitZonePx, segLen * 0.30);
+
+    const double cruiseStep = std::max(1.0, timing.cruiseStepPx);
+    const double cruiseEnd = std::max(0.0, segLen - exitZonePx);
+
+    double d = 0.0;
+    while (d < segLen - 1e-6) {
+        double stepPx = cruiseStep;
+        int stepMs = timing.moveStepMs;
+
+        if (entryZonePx > 0.0 && d < entryZonePx) {
+            stepPx = std::min(stepPx, entryStepPx);
+            stepMs = std::max(stepMs, entryStepMs);
+        }
+        if (exitZonePx > 0.0 && (segLen - d) <= exitZonePx + 1e-6) {
+            stepPx = std::min(stepPx, exitStepPx);
+            stepMs = std::max(stepMs, exitStepMs);
+        } else if (exitZonePx > 0.0 && d < cruiseEnd && d + stepPx > cruiseEnd) {
+            stepPx = std::min(stepPx, std::max(exitStepPx, cruiseEnd - d));
+        }
+
+        const double rem = segLen - d;
+        double nextD = segLen;
+        if (rem > stepPx + 1e-6) {
+            if (rem <= stepPx * 1.4 && (rem - stepPx) < 0.5 * stepPx) {
+                nextD = d + rem * 0.5;
+            } else {
+                nextD = d + stepPx;
+            }
+        }
+        d = nextD;
+
+        const double t = d / segLen;
+        const int px = static_cast<int>(std::lround(x0 + (x1 - x0) * t));
+        const int py = static_cast<int>(std::lround(y0 + (y1 - y0) * t));
+        if (px != lastSentX || py != lastSentY) {
+            if (!onMove(px, py)) return false;
+            lastSentX = px;
+            lastSentY = py;
+            if (d < segLen - 1e-6) {
+                if (!onWait(stepMs)) return false;
+            }
+        }
+    }
+    return true;
+}
+
 int computeStepsForSegment(double segLen, const TimingConfig& timing) {
     if (timing.interpolationMode == 1) {
         // Vertex-only mode: single jump directly to next geometric vertex
@@ -219,8 +347,7 @@ int classifyVertexDwellMs(const Stroke& stroke, size_t vi,
     return std::min(4, timing.bevelPauseMs); // nearly collinear continuation
 }
 
-// Drives both live execution (EmitMoves = true) and exact duration/event estimation (EmitMoves = false)
-// from one shared geometry-aware step/dwell schedule.
+// Drives both live execution and exact duration/event estimation from one shared schedule.
 template <typename OnInitialClean, typename OnMove, typename OnKey, typename OnMouse, typename OnWait>
 bool runSchedule(const DrawingPlan& plan,
                  const TimingConfig& timing,
@@ -277,17 +404,24 @@ bool runSchedule(const DrawingPlan& plan,
                 continue;
             }
 
-            const int steps = computeStepsForSegment(segLen, timing);
-            for (int step = 1; step <= steps; ++step) {
-                const double t = static_cast<double>(step) / static_cast<double>(steps);
-                const int px = static_cast<int>(std::lround(x0 + (x1 - x0) * t));
-                const int py = static_cast<int>(std::lround(y0 + (y1 - y0) * t));
-                if (px != lastSentX || py != lastSentY) {
-                    if (!onMove(px, py)) return false;
-                    lastSentX = px;
-                    lastSentY = py;
-                    if (step < steps) {
-                        if (!onWait(timing.moveStepMs)) return false;
+            if (timing.interpolationMode == 3) {
+                if (!emitAdaptiveSegment(stroke, vi, x0, y0, x1, y1, segLen,
+                                         timing, lastSentX, lastSentY, onMove, onWait)) {
+                    return false;
+                }
+            } else {
+                const int steps = computeStepsForSegment(segLen, timing);
+                for (int step = 1; step <= steps; ++step) {
+                    const double t = static_cast<double>(step) / static_cast<double>(steps);
+                    const int px = static_cast<int>(std::lround(x0 + (x1 - x0) * t));
+                    const int py = static_cast<int>(std::lround(y0 + (y1 - y0) * t));
+                    if (px != lastSentX || py != lastSentY) {
+                        if (!onMove(px, py)) return false;
+                        lastSentX = px;
+                        lastSentY = py;
+                        if (step < steps) {
+                            if (!onWait(timing.moveStepMs)) return false;
+                        }
                     }
                 }
             }
