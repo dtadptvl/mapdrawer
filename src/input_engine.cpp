@@ -65,12 +65,16 @@ struct InputCleanupGuard {
         }
     }
 
-    void releaseAll() {
-        releaseMouse();
+    void releaseCtrl() {
         if (ctrlHeld) {
             sendKey(VK_CONTROL, true);
             ctrlHeld = false;
         }
+    }
+
+    void releaseAll() {
+        releaseMouse();
+        releaseCtrl();
     }
 
     ~InputCleanupGuard() {
@@ -92,7 +96,8 @@ void waitModifiersClear(int maxWaitMs, std::atomic<bool>& abortFlag) {
     DWORD start = GetTickCount();
     while (!abortFlag.load(std::memory_order_relaxed)) {
         if (!isPhysicallyDown(VK_CONTROL) && !isPhysicallyDown(VK_SHIFT) &&
-            !isPhysicallyDown(VK_MENU) && !isPhysicallyDown(VK_LBUTTON)) {
+            !isPhysicallyDown(VK_MENU) && !isPhysicallyDown(VK_LBUTTON) &&
+            !isPhysicallyDown(VK_RETURN)) {
             return;
         }
         if (static_cast<int>(GetTickCount() - start) >= maxWaitMs) {
@@ -189,31 +194,19 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
         return stats;
     }
 
-    // Ensure clean starting button state before warping onto the minimap
+    // Ensure clean initial state before moving onto the minimap
     sendMouseFlags(MOUSEEVENTF_LEFTUP);
-    ++stats.inputEventsSent;
+    sendKey(VK_CONTROL, true);
+    stats.inputEventsSent += 2;
 
     const Vec2& firstPt = plan.strokes[0][0];
     sendAbsoluteMove(static_cast<int>(std::lround(firstPt.x)),
                      static_cast<int>(std::lround(firstPt.y)));
     ++stats.inputEventsSent;
 
-    // Initial hover settle inside minimap before pressing Ctrl+LMB
+    // Initial hover settle inside minimap before first stroke
     sleepInterruptible(timing.initialSettleMs, abortFlag);
     if (!checkFocus()) {
-        guard.restoreCursor = restoreCursorOnAbort;
-        return stats;
-    }
-
-    // Hold Ctrl across strokes while keeping LMB up during travel so stray
-    // clicks cannot move the hero, and wait cleanly at LMB transitions so Dota
-    // never draws unintended diagonal connectors.
-    sendKey(VK_CONTROL, false);
-    guard.ctrlHeld = true;
-    ++stats.inputEventsSent;
-    sleepInterruptible(timing.ctrlSettleMs, abortFlag);
-    if (!checkFocus()) {
-        guard.releaseAll();
         guard.restoreCursor = restoreCursorOnAbort;
         return stats;
     }
@@ -232,6 +225,7 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
         const int sx = static_cast<int>(std::lround(stroke[0].x));
         const int sy = static_cast<int>(std::lround(stroke[0].y));
         if (si > 0) {
+            // Move while BOTH LMB and Ctrl are released so Dota never bridges strokes
             sendAbsoluteMove(sx, sy);
             ++stats.inputEventsSent;
             sleepInterruptible(timing.prePressSettleMs, abortFlag);
@@ -240,6 +234,17 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
                 guard.restoreCursor = restoreCursorOnAbort;
                 return stats;
             }
+        }
+
+        // Always press Ctrl before LMB so a click never registers as a hero-move command
+        sendKey(VK_CONTROL, false);
+        guard.ctrlHeld = true;
+        ++stats.inputEventsSent;
+        sleepInterruptible(timing.ctrlSettleMs, abortFlag);
+        if (!checkFocus()) {
+            guard.releaseAll();
+            guard.restoreCursor = restoreCursorOnAbort;
+            return stats;
         }
 
         sendMouseFlags(MOUSEEVENTF_LEFTDOWN);
@@ -298,15 +303,19 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
             }
         }
 
+        // Release LMB first, brief settle, then release Ctrl so Dota cleanly closes the stroke
         guard.releaseMouse();
+        ++stats.inputEventsSent;
+        if (timing.releaseGapMs > 0) {
+            sleepInterruptible(timing.releaseGapMs, abortFlag);
+        }
+        guard.releaseCtrl();
         ++stats.inputEventsSent;
         ++stats.strokesDrawn;
 
         sleepInterruptible(timing.postReleaseSettleMs, abortFlag);
     }
 
-    guard.releaseAll();
-    ++stats.inputEventsSent;
     sleepInterruptible(timing.finalSettleMs, abortFlag);
 
     if (guard.restoreCursor) {

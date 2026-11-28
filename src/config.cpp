@@ -106,6 +106,7 @@ AppConfig loadConfig() {
         cfg.timing.moveStepMs = std::clamp(getIniInt(L"Timing", L"MoveStepMs", cfg.timing.moveStepMs, path), 0, 50);
         cfg.timing.moveStepPx = std::clamp(getIniDouble(L"Timing", L"MoveStepPx", cfg.timing.moveStepPx, path), 1.0, 60.0);
         cfg.timing.cornerPauseMs = std::clamp(getIniInt(L"Timing", L"CornerPauseMs", cfg.timing.cornerPauseMs, path), 0, 100);
+        cfg.timing.releaseGapMs = std::clamp(getIniInt(L"Timing", L"ReleaseGapMs", cfg.timing.releaseGapMs, path), 0, 50);
         cfg.timing.postReleaseSettleMs = std::clamp(getIniInt(L"Timing", L"PostReleaseSettleMs", cfg.timing.postReleaseSettleMs, path), 2, 150);
         cfg.timing.finalSettleMs = std::clamp(getIniInt(L"Timing", L"FinalSettleMs", cfg.timing.finalSettleMs, path), 1, 150);
         cfg.timing.waitModifiersMs = std::clamp(getIniInt(L"Timing", L"WaitModifiersMs", cfg.timing.waitModifiersMs, path), 0, 500);
@@ -138,6 +139,7 @@ bool saveConfig(const AppConfig& cfg) {
     writeIniInt(L"Timing", L"MoveStepMs", cfg.timing.moveStepMs, path);
     writeIniDouble(L"Timing", L"MoveStepPx", cfg.timing.moveStepPx, path);
     writeIniInt(L"Timing", L"CornerPauseMs", cfg.timing.cornerPauseMs, path);
+    writeIniInt(L"Timing", L"ReleaseGapMs", cfg.timing.releaseGapMs, path);
     writeIniInt(L"Timing", L"PostReleaseSettleMs", cfg.timing.postReleaseSettleMs, path);
     writeIniInt(L"Timing", L"FinalSettleMs", cfg.timing.finalSettleMs, path);
     writeIniInt(L"Timing", L"WaitModifiersMs", cfg.timing.waitModifiersMs, path);
