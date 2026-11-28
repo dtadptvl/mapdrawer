@@ -353,17 +353,23 @@ std::vector<Stroke> optimizeStrokeOrder(std::vector<Stroke> strokes) {
     std::vector<Stroke> bestRoute = strokes;
     double bestTravel = penUpTravel(bestRoute);
 
-    // Try starting from stroke 0 (both directions) and nearest-neighbor greedy ordering.
-    for (int startRev = 0; startRev <= 1; ++startRev) {
+    // Try multiple starting strokes/orientations + nearest-neighbor greedy + 2-opt refinement.
+    const size_t totalEnds = n * 2;
+    const size_t maxStarts = (n <= 32) ? totalEnds : 24;
+    for (size_t sIdx = 0; sIdx < maxStarts; ++sIdx) {
+        const size_t cand = (maxStarts == totalEnds) ? sIdx : (sIdx * totalEnds) / maxStarts;
+        const size_t startStroke = cand / 2;
+        const bool startRev = (cand % 2) != 0;
+
         std::vector<uint8_t> used(n, 0);
         std::vector<Stroke> route;
         route.reserve(n);
 
-        Stroke first = strokes[0];
+        Stroke first = strokes[startStroke];
         if (startRev) {
             reverseStroke(first);
         }
-        used[0] = 1;
+        used[startStroke] = 1;
         route.push_back(std::move(first));
 
         while (route.size() < n) {

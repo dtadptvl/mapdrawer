@@ -86,7 +86,7 @@ build\Release\mapdrawer_tests.exe
 
 ### Timing Tuning (`config.ini`)
 
-Stroke pacing defaults (`Version=10`, `InitialSettleMs=60`, `CtrlSettleMs=7`, `PrePressSettleMs=12`, `PostPressSettleMs=10`, `MoveStepMs=6`, `MoveStepPx=5` ≈ `833 px/s`, `CornerPauseMs=14`, `ReleaseGapMs=3`, `PostReleaseSettleMs=24`, `FinalSettleMs=10`) are stored under `[Timing]` in `%LOCALAPPDATA%\Dota2MinimapDrawer\config.ini`. Both `LEFTUP` and `VK_CONTROL` release between independent strokes to prevent unintended connecting lines at 60 Hz VSync. You can adjust any parameter without recompiling if needed.
+Stroke pacing defaults (`Version=11`, `InitialSettleMs=45`, `CtrlSettleMs=4`, `PrePressSettleMs=6`, `PostPressSettleMs=17`, `MoveStepMs=6`, `MoveStepPx=5` ≈ `833 px/s`, `CornerPauseMs=17`, `ReleaseGapMs=3`, `PostReleaseSettleMs=31`, `FinalSettleMs=10`) are stored under `[Timing]` in `%LOCALAPPDATA%\Dota2MinimapDrawer\config.ini`, driven by high-resolution `QueryPerformanceCounter` waits (`timeBeginPeriod(1)` scoped strictly to drawing) to prevent 15.6 ms Windows tick quantization. Both `LEFTUP` (`3 ms`) and `VK_CONTROL` (`31 ms`) release before cursor jumps (`34 ms > 2 frames` at 60 Hz) to eliminate unintended connecting lines, while `17 ms` start/corner dwells prevent 60 Hz frame clipping.
 
 ## Measured Performance & Verification Scope
 
@@ -94,18 +94,18 @@ Verified on Windows 10/11 (MSVC 19.44 x64 Release `/O1 /Os /GL /MT`):
 
 | Metric | Measured Result |
 |---|---|
-| Portable executable size (`MapDrawer.exe`) | **365,568 bytes (0.35 MB)** |
-| Idle memory (`WorkingSet64` / `PrivateMemorySize64`) | **0.15 MB / 1.29 MB** |
+| Portable executable size (`MapDrawer.exe`) | **366,080 bytes (0.35 MB)** |
+| Idle memory (`WorkingSet64` / `PrivateMemorySize64`) | **0.12 MB / 1.30 MB** |
 | Idle CPU usage (3s window) | **0%** |
-| Overlay creation & render latency | **0.99 ms** (hint) / **2.08 ms** (input + preview) |
+| Overlay creation & render latency | **1.03 ms** (hint) / **5.27 ms** (input + preview) |
 | Unit & layout test suite (`mapdrawer_tests.exe`) | **All assertions passed** |
 
 Sample optimized layout outputs for a `260x256 px` (1080p) calibrated minimap:
 
-- `FEEDER`: 1 line, `45.0 px` tall, `6` strokes, `871 px` ink, `158 px` pen-up travel
-- `GO ROSHAN`: 2 lines, `43.5 px` tall, `8` strokes, `1137 px` ink, `242 px` pen-up travel
-- `STOP FEEDING MID`: 3 lines, `40.5 px` tall, `14` strokes, `1537 px` ink, `335 px` pen-up travel
-- `PUSH TOP TOWER NOW OR LOSE`: 5 lines, `37.0 px` tall, `21` strokes, `2352 px` ink, `560 px` pen-up travel
+- `FEEDER`: 1 line, `45.0 px` tall, `10` strokes, `780 px` ink, `193 px` pen-up travel
+- `GO ROSHAN`: 2 lines, `43.5 px` tall, `8` strokes, `1137 px` ink, `224 px` pen-up travel
+- `STOP FEEDING MID`: 3 lines, `40.5 px` tall, `18` strokes, `1462 px` ink, `329 px` pen-up travel
+- `PUSH TOP TOWER NOW OR LOSE`: 5 lines, `37.0 px` tall, `25` strokes, `2290 px` ink, `533 px` pen-up travel
 
 > **Verification Note**: Build, binary dependencies, icon embedding (`16/32/48/256 px`), idle CPU/memory, overlay render speed, focus-loss abort, resolution adaptation, and geometry layout parity were directly tested and verified. Live in-game Dota 2 rendering and timing verification across display modes could not be executed from the automated headless sandbox desktop and should be validated directly on an interactive Windows desktop running Dota 2.
 

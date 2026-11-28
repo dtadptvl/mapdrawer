@@ -111,22 +111,31 @@ void sleepInterruptible(int ms, std::atomic<bool>& abortFlag) {
     if (ms <= 0 || abortFlag.load(std::memory_order_relaxed)) {
         return;
     }
-    if (ms <= 4) {
-        Sleep(static_cast<DWORD>(ms));
-        return;
-    }
-    DWORD start = GetTickCount();
+    LARGE_INTEGER freq{}, now{};
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&now);
+    // Use QPC instead of GetTickCount() so short waits (6-32 ms) avoid 15.6 ms OS tick quantization.
+    const double targetTick =
+        static_cast<double>(now.QuadPart) + static_cast<double>(ms) * static_cast<double>(freq.QuadPart) / 1000.0;
+
     while (!abortFlag.load(std::memory_order_relaxed)) {
         if (!isDotaForeground()) {
             abortFlag.store(true, std::memory_order_relaxed);
             return;
         }
-        DWORD elapsed = GetTickCount() - start;
-        if (static_cast<int>(elapsed) >= ms) {
+        QueryPerformanceCounter(&now);
+        const double remMs =
+            (targetTick - static_cast<double>(now.QuadPart)) * 1000.0 / static_cast<double>(freq.QuadPart);
+        if (remMs <= 0.0) {
             return;
         }
-        DWORD rem = static_cast<DWORD>(ms) - elapsed;
-        Sleep(rem > 4 ? 4 : rem);
+        DWORD sl = 1;
+        if (remMs > 5.0) {
+            sl = 4;
+        } else if (remMs > 2.2) {
+            sl = static_cast<DWORD>(remMs - 1.2);
+        }
+        Sleep(sl);
     }
 }
 
@@ -315,8 +324,8 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
                         const double cosA = (nx0 * nx1 + ny0 * ny1) / (l0 * l1);
                         if (cosA < 0.35) {
                             pauseMs = timing.cornerPauseMs; // sharp >~70 deg
-                        } else if (cosA < 0.82) {
-                            pauseMs = std::min(6, timing.cornerPauseMs); // polygon bevel 35-70 deg
+                        } else if (cosA < 0.90) {
+                            pauseMs = std::min(10, timing.cornerPauseMs); // polygon bevel 25-70 deg
                         }
                     }
                 }

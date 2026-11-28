@@ -168,6 +168,10 @@ void testLayoutAndGeometry() {
     renderPlanToPng(md::planDrawing(L"PUSH TOP TOWER NOW OR LOSE", map1080), L"LONG MSG", pathBuf);
     swprintf_s(pathBuf, L"%s\\preview_big_sentence.png", outDir);
     renderPlanToPng(md::planDrawing(L"I HAVE A BIG DICK", md::ScreenRect{15, 846, 235, 1065}), L"I HAVE A BIG DICK", pathBuf);
+    swprintf_s(pathBuf, L"%s\\preview_doget.png", outDir);
+    renderPlanToPng(md::planDrawing(L"DO U GET IT?", md::ScreenRect{15, 846, 235, 1065}), L"DO U GET IT?", pathBuf);
+    swprintf_s(pathBuf, L"%s\\preview_bkb.png", outDir);
+    renderPlanToPng(md::planDrawing(L"BUY BKB", md::ScreenRect{15, 846, 235, 1065}), L"BUY BKB", pathBuf);
     swprintf_s(pathBuf, L"%s\\preview_coffee.png", outDir);
     renderPlanToPng(md::planDrawing(L"CAN WE HAVE A COFFEE", md::ScreenRect{15, 846, 235, 1065}), L"CAN WE HAVE A COFFEE", pathBuf);
     swprintf_s(pathBuf, L"%s\\preview_charset.png", outDir);
