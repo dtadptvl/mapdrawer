@@ -9,11 +9,11 @@
 namespace md {
 namespace {
 
-constexpr double kSpaceWidthRatio = 0.56;
-constexpr double kLineGapRatio = 0.34;
+constexpr double kSpaceWidthRatio = 0.42;
+constexpr double kLineGapRatio = 0.24;
 
 double charSpacingRatio(double glyphH) {
-    return (glyphH < 28.0) ? 0.32 : 0.28;
+    return (glyphH < 24.0) ? 0.22 : 0.18;
 }
 
 double measureUnits(const std::wstring& s, double spacingRatio) {
@@ -504,8 +504,8 @@ DrawingPlan planDrawing(const std::wstring& rawText, const ScreenRect& targetRec
 
     const double mapW = static_cast<double>(targetRect.width());
     const double mapH = static_cast<double>(targetRect.height());
-    const double padX = std::max(6.0, mapW * 0.085);
-    const double padY = std::max(6.0, mapH * 0.085);
+    const double padX = std::max(5.0, mapW * 0.065);
+    const double padY = std::max(5.0, mapH * 0.065);
     const double usableW = std::max(8.0, mapW - 2.0 * padX);
     const double usableH = std::max(8.0, mapH - 2.0 * padY);
 
