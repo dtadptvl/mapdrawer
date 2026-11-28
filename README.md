@@ -86,7 +86,7 @@ build\Release\mapdrawer_tests.exe
 
 ### Timing Tuning (`config.ini`)
 
-Stroke pacing defaults (`Version=3`, `InitialSettleMs=65`, `CtrlSettleMs=6`, `PrePressSettleMs=10`, `PostPressSettleMs=9`, `MoveStepMs=6`, `MoveStepPx=2.65` ≈ `442 px/s`, `CornerPauseMs=8`, `ReleaseGapMs=3`, `PostReleaseSettleMs=22`, `FinalSettleMs=10`) are stored under `[Timing]` in `%LOCALAPPDATA%\Dota2MinimapDrawer\config.ini`. Both `LEFTUP` and `VK_CONTROL` release between independent strokes to prevent unintended connecting lines at 60 Hz VSync. You can adjust any parameter without recompiling if needed.
+Stroke pacing defaults (`Version=4`, `InitialSettleMs=65`, `CtrlSettleMs=6`, `PrePressSettleMs=10`, `PostPressSettleMs=9`, `MoveStepMs=5`, `MoveStepPx=3.0` = `600 px/s`, `CornerPauseMs=8`, `ReleaseGapMs=3`, `PostReleaseSettleMs=22`, `FinalSettleMs=10`) are stored under `[Timing]` in `%LOCALAPPDATA%\Dota2MinimapDrawer\config.ini`. Both `LEFTUP` and `VK_CONTROL` release between independent strokes to prevent unintended connecting lines at 60 Hz VSync. You can adjust any parameter without recompiling if needed.
 
 ## Measured Performance & Verification Scope
 
