@@ -221,8 +221,8 @@ void classifyPrecisionBoundary(bool isStrokeEndpoint,
         outStepMs = timing.moveStepMs;
         return;
     }
-    if (turnCos < 0.90) {
-        outZonePx = zone * 0.75;
+    if (turnCos < 0.75) {
+        outZonePx = zone * 0.60;
         outStepPx = std::max(1.0, timing.nearCornerStepPx);
         outStepMs = timing.moveStepMs;
         return;
@@ -245,6 +245,18 @@ bool emitAdaptiveSegment(const Stroke& stroke,
                          int& lastSentY,
                          OnMove& onMove,
                          OnWait& onWait) {
+    // Avoid dividing tiny segments into excessive micro-steps.
+    if (segLen <= std::max(1.0, timing.cornerStepPx) * 1.25) {
+        const int px = static_cast<int>(std::lround(x1));
+        const int py = static_cast<int>(std::lround(y1));
+        if (px != lastSentX || py != lastSentY) {
+            if (!onMove(px, py)) return false;
+            lastSentX = px;
+            lastSentY = py;
+        }
+        return true;
+    }
+
     double entryZonePx = 0.0, entryStepPx = 3.0;
     int entryStepMs = timing.moveStepMs;
     double exitZonePx = 0.0, exitStepPx = 3.0;

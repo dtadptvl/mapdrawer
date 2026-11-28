@@ -55,7 +55,8 @@ enum class TimingProfile {
     AdaptiveVelocity = 1,
     AdaptiveFast = 2,
     AdaptiveHoldCtrl = 3,
-    Custom = 4
+    Speed = 4,
+    Custom = 5
 };
 
 struct TimingConfig {

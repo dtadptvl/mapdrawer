@@ -94,6 +94,7 @@ const wchar_t* timingProfileKeyName(TimingProfile profile) {
     case TimingProfile::AdaptiveVelocity: return L"AdaptiveVelocity";
     case TimingProfile::AdaptiveFast:     return L"AdaptiveFast";
     case TimingProfile::AdaptiveHoldCtrl: return L"AdaptiveHoldCtrl";
+    case TimingProfile::Speed:            return L"Speed";
     case TimingProfile::Custom:           return L"Custom";
     }
     return L"Reference";
@@ -103,6 +104,7 @@ TimingProfile parseTimingProfileName(const std::wstring& name) {
     if (equalsInsensitive(name, L"AdaptiveVelocity")) return TimingProfile::AdaptiveVelocity;
     if (equalsInsensitive(name, L"AdaptiveFast")) return TimingProfile::AdaptiveFast;
     if (equalsInsensitive(name, L"AdaptiveHoldCtrl")) return TimingProfile::AdaptiveHoldCtrl;
+    if (equalsInsensitive(name, L"Speed")) return TimingProfile::Speed;
     if (equalsInsensitive(name, L"Custom")) return TimingProfile::Custom;
     return TimingProfile::Reference;
 }
@@ -112,6 +114,36 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
     if (profile == TimingProfile::Reference || profile == TimingProfile::Custom) {
         cfg.profile = profile;
         cfg.appliedProfile = profile;
+        return cfg;
+    }
+
+    if (profile == TimingProfile::Speed) {
+        // V15 high-speed practical communication profile prioritizing total message completion time.
+        cfg.profile = TimingProfile::Speed;
+        cfg.appliedProfile = TimingProfile::Speed;
+        cfg.interpolationMode = 3;
+        cfg.holdCtrlThroughout = false;
+        cfg.initialSettleMs = 28;
+        cfg.ctrlSettleMs = 10;
+        cfg.prePressSettleMs = 12;
+        cfg.postPressSettleMs = 12;
+        cfg.moveStepMs = 8;
+        cfg.moveStepPx = 4.0;
+        cfg.cruiseStepPx = 10.5;
+        cfg.nearCornerStepPx = 4.5;
+        cfg.cornerStepPx = 3.5;
+        cfg.reversalStepPx = 3.0;
+        cfg.reversalStepMs = 10;
+        cfg.endpointStepPx = 3.5;
+        cfg.precisionZonePx = 3.5;
+        cfg.bevelPauseMs = 4;
+        cfg.cornerPauseMs = 8;
+        cfg.reversalPauseMs = 12;
+        cfg.endDwellMs = 10;
+        cfg.releaseGapMs = 4;
+        cfg.postReleaseSettleMs = 16;
+        cfg.finalSettleMs = 8;
+        cfg.waitModifiersMs = 150;
         return cfg;
     }
 

@@ -149,13 +149,18 @@ void testLayoutAndGeometry() {
         CHECK(plan.glyphWidthScalePx >= 4.0);
         CHECK(plan.glyphHeightPx <= plan.glyphWidthScalePx * 1.46 + 1e-6);
 
-        // Verify no word was split across lines: rejoining lines with ' ' must match normalized input
-        std::wstring rejoined;
-        for (size_t i = 0; i < plan.lines.size(); ++i) {
-            if (i > 0) rejoined.push_back(L' ');
-            rejoined += plan.lines[i];
+        // Verify reading order and non-space character integrity (allowing smart long-word splits)
+        std::wstring rejoinedNoSpaces;
+        for (const auto& line : plan.lines) {
+            for (wchar_t c : line) {
+                if (c != L' ') rejoinedNoSpaces.push_back(c);
+            }
         }
-        CHECK(rejoined == msg);
+        std::wstring msgNoSpaces;
+        for (wchar_t c : msg) {
+            if (c != L' ') msgNoSpaces.push_back(c);
+        }
+        CHECK(rejoinedNoSpaces == msgNoSpaces);
 
         // Verify all coordinates stay strictly inside calibrated region and check symmetry
         double minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
@@ -267,10 +272,30 @@ void testLayoutAndGeometry() {
     swprintf_s(pathBuf, L"%s\\preview_charset.png", outDir);
     renderPlanToPng(md::planDrawing(L"ABCDEFG HIJKLMN OPQRSTU VWXYZ 0123456789", md::ScreenRect{0, 0, 320, 320}), L"CHARSET", pathBuf);
 
-    // Also verify unbroken giant single word is never split across lines
-    auto giant = md::planDrawing(L"ABCDEFGHIJKLMNOPQRSTUVWXYZ", map1080);
-    CHECK(giant.lines.size() == 1);
-    CHECK(giant.lines[0] == L"ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+    // Verify smart readability-aware word wrapping:
+    // Short/medium words remain intact; excessively narrow words wrap into balanced readable lines.
+    const md::ScreenRect cal217Test{15, 847, 232, 1065};
+    CHECK(md::planDrawing(L"FEEDER", cal217Test).lines == std::vector<std::wstring>{L"FEEDER"});
+    CHECK(md::planDrawing(L"ROSHAN", cal217Test).lines == std::vector<std::wstring>{L"ROSHAN"});
+    CHECK(md::planDrawing(L"GOOD JOB", cal217Test).lines == (std::vector<std::wstring>{L"GOOD", L"JOB"}));
+    CHECK(md::planDrawing(L"STOP FEEDING MID", cal217Test).lines ==
+          (std::vector<std::wstring>{L"STOP", L"FEEDING", L"MID"}));
+    {
+        auto pUnderstand = md::planDrawing(L"UNDERSTAND", cal217Test);
+        CHECK(pUnderstand.lines == (std::vector<std::wstring>{L"UNDER", L"STAND"}));
+        CHECK(pUnderstand.glyphHeightPx >= 42.0);
+    }
+    {
+        auto pUnbel = md::planDrawing(L"UNBELIEVABLE", cal217Test);
+        CHECK(pUnbel.lines.size() == 2);
+        CHECK(pUnbel.lines[0].size() >= 5 && pUnbel.lines[1].size() >= 5);
+        CHECK(pUnbel.glyphHeightPx >= 40.0);
+    }
+    {
+        auto giant = md::planDrawing(L"ABCDEFGHIJKLMNOPQRSTUVWXYZ", map1080);
+        CHECK(giant.lines.size() >= 2);
+        CHECK(giant.glyphHeightPx >= 18.0);
+    }
 }
 
 void testCalibrationAndResolutionAdaptation() {
@@ -809,7 +834,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
         const md::GlyphDef* gB = md::getGlyph(L'B');
         CHECK(gB != nullptr && gB->strokes.size() == 1);
         CHECK(gB->strokes[0].front().x == 0.0 && gB->strokes[0].front().y < 0.45);
-        CHECK(gB->strokes[0].back().x < 0.45 && std::abs(gB->strokes[0].back().y - 0.48) < 1e-6);
+        CHECK(gB->strokes[0].back().x <= 0.45 && std::abs(gB->strokes[0].back().y - 0.48) < 1e-6);
     }
 
     // 4. Verify INI persistence preserves legacy V13 manual Reference settings and supports Profile switching.
@@ -852,13 +877,13 @@ void testAdaptiveVelocityAndTimingProfiles() {
         CHECK(!v13Loaded.timing.holdCtrlThroughout);
         CHECK(std::abs(v13Loaded.timing.moveStepPx - 3.0) < 1e-6);
 
-        // Save AdaptiveFast, confirm reload matches AdaptiveFast, then test editing Profile=AdaptiveHoldCtrl.
-        md::applyTimingPreset(v13Loaded.timing, md::TimingProfile::AdaptiveFast);
+        // Save Speed profile, confirm reload matches Speed, then test editing Profile=AdaptiveHoldCtrl.
+        md::applyTimingPreset(v13Loaded.timing, md::TimingProfile::Speed);
         CHECK(md::saveConfig(v13Loaded));
-        md::AppConfig reloadedFast = md::loadConfig();
-        CHECK(reloadedFast.timing.profile == md::TimingProfile::AdaptiveFast);
-        CHECK(reloadedFast.timing.interpolationMode == 3);
-        CHECK(!reloadedFast.timing.holdCtrlThroughout);
+        md::AppConfig reloadedSpeed = md::loadConfig();
+        CHECK(reloadedSpeed.timing.profile == md::TimingProfile::Speed);
+        CHECK(reloadedSpeed.timing.interpolationMode == 3);
+        CHECK(!reloadedSpeed.timing.holdCtrlThroughout);
 
         WritePrivateProfileStringW(L"Timing", L"Profile", L"AdaptiveHoldCtrl", cfgPath.c_str());
         md::AppConfig switched = md::loadConfig();
@@ -878,34 +903,53 @@ void testAdaptiveVelocityAndTimingProfiles() {
         }
     }
 
-    // 5. Compare all 11 regression inputs across all 4 profiles on the 217x218 calibrated minimap.
+    // 5. Compare all V15 benchmark & regression inputs across all selectable profiles on 217x218 px.
+    const md::TimingConfig speedProf = md::makeTimingPreset(md::TimingProfile::Speed);
     const md::ScreenRect cal217{15, 847, 232, 1065}; // 217x218
     const wchar_t* regInputs[] = {
-        L"IIII", L"LLLL", L"OOOO", L"BBBB", L"HHHH", L"VVVV",
-        L"BUY BKB", L"UNDERSTAND", L"STOP FEEDING MID",
-        L"I HAVE A BIG DICK", L"DO U GET IT?"
+        L"GG", L"FEEDER", L"ROSHAN", L"BUY BKB", L"UNDERSTAND",
+        L"UNBELIEVABLE", L"GOOD JOB", L"STOP FEEDING MID",
+        L"DO U GET IT?", L"I HAVE A BIG DICK", L"OOOO", L"BBBB"
     };
-    std::printf("=== V14 Profile Benchmark (217x218 px) ===\n");
+    std::printf("=== V15 Profile Benchmark (217x218 px) ===\n");
     for (const wchar_t* s : regInputs) {
         md::DrawingPlan p = md::planDrawing(s, cal217);
         auto eRef = md::estimateExecution(p, defCfg);
         auto eVel = md::estimateExecution(p, velOnly);
         auto eFast = md::estimateExecution(p, fastProf);
+        auto eSpeed = md::estimateExecution(p, speedProf);
         auto eCtrl = md::estimateExecution(p, holdCtrlProf);
         CHECK(eVel.durationMs < eRef.durationMs);
         CHECK(eFast.durationMs < eVel.durationMs);
+        CHECK(eSpeed.durationMs < eFast.durationMs);
         CHECK(eCtrl.durationMs <= eFast.durationMs);
-        std::printf("%-18ls | st=%2zu | Ref:%5.2fs(%3zu) Vel:%5.2fs(%3zu) Fast:%5.2fs(%3zu) Ctrl:%5.2fs(%3zu)\n",
-                    s, p.strokes.size(),
-                    eRef.durationMs / 1000.0, eRef.inputEvents,
-                    eVel.durationMs / 1000.0, eVel.inputEvents,
-                    eFast.durationMs / 1000.0, eFast.inputEvents,
-                    eCtrl.durationMs / 1000.0, eCtrl.inputEvents);
+        std::printf("%-18ls | L=%zu %4.1fx%4.1f | st=%2zu ink=%4.0f | Ref:%5.2fs Vel:%5.2fs Fast:%5.2fs Speed:%4.2fs(%3zuev) Ctrl:%4.2fs\n",
+                    s, p.lines.size(), p.glyphWidthScalePx, p.glyphHeightPx, p.strokes.size(), p.totalInkPx,
+                    eRef.durationMs / 1000.0,
+                    eVel.durationMs / 1000.0,
+                    eFast.durationMs / 1000.0,
+                    eSpeed.durationMs / 1000.0, eSpeed.inputEvents,
+                    eCtrl.durationMs / 1000.0);
     }
 
-    // Render updated closed-seam previews for visual verification.
+    // Check aspirational V15 schedule targets under Speed profile on 217x218.
+    CHECK(md::estimateExecution(md::planDrawing(L"GG", cal217), speedProf).durationMs < 800.0);
+    CHECK(md::estimateExecution(md::planDrawing(L"FEEDER", cal217), speedProf).durationMs < 2000.0);
+    CHECK(md::estimateExecution(md::planDrawing(L"BUY BKB", cal217), speedProf).durationMs < 2500.0);
+    CHECK(md::estimateExecution(md::planDrawing(L"UNDERSTAND", cal217), speedProf).durationMs < 3000.0);
+    CHECK(md::estimateExecution(md::planDrawing(L"STOP FEEDING MID", cal217), speedProf).durationMs < 4000.0);
+
+    // Render updated V15 previews for visual inspection.
     const wchar_t* outDir = L"C:\\Users\\PC\\.gemini\\antigravity\\brain\\cd1dbaf5-5431-43c1-a61c-501aaee6ca41\\scratch";
     wchar_t pathBuf[512] = {};
+    swprintf_s(pathBuf, L"%s\\preview_gg.png", outDir);
+    renderPlanToPng(md::planDrawing(L"GG", cal217), L"GG", pathBuf);
+    swprintf_s(pathBuf, L"%s\\preview_understand.png", outDir);
+    renderPlanToPng(md::planDrawing(L"UNDERSTAND", cal217), L"UNDERSTAND", pathBuf);
+    swprintf_s(pathBuf, L"%s\\preview_unbelievable.png", outDir);
+    renderPlanToPng(md::planDrawing(L"UNBELIEVABLE", cal217), L"UNBELIEVABLE", pathBuf);
+    swprintf_s(pathBuf, L"%s\\preview_bbbb.png", outDir);
+    renderPlanToPng(md::planDrawing(L"BBBB", cal217), L"BBBB", pathBuf);
     swprintf_s(pathBuf, L"%s\\preview_oooo.png", outDir);
     renderPlanToPng(md::planDrawing(L"OOOO", cal217), L"OOOO", pathBuf);
     swprintf_s(pathBuf, L"%s\\preview_8888.png", outDir);

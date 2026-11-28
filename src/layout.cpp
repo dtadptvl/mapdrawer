@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cwchar>
 #include <vector>
 
 namespace md {
@@ -323,6 +324,145 @@ Stroke cleanSparseVertices(const Stroke& pts) {
     return out;
 }
 
+bool matchesSuffixAt(const std::wstring& w, size_t pos, const wchar_t* sfx) {
+    const size_t len = wcslen(sfx);
+    if (pos + len > w.size()) return false;
+    return w.compare(pos, len, sfx) == 0;
+}
+
+bool matchesPrefixEndingAt(const std::wstring& w, size_t pos, const wchar_t* pfx) {
+    const size_t len = wcslen(pfx);
+    if (pos < len) return false;
+    return w.compare(pos - len, len, pfx) == 0;
+}
+
+bool isVowel(wchar_t c) {
+    return c == L'A' || c == L'E' || c == L'I' || c == L'O' || c == L'U' || c == L'Y';
+}
+
+bool splitsDigraph(wchar_t left, wchar_t right) {
+    return (right == L'H' && (left == L'S' || left == L'C' || left == L'T' || left == L'P' || left == L'W')) ||
+           (left == L'Q' && right == L'U');
+}
+
+// Splits a single overly wide word into two balanced halves at a meaningful compound,
+// affix, or syllable boundary so glyphs stay large without hardcoded char-count cutoffs.
+std::pair<std::wstring, std::wstring> splitWordSmart(const std::wstring& word) {
+    const size_t n = word.size();
+    if (n < 6) {
+        return {word, L""};
+    }
+
+    const size_t minLeft = 3;
+    const size_t maxLeft = n - 3;
+    double bestMaxW = 1e9;
+    std::vector<double> leftW(n + 1, 0.0);
+    std::vector<double> rightW(n + 1, 0.0);
+
+    for (size_t k = minLeft; k <= maxLeft; ++k) {
+        leftW[k] = measureUnits(word.substr(0, k), 0.20);
+        rightW[k] = measureUnits(word.substr(k), 0.20);
+        bestMaxW = std::min(bestMaxW, std::max(leftW[k], rightW[k]));
+    }
+
+    static constexpr const wchar_t* kPrefixes[] = {
+        L"UNDER", L"SUPER", L"INTER", L"COUNTER", L"AFTER", L"OVER", L"TRANS", L"FORE", L"BACK", L"TEAM", L"DOWN", L"OUT", L"DIS", L"MIS", L"UN"
+    };
+    static constexpr const wchar_t* kSuffixes[] = {
+        L"STAND", L"FIGHT", L"ABLE", L"IBLE", L"TION", L"MENT", L"NESS", L"LESS", L"WARD", L"TIME", L"PLAY", L"GAME", L"PUSH", L"FEED", L"BACK", L"ING"
+    };
+
+    size_t bestK = n / 2;
+    double bestScore = -1e18;
+    for (size_t k = minLeft; k <= maxLeft; ++k) {
+        const double maxW = std::max(leftW[k], rightW[k]);
+        if (maxW > bestMaxW * 1.15) {
+            continue;
+        }
+
+        double score = -std::abs(leftW[k] - rightW[k]) * 12.0 - (maxW - bestMaxW) * 20.0;
+
+        for (const wchar_t* pfx : kPrefixes) {
+            if (matchesPrefixEndingAt(word, k, pfx)) {
+                score += 40.0;
+                break;
+            }
+        }
+        for (const wchar_t* sfx : kSuffixes) {
+            if (matchesSuffixAt(word, k, sfx)) {
+                score += 40.0;
+                break;
+            }
+        }
+
+        const wchar_t cL = word[k - 1];
+        const wchar_t cR = word[k];
+        if (!isVowel(cL) && !isVowel(cR)) {
+            score += 12.0; // break between two consonants (e.g., R|S)
+        } else if (isVowel(cL) && cR != L' ') {
+            score += 6.0;  // open syllable break before onset
+        }
+        if (splitsDigraph(cL, cR)) {
+            score -= 20.0;
+        }
+
+        if (score > bestScore) {
+            bestScore = score;
+            bestK = k;
+        }
+    }
+
+    return {word.substr(0, bestK), word.substr(bestK)};
+}
+
+// Automatically splits overly long words only when keeping them unbroken forces glyphs
+// below a readable scale relative to the calibrated minimap width.
+std::vector<std::wstring> expandWordsForReadability(const std::vector<std::wstring>& rawWords,
+                                                      double usableW,
+                                                      double usableH) {
+    const double minReadableScaleX = std::clamp(usableW * 0.145, 22.0, 29.0);
+    std::vector<std::wstring> current = rawWords;
+
+    for (int pass = 0; pass < 2; ++pass) {
+        bool anySplit = false;
+        std::vector<std::wstring> next;
+        next.reserve(current.size() + 2);
+
+        for (const auto& w : current) {
+            const double reqUnits = measureUnits(w, 0.24);
+            const double unsplitScaleX = (reqUnits > 0.1) ? (usableW / reqUnits) : 84.0;
+            const size_t projectedLines = current.size() + 1;
+            const double threshold = (pass == 0) ? minReadableScaleX : (minReadableScaleX * 0.72);
+            if (w.size() >= 6 && unsplitScaleX < threshold &&
+                projectedLines <= 5 && usableH / totalVerticalUnits(projectedLines) >= 24.0) {
+                auto parts = splitWordSmart(w);
+                if (!parts.second.empty()) {
+                    next.push_back(std::move(parts.first));
+                    next.push_back(std::move(parts.second));
+                    anySplit = true;
+                    continue;
+                }
+            }
+            next.push_back(w);
+        }
+        current = std::move(next);
+        if (!anySplit) {
+            break;
+        }
+    }
+    return current;
+}
+
+double computeTimeAwareMaxScaleY(size_t lineCount, double usableH) {
+    if (lineCount <= 1) {
+        return std::min(56.0, std::max(34.0, usableH * 0.30));
+    }
+    if (lineCount == 2) {
+        return std::min(50.0, std::max(30.0, usableH * 0.27));
+    }
+    return std::min(46.0, std::max(24.0, usableH * 0.25));
+}
+
 } // namespace
 
 DrawingPlan planDrawing(const std::wstring& rawText, const ScreenRect& targetRect) {
@@ -338,8 +478,8 @@ DrawingPlan planDrawing(const std::wstring& rawText, const ScreenRect& targetRec
         return plan;
     }
 
-    const std::vector<std::wstring> words = splitWords(text);
-    if (words.empty()) {
+    const std::vector<std::wstring> rawWords = splitWords(text);
+    if (rawWords.empty()) {
         return plan;
     }
 
@@ -349,6 +489,8 @@ DrawingPlan planDrawing(const std::wstring& rawText, const ScreenRect& targetRec
     const double padY = std::max(5.0, mapH * 0.065);
     const double usableW = std::max(8.0, mapW - 2.0 * padX);
     const double usableH = std::max(8.0, mapH - 2.0 * padY);
+
+    const std::vector<std::wstring> words = expandWordsForReadability(rawWords, usableW, usableH);
 
     double maxWordLow = 0.24;
     double maxWordHigh = 0.24;
@@ -398,6 +540,14 @@ DrawingPlan planDrawing(const std::wstring& rawText, const ScreenRect& targetRec
                 sp = charSpacingRatio(chosenScaleX);
             }
         }
+    }
+
+    // Apply time-aware readable height ceilings so short phrases don't bloat ink length to 84 px.
+    const double timeCapY = computeTimeAwareMaxScaleY(chosenLines.size(), usableH);
+    if (chosenScaleY > timeCapY) {
+        chosenScaleY = timeCapY;
+        chosenScaleX = std::min(chosenScaleX, chosenScaleY);
+        sp = charSpacingRatio(chosenScaleX);
     }
 
     plan.lines = chosenLines;
