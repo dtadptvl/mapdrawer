@@ -86,7 +86,7 @@ build\Release\mapdrawer_tests.exe
 
 ### Timing Tuning (`config.ini`)
 
-Stroke pacing defaults (`Version=8`, `InitialSettleMs=65`, `CtrlSettleMs=8`, `PrePressSettleMs=14`, `PostPressSettleMs=12`, `MoveStepMs=5`, `MoveStepPx=4` = `800 px/s`, `CornerPauseMs=17`, `ReleaseGapMs=4`, `PostReleaseSettleMs=28`, `FinalSettleMs=10`) are stored under `[Timing]` in `%LOCALAPPDATA%\Dota2MinimapDrawer\config.ini`. Both `LEFTUP` and `VK_CONTROL` release between independent strokes to prevent unintended connecting lines at 60 Hz VSync. You can adjust any parameter without recompiling if needed.
+Stroke pacing defaults (`Version=9`, `InitialSettleMs=65`, `CtrlSettleMs=8`, `PrePressSettleMs=14`, `PostPressSettleMs=12`, `MoveStepMs=7`, `MoveStepPx=6` ≈ `857 px/s`, `CornerPauseMs=17`, `ReleaseGapMs=4`, `PostReleaseSettleMs=28`, `FinalSettleMs=10`) are stored under `[Timing]` in `%LOCALAPPDATA%\Dota2MinimapDrawer\config.ini`. Both `LEFTUP` and `VK_CONTROL` release between independent strokes to prevent unintended connecting lines at 60 Hz VSync. You can adjust any parameter without recompiling if needed.
 
 ## Measured Performance & Verification Scope
 
@@ -94,18 +94,18 @@ Verified on Windows 10/11 (MSVC 19.44 x64 Release `/O1 /Os /GL /MT`):
 
 | Metric | Measured Result |
 |---|---|
-| Portable executable size (`MapDrawer.exe`) | **368,128 bytes (0.35 MB)** |
+| Portable executable size (`MapDrawer.exe`) | **367,616 bytes (0.35 MB)** |
 | Idle memory (`WorkingSet64` / `PrivateMemorySize64`) | **0.14 MB / 2.17 MB** |
 | Idle CPU usage (3s window) | **0%** |
-| Overlay creation & render latency | **1.60 ms** (hint) / **3.50 ms** (input + preview) |
+| Overlay creation & render latency | **1.04 ms** (hint) / **2.67 ms** (input + preview) |
 | Unit & layout test suite (`mapdrawer_tests.exe`) | **All assertions passed** |
 
 Sample optimized layout outputs for a `260x256 px` (1080p) calibrated minimap:
 
 - `FEEDER`: 1 line, `39.5 px` tall, `10` strokes, `690 px` ink, `187 px` pen-up travel
-- `GO ROSHAN`: 2 lines, `37.5 px` tall, `11` strokes, `893 px` ink, `291 px` pen-up travel
-- `STOP FEEDING MID`: 3 lines, `35.5 px` tall, `18` strokes, `1271 px` ink, `379 px` pen-up travel
-- `PUSH TOP TOWER NOW OR LOSE`: 5 lines, `33.0 px` tall, `27` strokes, `1942 px` ink, `595 px` pen-up travel
+- `GO ROSHAN`: 2 lines, `38.0 px` tall, `11` strokes, `905 px` ink, `302 px` pen-up travel
+- `STOP FEEDING MID`: 3 lines, `35.5 px` tall, `18` strokes, `1270 px` ink, `372 px` pen-up travel
+- `PUSH TOP TOWER NOW OR LOSE`: 5 lines, `33.0 px` tall, `27` strokes, `1943 px` ink, `594 px` pen-up travel
 
 > **Verification Note**: Build, binary dependencies, icon embedding (`16/32/48/256 px`), idle CPU/memory, overlay render speed, focus-loss abort, resolution adaptation, and geometry layout parity were directly tested and verified. Live in-game Dota 2 rendering and timing verification across display modes could not be executed from the automated headless sandbox desktop and should be validated directly on an interactive Windows desktop running Dota 2.
 

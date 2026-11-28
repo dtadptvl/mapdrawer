@@ -297,11 +297,14 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
                 }
             }
 
-            // Pause full cornerPauseMs at sharp turns (>35 deg) and final endpoints so 60Hz VSync
-            // always samples sharp tips (V, A, K, M, W, Z), while keeping smooth curves brisk.
+            // Pause full cornerPauseMs at sharp corners (>70 deg) and final endpoints so 60Hz VSync
+            // never clips tips (V, A, K, M, W, Z), use moderate pause at polygon bevels (35-70 deg),
+            // and keep smooth segments fast.
             if (timing.cornerPauseMs > 0) {
-                bool isSharpOrEnd = (vi + 1 >= stroke.size());
-                if (!isSharpOrEnd) {
+                int pauseMs = std::min(3, timing.cornerPauseMs);
+                if (vi + 1 >= stroke.size()) {
+                    pauseMs = timing.cornerPauseMs;
+                } else {
                     const double nx0 = x1 - x0;
                     const double ny0 = y1 - y0;
                     const double nx1 = stroke[vi + 1].x - x1;
@@ -310,11 +313,13 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
                     const double l1 = std::hypot(nx1, ny1);
                     if (l0 > 0.1 && l1 > 0.1) {
                         const double cosA = (nx0 * nx1 + ny0 * ny1) / (l0 * l1);
-                        isSharpOrEnd = (cosA < 0.82); // > ~35 degrees turn
+                        if (cosA < 0.35) {
+                            pauseMs = timing.cornerPauseMs; // sharp >~70 deg
+                        } else if (cosA < 0.82) {
+                            pauseMs = std::min(6, timing.cornerPauseMs); // polygon bevel 35-70 deg
+                        }
                     }
                 }
-                const int pauseMs = isSharpOrEnd ? timing.cornerPauseMs
-                                                 : std::min(4, timing.cornerPauseMs);
                 if (pauseMs > 0) {
                     sleepInterruptible(pauseMs, abortFlag);
                 }
