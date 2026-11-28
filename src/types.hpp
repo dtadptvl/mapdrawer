@@ -51,40 +51,40 @@ struct CalibrationData {
 };
 
 enum class TimingProfile {
-    Reference = 0,
-    AdaptiveVelocity = 1,
-    AdaptiveFast = 2,
-    AdaptiveHoldCtrl = 3,
-    Speed = 4,
+    Balanced1016 = 0,   // Default 1.0.16: 1.0.9 6ms cadence + 1.0.14 adaptive corner/end precision
+    Quality1014 = 1,    // 1.0.14 adaptive conservative fallback
+    Reference1014 = 2,  // 1.0.13 / 1.0.14 verified manual 3px/10ms reference fallback
+    Legacy109 = 3,      // 1.0.9 dense 5px/6ms QPC pacing fallback
+    HoldCtrl1016 = 4,   // 1.0.16 balanced + experimental session-long Ctrl hold
     Custom = 5
 };
 
 struct TimingConfig {
-    int version = 14;
-    TimingProfile profile = TimingProfile::Reference;
-    TimingProfile appliedProfile = TimingProfile::Reference;
-    int interpolationMode = 2; // 0 = sparse, 1 = vertex-only, 2 = dense (Reference), 3 = adaptive (V14)
+    int version = 16;
+    TimingProfile profile = TimingProfile::Balanced1016;
+    TimingProfile appliedProfile = TimingProfile::Balanced1016;
+    int interpolationMode = 3; // 0 = sparse, 1 = vertex-only, 2 = dense, 3 = adaptive geometry-aware
     bool holdCtrlThroughout = false;
-    int initialSettleMs = 70;
-    int ctrlSettleMs = 35;
-    int prePressSettleMs = 35;
-    int postPressSettleMs = 40;
-    int moveStepMs = 10;
-    double moveStepPx = 3.0;         // fixed hop ceiling for dense/sparse modes
+    int initialSettleMs = 38;
+    int ctrlSettleMs = 8;
+    int prePressSettleMs = 14;
+    int postPressSettleMs = 12;
+    int moveStepMs = 6;
+    double moveStepPx = 5.0;         // fixed hop ceiling for dense/sparse modes
     double cruiseStepPx = 6.5;       // long straight segment step in adaptive mode
-    double nearCornerStepPx = 3.0;   // bevel zone step in adaptive mode
+    double nearCornerStepPx = 3.5;   // bevel zone step in adaptive mode
     double cornerStepPx = 2.5;       // sharp corner zone step in adaptive mode
     double reversalStepPx = 2.0;     // reversal zone step in adaptive mode
-    int reversalStepMs = 12;         // reversal zone interval in adaptive mode
+    int reversalStepMs = 8;          // reversal zone interval in adaptive mode
     double endpointStepPx = 2.5;     // start takeoff & endpoint approach step in adaptive mode
     double precisionZonePx = 4.5;    // deceleration/takeoff window around important vertices
-    int bevelPauseMs = 35;
-    int cornerPauseMs = 40;
-    int reversalPauseMs = 40;
-    int endDwellMs = 40;
-    int releaseGapMs = 15;
-    int postReleaseSettleMs = 45;
-    int finalSettleMs = 30;
+    int bevelPauseMs = 7;
+    int cornerPauseMs = 14;
+    int reversalPauseMs = 16;
+    int endDwellMs = 14;
+    int releaseGapMs = 4;
+    int postReleaseSettleMs = 22;
+    int finalSettleMs = 8;
     int waitModifiersMs = 150;
 };
 

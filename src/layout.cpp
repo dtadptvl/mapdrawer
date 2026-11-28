@@ -455,12 +455,12 @@ std::vector<std::wstring> expandWordsForReadability(const std::vector<std::wstri
 
 double computeTimeAwareMaxScaleY(size_t lineCount, double usableH) {
     if (lineCount <= 1) {
-        return std::min(56.0, std::max(34.0, usableH * 0.30));
+        return std::min(58.0, std::max(36.0, usableH * 0.31));
     }
     if (lineCount == 2) {
-        return std::min(50.0, std::max(30.0, usableH * 0.27));
+        return std::min(52.0, std::max(32.0, usableH * 0.28));
     }
-    return std::min(46.0, std::max(24.0, usableH * 0.25));
+    return std::min(48.0, std::max(24.0, usableH * 0.26));
 }
 
 } // namespace

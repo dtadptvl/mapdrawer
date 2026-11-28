@@ -90,74 +90,108 @@ TimingConfig readNumericTimingFields(const std::wstring& path, TimingConfig base
 
 const wchar_t* timingProfileKeyName(TimingProfile profile) {
     switch (profile) {
-    case TimingProfile::Reference:        return L"Reference";
-    case TimingProfile::AdaptiveVelocity: return L"AdaptiveVelocity";
-    case TimingProfile::AdaptiveFast:     return L"AdaptiveFast";
-    case TimingProfile::AdaptiveHoldCtrl: return L"AdaptiveHoldCtrl";
-    case TimingProfile::Speed:            return L"Speed";
-    case TimingProfile::Custom:           return L"Custom";
+    case TimingProfile::Balanced1016:  return L"Balanced1016";
+    case TimingProfile::Quality1014:   return L"Quality1014";
+    case TimingProfile::Reference1014: return L"Reference1014";
+    case TimingProfile::Legacy109:     return L"Legacy109";
+    case TimingProfile::HoldCtrl1016:  return L"HoldCtrl1016";
+    case TimingProfile::Custom:        return L"Custom";
     }
-    return L"Reference";
+    return L"Balanced1016";
 }
 
 TimingProfile parseTimingProfileName(const std::wstring& name) {
-    if (equalsInsensitive(name, L"AdaptiveVelocity")) return TimingProfile::AdaptiveVelocity;
-    if (equalsInsensitive(name, L"AdaptiveFast")) return TimingProfile::AdaptiveFast;
-    if (equalsInsensitive(name, L"AdaptiveHoldCtrl")) return TimingProfile::AdaptiveHoldCtrl;
-    if (equalsInsensitive(name, L"Speed")) return TimingProfile::Speed;
-    if (equalsInsensitive(name, L"Custom")) return TimingProfile::Custom;
-    return TimingProfile::Reference;
+    if (equalsInsensitive(name, L"Balanced1016") || equalsInsensitive(name, L"Speed")) {
+        return TimingProfile::Balanced1016;
+    }
+    if (equalsInsensitive(name, L"Quality1014") ||
+        equalsInsensitive(name, L"AdaptiveFast") ||
+        equalsInsensitive(name, L"AdaptiveVelocity")) {
+        return TimingProfile::Quality1014;
+    }
+    if (equalsInsensitive(name, L"Reference1014") || equalsInsensitive(name, L"Reference")) {
+        return TimingProfile::Reference1014;
+    }
+    if (equalsInsensitive(name, L"Legacy109") || equalsInsensitive(name, L"1.0.9")) {
+        return TimingProfile::Legacy109;
+    }
+    if (equalsInsensitive(name, L"HoldCtrl1016") || equalsInsensitive(name, L"AdaptiveHoldCtrl")) {
+        return TimingProfile::HoldCtrl1016;
+    }
+    if (equalsInsensitive(name, L"Custom")) {
+        return TimingProfile::Custom;
+    }
+    return TimingProfile::Balanced1016;
 }
 
 TimingConfig makeTimingPreset(TimingProfile profile) {
-    TimingConfig cfg; // starts at verified Reference default (Version=14)
-    if (profile == TimingProfile::Reference || profile == TimingProfile::Custom) {
+    TimingConfig cfg; // starts at 1.0.16 Balanced1016 default (Version=16)
+    if (profile == TimingProfile::Balanced1016 || profile == TimingProfile::Custom) {
         cfg.profile = profile;
         cfg.appliedProfile = profile;
         return cfg;
     }
 
-    if (profile == TimingProfile::Speed) {
-        // V15 high-speed practical communication profile prioritizing total message completion time.
-        cfg.profile = TimingProfile::Speed;
-        cfg.appliedProfile = TimingProfile::Speed;
-        cfg.interpolationMode = 3;
-        cfg.holdCtrlThroughout = false;
-        cfg.initialSettleMs = 28;
+    if (profile == TimingProfile::HoldCtrl1016) {
+        cfg.profile = TimingProfile::HoldCtrl1016;
+        cfg.appliedProfile = TimingProfile::HoldCtrl1016;
+        cfg.holdCtrlThroughout = true;
         cfg.ctrlSettleMs = 10;
+        cfg.postReleaseSettleMs = 28;
+        return cfg;
+    }
+
+    if (profile == TimingProfile::Legacy109) {
+        // Exact 1.0.9 dense 5px/6ms pacing driven by deterministic QPC waits.
+        cfg.profile = TimingProfile::Legacy109;
+        cfg.appliedProfile = TimingProfile::Legacy109;
+        cfg.interpolationMode = 2;
+        cfg.holdCtrlThroughout = false;
+        cfg.initialSettleMs = 60;
+        cfg.ctrlSettleMs = 7;
         cfg.prePressSettleMs = 12;
-        cfg.postPressSettleMs = 12;
-        cfg.moveStepMs = 8;
-        cfg.moveStepPx = 4.0;
-        cfg.cruiseStepPx = 10.5;
-        cfg.nearCornerStepPx = 4.5;
-        cfg.cornerStepPx = 3.5;
-        cfg.reversalStepPx = 3.0;
-        cfg.reversalStepMs = 10;
-        cfg.endpointStepPx = 3.5;
-        cfg.precisionZonePx = 3.5;
-        cfg.bevelPauseMs = 4;
-        cfg.cornerPauseMs = 8;
-        cfg.reversalPauseMs = 12;
-        cfg.endDwellMs = 10;
-        cfg.releaseGapMs = 4;
-        cfg.postReleaseSettleMs = 16;
-        cfg.finalSettleMs = 8;
+        cfg.postPressSettleMs = 10;
+        cfg.moveStepMs = 6;
+        cfg.moveStepPx = 5.0;
+        cfg.bevelPauseMs = 6;
+        cfg.cornerPauseMs = 14;
+        cfg.reversalPauseMs = 14;
+        cfg.endDwellMs = 14;
+        cfg.releaseGapMs = 3;
+        cfg.postReleaseSettleMs = 24;
+        cfg.finalSettleMs = 10;
         cfg.waitModifiersMs = 150;
         return cfg;
     }
 
-    if (profile == TimingProfile::AdaptiveVelocity) {
-        // Isolates geometry-aware adaptive velocity while retaining Reference dwells & transitions.
-        cfg.profile = TimingProfile::AdaptiveVelocity;
-        cfg.appliedProfile = TimingProfile::AdaptiveVelocity;
-        cfg.interpolationMode = 3;
-        cfg.cruiseStepPx = 6.0;
+    if (profile == TimingProfile::Reference1014) {
+        // Verified 1.0.13 / 1.0.14 manual 3.0px/10ms conservative fallback.
+        cfg.profile = TimingProfile::Reference1014;
+        cfg.appliedProfile = TimingProfile::Reference1014;
+        cfg.interpolationMode = 2;
+        cfg.holdCtrlThroughout = false;
+        cfg.initialSettleMs = 70;
+        cfg.ctrlSettleMs = 35;
+        cfg.prePressSettleMs = 35;
+        cfg.postPressSettleMs = 40;
+        cfg.moveStepMs = 10;
+        cfg.moveStepPx = 3.0;
+        cfg.bevelPauseMs = 35;
+        cfg.cornerPauseMs = 40;
+        cfg.reversalPauseMs = 40;
+        cfg.endDwellMs = 40;
+        cfg.releaseGapMs = 15;
+        cfg.postReleaseSettleMs = 45;
+        cfg.finalSettleMs = 30;
+        cfg.waitModifiersMs = 150;
         return cfg;
     }
 
-    // Shared adaptive geometry & tightened dwells for AdaptiveFast / AdaptiveHoldCtrl.
+    // Quality1014: 1.0.14 adaptive conservative fallback.
+    cfg.profile = TimingProfile::Quality1014;
+    cfg.appliedProfile = TimingProfile::Quality1014;
     cfg.interpolationMode = 3;
+    cfg.holdCtrlThroughout = false;
     cfg.initialSettleMs = 45;
     cfg.ctrlSettleMs = 14;
     cfg.prePressSettleMs = 16;
@@ -179,20 +213,6 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
     cfg.postReleaseSettleMs = 22;
     cfg.finalSettleMs = 12;
     cfg.waitModifiersMs = 150;
-
-    if (profile == TimingProfile::AdaptiveHoldCtrl) {
-        // Isolates continuous Ctrl holding on top of AdaptiveFast.
-        cfg.profile = TimingProfile::AdaptiveHoldCtrl;
-        cfg.appliedProfile = TimingProfile::AdaptiveHoldCtrl;
-        cfg.holdCtrlThroughout = true;
-        cfg.ctrlSettleMs = 16;
-        cfg.postReleaseSettleMs = 28;
-        return cfg;
-    }
-
-    cfg.profile = TimingProfile::AdaptiveFast;
-    cfg.appliedProfile = TimingProfile::AdaptiveFast;
-    cfg.holdCtrlThroughout = false;
     return cfg;
 }
 
@@ -240,35 +260,27 @@ AppConfig loadConfig() {
     }
 
     const int timingVersion = getIniInt(L"Timing", L"Version", 1, path);
-    if (timingVersion >= 13) {
-        const std::wstring profStr = getIniString(L"Timing", L"Profile", L"", path);
+    if (timingVersion >= 16) {
+        const std::wstring profStr = getIniString(L"Timing", L"Profile", L"Balanced1016", path);
         const std::wstring appliedStr = getIniString(L"Timing", L"AppliedProfile", L"", path);
 
-        if (!profStr.empty() && !appliedStr.empty()) {
-            const TimingProfile requested = parseTimingProfileName(profStr);
-            const TimingProfile applied = parseTimingProfileName(appliedStr);
-            if (requested != TimingProfile::Custom && requested != applied) {
-                // User edited Profile= in config.ini: apply the newly chosen preset cleanly.
-                applyTimingPreset(cfg.timing, requested);
-                cfg.timing.version = std::max(cfg.timing.version, timingVersion);
-                if (cfg.calib.valid) {
-                    saveConfig(cfg);
-                }
-                return cfg;
+        const TimingProfile requested = parseTimingProfileName(profStr);
+        const TimingProfile applied = appliedStr.empty() ? requested : parseTimingProfileName(appliedStr);
+        if (!appliedStr.empty() && requested != TimingProfile::Custom && requested != applied) {
+            // User switched Profile= in config.ini: apply the newly chosen preset cleanly.
+            applyTimingPreset(cfg.timing, requested);
+            cfg.timing.version = std::max(cfg.timing.version, timingVersion);
+            if (cfg.calib.valid) {
+                saveConfig(cfg);
             }
-            cfg.timing = readNumericTimingFields(path, makeTimingPreset(requested));
-            cfg.timing.version = std::max(14, timingVersion);
-            cfg.timing.profile = requested;
-            cfg.timing.appliedProfile = applied;
-        } else {
-            // Preserve existing manually verified V13/V14 timing settings verbatim without overwriting them.
-            cfg.timing = readNumericTimingFields(path, makeTimingPreset(TimingProfile::Reference));
-            cfg.timing.version = timingVersion;
-            cfg.timing.profile = profStr.empty() ? TimingProfile::Reference : parseTimingProfileName(profStr);
-            cfg.timing.appliedProfile = cfg.timing.profile;
+            return cfg;
         }
+        cfg.timing = readNumericTimingFields(path, makeTimingPreset(requested));
+        cfg.timing.version = timingVersion;
+        cfg.timing.profile = requested;
+        cfg.timing.appliedProfile = applied;
     } else if (cfg.calib.valid) {
-        // Migrate pre-V13 profiles to the verified Reference configuration while preserving calibration.
+        // Migrate pre-1.0.16 timing settings cleanly to 1.0.16 Balanced while preserving calibration.
         saveConfig(cfg);
     }
 

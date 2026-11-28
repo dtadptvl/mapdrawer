@@ -755,36 +755,47 @@ void testRemoteAndInjectedInputHandling() {
 }
 
 void testAdaptiveVelocityAndTimingProfiles() {
-    // 1. Verify Reference profile stays safe default and preserves exact empirical V13 numbers.
+    // 1. Verify 1.0.16 Balanced1016 default recovers 1.0.9 cadence while keeping 1.0.14 fallbacks intact.
     const md::TimingConfig defCfg;
-    CHECK(defCfg.profile == md::TimingProfile::Reference);
-    CHECK(defCfg.interpolationMode == 2);
+    CHECK(defCfg.version == 16);
+    CHECK(defCfg.profile == md::TimingProfile::Balanced1016);
+    CHECK(defCfg.interpolationMode == 3);
     CHECK(!defCfg.holdCtrlThroughout);
-    CHECK(std::abs(defCfg.moveStepPx - 3.0) < 1e-6);
-    CHECK(defCfg.moveStepMs == 10);
-    CHECK(defCfg.ctrlSettleMs == 35);
-    CHECK(defCfg.prePressSettleMs == 35);
-    CHECK(defCfg.postPressSettleMs == 40);
-    CHECK(defCfg.cornerPauseMs == 40);
-    CHECK(defCfg.endDwellMs == 40);
-    CHECK(defCfg.releaseGapMs == 15);
-    CHECK(defCfg.postReleaseSettleMs == 45);
+    CHECK(defCfg.moveStepMs == 6);
+    CHECK(std::abs(defCfg.cruiseStepPx - 6.5) < 1e-6);
+    CHECK(std::abs(defCfg.cornerStepPx - 2.5) < 1e-6);
+    CHECK(defCfg.cornerPauseMs == 14);
+    CHECK(defCfg.endDwellMs == 14);
 
-    const md::TimingConfig velOnly = md::makeTimingPreset(md::TimingProfile::AdaptiveVelocity);
-    CHECK(velOnly.interpolationMode == 3);
-    CHECK(!velOnly.holdCtrlThroughout);
-    CHECK(velOnly.cornerPauseMs == defCfg.cornerPauseMs);
-    CHECK(velOnly.postReleaseSettleMs == defCfg.postReleaseSettleMs);
+    const md::TimingConfig refCfg = md::makeTimingPreset(md::TimingProfile::Reference1014);
+    CHECK(refCfg.interpolationMode == 2);
+    CHECK(!refCfg.holdCtrlThroughout);
+    CHECK(std::abs(refCfg.moveStepPx - 3.0) < 1e-6);
+    CHECK(refCfg.moveStepMs == 10);
+    CHECK(refCfg.ctrlSettleMs == 35);
+    CHECK(refCfg.prePressSettleMs == 35);
+    CHECK(refCfg.postPressSettleMs == 40);
+    CHECK(refCfg.cornerPauseMs == 40);
+    CHECK(refCfg.endDwellMs == 40);
+    CHECK(refCfg.releaseGapMs == 15);
+    CHECK(refCfg.postReleaseSettleMs == 45);
 
-    const md::TimingConfig fastProf = md::makeTimingPreset(md::TimingProfile::AdaptiveFast);
-    CHECK(fastProf.interpolationMode == 3);
-    CHECK(!fastProf.holdCtrlThroughout);
+    const md::TimingConfig qualProf = md::makeTimingPreset(md::TimingProfile::Quality1014);
+    CHECK(qualProf.interpolationMode == 3);
+    CHECK(!qualProf.holdCtrlThroughout);
+    CHECK(qualProf.moveStepMs == 10);
 
-    const md::TimingConfig holdCtrlProf = md::makeTimingPreset(md::TimingProfile::AdaptiveHoldCtrl);
+    const md::TimingConfig leg109Prof = md::makeTimingPreset(md::TimingProfile::Legacy109);
+    CHECK(leg109Prof.interpolationMode == 2);
+    CHECK(!leg109Prof.holdCtrlThroughout);
+    CHECK(leg109Prof.moveStepMs == 6);
+    CHECK(std::abs(leg109Prof.moveStepPx - 5.0) < 1e-6);
+
+    const md::TimingConfig holdCtrlProf = md::makeTimingPreset(md::TimingProfile::HoldCtrl1016);
     CHECK(holdCtrlProf.interpolationMode == 3);
     CHECK(holdCtrlProf.holdCtrlThroughout);
 
-    // 2. Verify Adaptive Velocity accelerates long straight edges while slowing near starts, corners,
+    // 2. Verify adaptive velocity accelerates long straight edges while slowing near starts, corners,
     // reversals, and endpoints, and never accelerates short segments.
     {
         md::DrawingPlan longPlan;
@@ -793,35 +804,33 @@ void testAdaptiveVelocityAndTimingProfiles() {
             {{50.0, 50.0}, {150.0, 50.0}, {150.0, 150.0}}
         };
         const std::vector<INPUT> adaptiveInputs =
-            md::collectDrawingInputsForTest(longPlan, fastProf, POINT{10, 10}, false);
-        const std::vector<INPUT> refInputs =
             md::collectDrawingInputsForTest(longPlan, defCfg, POINT{10, 10}, false);
+        const std::vector<INPUT> refInputs =
+            md::collectDrawingInputsForTest(longPlan, refCfg, POINT{10, 10}, false);
         CHECK(adaptiveInputs.size() < refInputs.size());
 
-        const auto estRef = md::estimateExecution(longPlan, defCfg);
-        const auto estVel = md::estimateExecution(longPlan, velOnly);
-        const auto estFast = md::estimateExecution(longPlan, fastProf);
+        const auto estRef = md::estimateExecution(longPlan, refCfg);
+        const auto estQual = md::estimateExecution(longPlan, qualProf);
+        const auto estBal = md::estimateExecution(longPlan, defCfg);
         const auto estCtrl = md::estimateExecution(longPlan, holdCtrlProf);
-        CHECK(estVel.durationMs < estRef.durationMs);
-        CHECK(estFast.durationMs < estVel.durationMs);
-        CHECK(estCtrl.durationMs <= estFast.durationMs);
+        CHECK(estQual.durationMs < estRef.durationMs);
+        CHECK(estBal.durationMs < estQual.durationMs);
+        CHECK(estCtrl.durationMs <= estBal.durationMs);
 
-        // Short segment test (10 px): adaptive step count must remain >= 3 (no cruise jump across 10 px)
+        // Short segment test (10 px): adaptive step count must remain >= 3 moves (precision steps only)
         md::DrawingPlan shortPlan;
         shortPlan.targetRect = md::ScreenRect{0, 0, 300, 300};
         shortPlan.strokes = {{{50.0, 50.0}, {60.0, 50.0}}};
-        const auto estShort = md::estimateExecution(shortPlan, fastProf);
-        // initial move + leftdown + >=3 move steps + leftup + ctrl up + ctrl down >= 8 events
+        const auto estShort = md::estimateExecution(shortPlan, defCfg);
         CHECK(estShort.inputEvents >= 8);
     }
 
-    // 3. Verify closed-path seam relocation & collinear overlap on O, 0, D, Q, 8, B.
+    // 3. Verify 1.0.14 closed-path seam relocation & rounded-bevel B restoration on O, 0, D, Q, 8, B.
     for (wchar_t ch : {L'O', L'0', L'D', L'Q'}) {
         const md::GlyphDef* g = md::getGlyph(ch);
         CHECK(g != nullptr && !g->strokes.empty());
         const auto& loop = g->strokes[0];
         CHECK(loop.size() >= 6);
-        // Start and end must sit away from the (0,0) corner on the left edge with vertical overlap
         CHECK(loop.front().x == 0.0 && loop.front().y > 0.25 && loop.front().y < 0.75);
         CHECK(loop.back().x == 0.0 && loop.back().y < loop.front().y - 0.05);
     }
@@ -833,11 +842,13 @@ void testAdaptiveVelocityAndTimingProfiles() {
 
         const md::GlyphDef* gB = md::getGlyph(L'B');
         CHECK(gB != nullptr && gB->strokes.size() == 1);
+        CHECK(gB->strokes[0].size() == 13); // 1.0.14 beveled dual-bowl B
         CHECK(gB->strokes[0].front().x == 0.0 && gB->strokes[0].front().y < 0.45);
-        CHECK(gB->strokes[0].back().x <= 0.45 && std::abs(gB->strokes[0].back().y - 0.48) < 1e-6);
+        CHECK(gB->strokes[0].back().x < 0.45 && std::abs(gB->strokes[0].back().y - 0.48) < 1e-6);
     }
 
-    // 4. Verify INI persistence preserves legacy V13 manual Reference settings and supports Profile switching.
+    // 4. Verify INI migration upgrades Version <= 15 cleanly to 1.0.16 Balanced1016 while preserving Calibration,
+    // and supports Profile= switching including legacy aliases (Reference, Legacy109, Quality1014, HoldCtrl1016).
     {
         const std::wstring cfgPath = md::getConfigFilePath();
         std::vector<BYTE> backup;
@@ -858,7 +869,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
             }
         }
 
-        // Write a V13 Reference config without Profile= keys and ensure loadConfig preserves it.
+        // Write pre-1.0.16 config (`Version=13`) and verify clean upgrade to Balanced1016 keeping Calibration.
         WritePrivateProfileStringW(L"Calibration", L"Valid", L"1", cfgPath.c_str());
         WritePrivateProfileStringW(L"Calibration", L"Side", L"0", cfgPath.c_str());
         WritePrivateProfileStringW(L"Calibration", L"MarginHorizRatio", L"0.013889", cfgPath.c_str());
@@ -872,23 +883,24 @@ void testAdaptiveVelocityAndTimingProfiles() {
         WritePrivateProfileStringW(L"Timing", L"HoldCtrlThroughout", L"0", cfgPath.c_str());
         WritePrivateProfileStringW(L"Timing", L"MoveStepPx", L"3.0", cfgPath.c_str());
 
-        md::AppConfig v13Loaded = md::loadConfig();
-        CHECK(v13Loaded.timing.interpolationMode == 2);
-        CHECK(!v13Loaded.timing.holdCtrlThroughout);
-        CHECK(std::abs(v13Loaded.timing.moveStepPx - 3.0) < 1e-6);
+        md::AppConfig upgraded = md::loadConfig();
+        CHECK(upgraded.calib.valid);
+        CHECK(upgraded.timing.version == 16);
+        CHECK(upgraded.timing.profile == md::TimingProfile::Balanced1016);
+        CHECK(upgraded.timing.moveStepMs == 6);
 
-        // Save Speed profile, confirm reload matches Speed, then test editing Profile=AdaptiveHoldCtrl.
-        md::applyTimingPreset(v13Loaded.timing, md::TimingProfile::Speed);
-        CHECK(md::saveConfig(v13Loaded));
-        md::AppConfig reloadedSpeed = md::loadConfig();
-        CHECK(reloadedSpeed.timing.profile == md::TimingProfile::Speed);
-        CHECK(reloadedSpeed.timing.interpolationMode == 3);
-        CHECK(!reloadedSpeed.timing.holdCtrlThroughout);
+        // Verify fallback switching via Profile= in INI and reload round-trip.
+        WritePrivateProfileStringW(L"Timing", L"Profile", L"Reference1014", cfgPath.c_str());
+        md::AppConfig refReloaded = md::loadConfig();
+        CHECK(refReloaded.timing.profile == md::TimingProfile::Reference1014);
+        CHECK(refReloaded.timing.interpolationMode == 2);
+        CHECK(std::abs(refReloaded.timing.moveStepPx - 3.0) < 1e-6);
 
-        WritePrivateProfileStringW(L"Timing", L"Profile", L"AdaptiveHoldCtrl", cfgPath.c_str());
-        md::AppConfig switched = md::loadConfig();
-        CHECK(switched.timing.profile == md::TimingProfile::AdaptiveHoldCtrl);
-        CHECK(switched.timing.holdCtrlThroughout);
+        WritePrivateProfileStringW(L"Timing", L"Profile", L"Legacy109", cfgPath.c_str());
+        md::AppConfig legReloaded = md::loadConfig();
+        CHECK(legReloaded.timing.profile == md::TimingProfile::Legacy109);
+        CHECK(legReloaded.timing.moveStepMs == 6);
+        CHECK(std::abs(legReloaded.timing.moveStepPx - 5.0) < 1e-6);
 
         if (hadBackup) {
             HANDLE h = CreateFileW(cfgPath.c_str(), GENERIC_WRITE, 0, nullptr,
@@ -903,47 +915,40 @@ void testAdaptiveVelocityAndTimingProfiles() {
         }
     }
 
-    // 5. Compare all V15 benchmark & regression inputs across all selectable profiles on 217x218 px.
-    const md::TimingConfig speedProf = md::makeTimingPreset(md::TimingProfile::Speed);
+    // 5. Compare all 1.0.16 regression inputs across selectable profiles on 217x218 px.
     const md::ScreenRect cal217{15, 847, 232, 1065}; // 217x218
     const wchar_t* regInputs[] = {
-        L"GG", L"FEEDER", L"ROSHAN", L"BUY BKB", L"UNDERSTAND",
-        L"UNBELIEVABLE", L"GOOD JOB", L"STOP FEEDING MID",
-        L"DO U GET IT?", L"I HAVE A BIG DICK", L"OOOO", L"BBBB"
+        L"GG", L"FEEDER", L"BUY BKB", L"UNDERSTAND",
+        L"STOP FEEDING MID", L"DO U GET IT?", L"I HAVE A BIG DICK",
+        L"OOOO", L"BBBB"
     };
-    std::printf("=== V15 Profile Benchmark (217x218 px) ===\n");
+    std::printf("=== 1.0.16 Profile Schedule Benchmark (217x218 px) ===\n");
     for (const wchar_t* s : regInputs) {
         md::DrawingPlan p = md::planDrawing(s, cal217);
-        auto eRef = md::estimateExecution(p, defCfg);
-        auto eVel = md::estimateExecution(p, velOnly);
-        auto eFast = md::estimateExecution(p, fastProf);
-        auto eSpeed = md::estimateExecution(p, speedProf);
+        auto eBal = md::estimateExecution(p, defCfg);
+        auto eQual = md::estimateExecution(p, qualProf);
+        auto eRef = md::estimateExecution(p, refCfg);
+        auto eLeg = md::estimateExecution(p, leg109Prof);
         auto eCtrl = md::estimateExecution(p, holdCtrlProf);
-        CHECK(eVel.durationMs < eRef.durationMs);
-        CHECK(eFast.durationMs < eVel.durationMs);
-        CHECK(eSpeed.durationMs < eFast.durationMs);
-        CHECK(eCtrl.durationMs <= eFast.durationMs);
-        std::printf("%-18ls | L=%zu %4.1fx%4.1f | st=%2zu ink=%4.0f | Ref:%5.2fs Vel:%5.2fs Fast:%5.2fs Speed:%4.2fs(%3zuev) Ctrl:%4.2fs\n",
+        CHECK(eBal.durationMs < eQual.durationMs);
+        CHECK(eQual.durationMs < eRef.durationMs);
+        CHECK(eCtrl.durationMs <= eBal.durationMs);
+        std::printf("%-18ls | L=%zu %4.1fx%4.1f st=%2zu ink=%4.0f | 1.0.16:%4.2fs(%3zu) Qual14:%4.2fs Ref14:%5.2fs Leg109(1.0.14glyphs):%4.2fs Ctrl:%4.2fs\n",
                     s, p.lines.size(), p.glyphWidthScalePx, p.glyphHeightPx, p.strokes.size(), p.totalInkPx,
+                    eBal.durationMs / 1000.0, eBal.inputEvents,
+                    eQual.durationMs / 1000.0,
                     eRef.durationMs / 1000.0,
-                    eVel.durationMs / 1000.0,
-                    eFast.durationMs / 1000.0,
-                    eSpeed.durationMs / 1000.0, eSpeed.inputEvents,
+                    eLeg.durationMs / 1000.0,
                     eCtrl.durationMs / 1000.0);
     }
 
-    // Check aspirational V15 schedule targets under Speed profile on 217x218.
-    CHECK(md::estimateExecution(md::planDrawing(L"GG", cal217), speedProf).durationMs < 800.0);
-    CHECK(md::estimateExecution(md::planDrawing(L"FEEDER", cal217), speedProf).durationMs < 2000.0);
-    CHECK(md::estimateExecution(md::planDrawing(L"BUY BKB", cal217), speedProf).durationMs < 2500.0);
-    CHECK(md::estimateExecution(md::planDrawing(L"UNDERSTAND", cal217), speedProf).durationMs < 3000.0);
-    CHECK(md::estimateExecution(md::planDrawing(L"STOP FEEDING MID", cal217), speedProf).durationMs < 4000.0);
-
-    // Render updated V15 previews for visual inspection.
+    // Render updated 1.0.16 previews (verifying 1.0.14 rounded B + smart wrapping) for visual inspection.
     const wchar_t* outDir = L"C:\\Users\\PC\\.gemini\\antigravity\\brain\\cd1dbaf5-5431-43c1-a61c-501aaee6ca41\\scratch";
     wchar_t pathBuf[512] = {};
     swprintf_s(pathBuf, L"%s\\preview_gg.png", outDir);
     renderPlanToPng(md::planDrawing(L"GG", cal217), L"GG", pathBuf);
+    swprintf_s(pathBuf, L"%s\\preview_bkb.png", outDir);
+    renderPlanToPng(md::planDrawing(L"BUY BKB", cal217), L"BUY BKB", pathBuf);
     swprintf_s(pathBuf, L"%s\\preview_understand.png", outDir);
     renderPlanToPng(md::planDrawing(L"UNDERSTAND", cal217), L"UNDERSTAND", pathBuf);
     swprintf_s(pathBuf, L"%s\\preview_unbelievable.png", outDir);

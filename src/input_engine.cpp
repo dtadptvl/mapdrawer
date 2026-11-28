@@ -221,8 +221,8 @@ void classifyPrecisionBoundary(bool isStrokeEndpoint,
         outStepMs = timing.moveStepMs;
         return;
     }
-    if (turnCos < 0.75) {
-        outZonePx = zone * 0.60;
+    if (turnCos < 0.85) {
+        outZonePx = zone * 0.65;
         outStepPx = std::max(1.0, timing.nearCornerStepPx);
         outStepMs = timing.moveStepMs;
         return;

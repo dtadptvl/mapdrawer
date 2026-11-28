@@ -35,11 +35,11 @@ constexpr UINT_PTR TIMER_HOOK_UNINSTALL = 4;
 
 constexpr UINT MENU_RESET_CALIB = 1001;
 constexpr UINT MENU_EXIT = 1002;
-constexpr UINT MENU_PROFILE_REFERENCE = 1010;
-constexpr UINT MENU_PROFILE_ADAPTIVE_VEL = 1011;
-constexpr UINT MENU_PROFILE_ADAPTIVE_FAST = 1012;
-constexpr UINT MENU_PROFILE_ADAPTIVE_CTRL = 1013;
-constexpr UINT MENU_PROFILE_SPEED = 1014;
+constexpr UINT MENU_PROFILE_BALANCED_1016 = 1010;
+constexpr UINT MENU_PROFILE_QUALITY_1014 = 1011;
+constexpr UINT MENU_PROFILE_REFERENCE_1014 = 1012;
+constexpr UINT MENU_PROFILE_LEGACY_109 = 1013;
+constexpr UINT MENU_PROFILE_HOLD_CTRL_1016 = 1014;
 
 bool isModifierKey(DWORD vk) {
     return vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL ||
@@ -222,11 +222,11 @@ void Application::showTrayContextMenu() {
             UINT flags = MF_STRING | ((m_cfg.timing.profile == prof) ? MF_CHECKED : 0);
             AppendMenuW(profileMenu, flags, id, label);
         };
-        addProfileItem(MENU_PROFILE_REFERENCE, L"Reference (Safe Default, 3px/10ms)", TimingProfile::Reference);
-        addProfileItem(MENU_PROFILE_ADAPTIVE_VEL, L"Adaptive Velocity (Experimental, Same Pauses)", TimingProfile::AdaptiveVelocity);
-        addProfileItem(MENU_PROFILE_ADAPTIVE_FAST, L"Adaptive Fast (Experimental, HoldCtrl=0)", TimingProfile::AdaptiveFast);
-        addProfileItem(MENU_PROFILE_SPEED, L"Speed (V15 Fast Communication, HoldCtrl=0)", TimingProfile::Speed);
-        addProfileItem(MENU_PROFILE_ADAPTIVE_CTRL, L"Adaptive + Hold Ctrl (Experimental, HoldCtrl=1)", TimingProfile::AdaptiveHoldCtrl);
+        addProfileItem(MENU_PROFILE_BALANCED_1016, L"1.0.16 Balanced (Default - 1.0.9 Speed + 1.0.14 Quality)", TimingProfile::Balanced1016);
+        addProfileItem(MENU_PROFILE_QUALITY_1014, L"1.0.14 Adaptive Fast (Conservative Fallback)", TimingProfile::Quality1014);
+        addProfileItem(MENU_PROFILE_REFERENCE_1014, L"1.0.14 Reference Fallback (3px/10ms)", TimingProfile::Reference1014);
+        addProfileItem(MENU_PROFILE_LEGACY_109, L"1.0.9 Classic Speed (5px/6ms QPC)", TimingProfile::Legacy109);
+        addProfileItem(MENU_PROFILE_HOLD_CTRL_1016, L"1.0.16 + Hold Ctrl (Experimental)", TimingProfile::HoldCtrl1016);
         if (m_cfg.timing.profile == TimingProfile::Custom) {
             AppendMenuW(profileMenu, MF_SEPARATOR, 0, nullptr);
             AppendMenuW(profileMenu, MF_STRING | MF_CHECKED | MF_GRAYED, 0, L"Custom (config.ini)");
@@ -253,20 +253,20 @@ void Application::showTrayContextMenu() {
         if (!m_dotaFocused) {
             showStartupHintIfNeeded();
         }
-    } else if (cmd == MENU_PROFILE_REFERENCE) {
-        applyTimingPreset(m_cfg.timing, TimingProfile::Reference);
+    } else if (cmd == MENU_PROFILE_BALANCED_1016) {
+        applyTimingPreset(m_cfg.timing, TimingProfile::Balanced1016);
         saveConfig(m_cfg);
-    } else if (cmd == MENU_PROFILE_ADAPTIVE_VEL) {
-        applyTimingPreset(m_cfg.timing, TimingProfile::AdaptiveVelocity);
+    } else if (cmd == MENU_PROFILE_QUALITY_1014) {
+        applyTimingPreset(m_cfg.timing, TimingProfile::Quality1014);
         saveConfig(m_cfg);
-    } else if (cmd == MENU_PROFILE_ADAPTIVE_FAST) {
-        applyTimingPreset(m_cfg.timing, TimingProfile::AdaptiveFast);
+    } else if (cmd == MENU_PROFILE_REFERENCE_1014) {
+        applyTimingPreset(m_cfg.timing, TimingProfile::Reference1014);
         saveConfig(m_cfg);
-    } else if (cmd == MENU_PROFILE_SPEED) {
-        applyTimingPreset(m_cfg.timing, TimingProfile::Speed);
+    } else if (cmd == MENU_PROFILE_LEGACY_109) {
+        applyTimingPreset(m_cfg.timing, TimingProfile::Legacy109);
         saveConfig(m_cfg);
-    } else if (cmd == MENU_PROFILE_ADAPTIVE_CTRL) {
-        applyTimingPreset(m_cfg.timing, TimingProfile::AdaptiveHoldCtrl);
+    } else if (cmd == MENU_PROFILE_HOLD_CTRL_1016) {
+        applyTimingPreset(m_cfg.timing, TimingProfile::HoldCtrl1016);
         saveConfig(m_cfg);
     } else if (cmd == MENU_EXIT) {
         PostQuitMessage(0);
