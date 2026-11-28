@@ -1,6 +1,7 @@
 #include "config.hpp"
 #include "dota_window.hpp"
 #include "font.hpp"
+#include "hook_input.hpp"
 #include "input_engine.hpp"
 #include "layout.hpp"
 #include "overlay_windows.hpp"
@@ -581,6 +582,149 @@ void testSimulatedCanvasExecution() {
     DestroyWindow(hwnd);
 }
 
+void testRemoteAndInjectedInputHandling() {
+    // 1. Self-input identification must ignore MapDrawer's own SendInput events while
+    // accepting both hardware events and external/remote-desktop injected events.
+    static_assert(md::selfInputExtraInfo() != 0, "selfInputExtraInfo must be non-zero");
+    const ULONG_PTR selfTag = md::selfInputExtraInfo();
+    CHECK(md::isSelfInjectedExtraInfo(selfTag));
+    CHECK(!md::isSelfInjectedExtraInfo(0));
+    CHECK(!md::isSelfInjectedExtraInfo(static_cast<ULONG_PTR>(0x12345)));
+
+    KBDLLHOOKSTRUCT kbPhysical{};
+    kbPhysical.vkCode = 'A';
+    CHECK(md::shouldProcessKeyboardHookEvent(kbPhysical));
+
+    KBDLLHOOKSTRUCT kbRemoteInjected{};
+    kbRemoteInjected.vkCode = VK_RETURN;
+    kbRemoteInjected.flags = LLKHF_INJECTED;
+    kbRemoteInjected.dwExtraInfo = 0;
+    CHECK(md::shouldProcessKeyboardHookEvent(kbRemoteInjected));
+
+    KBDLLHOOKSTRUCT kbRemoteOtherExtra{};
+    kbRemoteOtherExtra.vkCode = VK_BACK;
+    kbRemoteOtherExtra.flags = LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED;
+    kbRemoteOtherExtra.dwExtraInfo = static_cast<ULONG_PTR>(0x9988);
+    CHECK(md::shouldProcessKeyboardHookEvent(kbRemoteOtherExtra));
+
+    KBDLLHOOKSTRUCT kbSelf{};
+    kbSelf.vkCode = VK_CONTROL;
+    kbSelf.flags = LLKHF_INJECTED;
+    kbSelf.dwExtraInfo = selfTag;
+    CHECK(!md::shouldProcessKeyboardHookEvent(kbSelf));
+
+    MSLLHOOKSTRUCT msPhysical{};
+    msPhysical.pt = POINT{100, 900};
+    CHECK(md::shouldProcessMouseHookEvent(msPhysical));
+
+    MSLLHOOKSTRUCT msRemoteInjected{};
+    msRemoteInjected.pt = POINT{100, 900};
+    msRemoteInjected.flags = LLMHF_INJECTED;
+    msRemoteInjected.dwExtraInfo = 0;
+    CHECK(md::shouldProcessMouseHookEvent(msRemoteInjected));
+
+    MSLLHOOKSTRUCT msRemoteLowerIl{};
+    msRemoteLowerIl.pt = POINT{100, 900};
+    msRemoteLowerIl.flags = LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED;
+    msRemoteLowerIl.dwExtraInfo = static_cast<ULONG_PTR>(0x55AA);
+    CHECK(md::shouldProcessMouseHookEvent(msRemoteLowerIl));
+
+    MSLLHOOKSTRUCT msSelf{};
+    msSelf.pt = POINT{100, 900};
+    msSelf.flags = LLMHF_INJECTED;
+    msSelf.dwExtraInfo = selfTag;
+    CHECK(!md::shouldProcessMouseHookEvent(msSelf));
+
+    // 2. ModifierTracker handles batched SendInput transitions even if async key state lags,
+    // while still honoring pre-hook held modifiers before release events arrive.
+    auto mockAllFalse = [](int) -> bool { return false; };
+    auto mockCtrlShiftTrue = [](int vk) -> bool {
+        return vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_SHIFT || vk == VK_LSHIFT;
+    };
+
+    md::ModifierTracker mods;
+    CHECK(!mods.ctrlDown(mockAllFalse));
+    CHECK(mods.ctrlDown(mockCtrlShiftTrue));
+    CHECK(mods.shiftDown(mockCtrlShiftTrue));
+
+    // Pre-hook LControl + LShift released through hook -> clears even if mock stays true
+    mods.onHookKeyEvent(VK_LCONTROL, false);
+    mods.onHookKeyEvent(VK_LSHIFT, false);
+    CHECK(!mods.ctrlDown(mockCtrlShiftTrue));
+    CHECK(!mods.shiftDown(mockCtrlShiftTrue));
+
+    // Batched SendInput down/up while async query returns false throughout
+    mods.reset();
+    mods.onHookKeyEvent(VK_LSHIFT, true);
+    CHECK(mods.shiftDown(mockAllFalse));
+    mods.onHookKeyEvent(VK_LSHIFT, false);
+    CHECK(!mods.shiftDown(mockAllFalse));
+
+    // Generic VK_CONTROL injection
+    mods.reset();
+    mods.onHookKeyEvent(VK_CONTROL, true);
+    CHECK(mods.ctrlDown(mockCtrlShiftTrue));
+    mods.onHookKeyEvent(VK_CONTROL, false);
+    CHECK(!mods.ctrlDown(mockCtrlShiftTrue));
+
+    // 3. Unicode-injected (VK_PACKET) and zero-scancode keystrokes translate properly
+    HKL layout = GetKeyboardLayout(0);
+    CHECK(md::decodeSupportedKeyboardChar(VK_PACKET, 'a', false, false, false, false, layout) == L'A');
+    CHECK(md::decodeSupportedKeyboardChar(VK_PACKET, '?', true, false, false, false, layout) == L'?');
+    CHECK(md::decodeSupportedKeyboardChar(VK_PACKET, '!', true, false, false, false, layout) == L'!');
+    CHECK(md::decodeSupportedKeyboardChar(VK_PACKET, ' ', false, false, false, false, layout) == L' ');
+    CHECK(md::decodeSupportedKeyboardChar(VK_PACKET, 'a', false, true, false, false, layout) == 0);
+    CHECK(md::decodeSupportedKeyboardChar(VK_PACKET, 0, false, false, false, false, layout) == 0);
+    CHECK(md::decodeSupportedKeyboardChar(VK_SPACE, 0, false, false, false, false, layout) == L' ');
+    CHECK(md::decodeSupportedKeyboardChar('A', 0, false, false, false, false, layout) == L'A');
+    CHECK(md::decodeSupportedKeyboardChar(VK_NUMPAD7, 0, false, false, false, false, layout) == L'7');
+
+    // 4. Every internally generated INPUT event (strokes, modifier toggles, emergency cleanup,
+    // and cursor restoration) must carry MapDrawer's selfInputExtraInfo() tag and be rejected by hooks.
+    for (const wchar_t* phrase : {L"BUY BKB", L"HI HI HI"}) {
+        md::DrawingPlan plan = md::planDrawing(phrase, md::ScreenRect{15, 816, 275, 1072});
+        std::vector<INPUT> inputs =
+            md::collectDrawingInputsForTest(plan, md::TimingConfig{}, POINT{640, 360}, true);
+        CHECK(!inputs.empty());
+
+        bool sawMouseMove = false;
+        bool sawLeftDown = false;
+        bool sawLeftUp = false;
+        bool sawCtrlDown = false;
+        bool sawCtrlUp = false;
+
+        for (const INPUT& in : inputs) {
+            if (in.type == INPUT_MOUSE) {
+                CHECK(in.mi.dwExtraInfo == selfTag);
+                CHECK(md::isSelfInjectedExtraInfo(in.mi.dwExtraInfo));
+                MSLLHOOKSTRUCT ms{};
+                ms.pt = POINT{100, 100};
+                ms.flags = LLMHF_INJECTED;
+                ms.dwExtraInfo = in.mi.dwExtraInfo;
+                CHECK(!md::shouldProcessMouseHookEvent(ms));
+
+                if (in.mi.dwFlags & MOUSEEVENTF_MOVE) sawMouseMove = true;
+                if (in.mi.dwFlags & MOUSEEVENTF_LEFTDOWN) sawLeftDown = true;
+                if (in.mi.dwFlags & MOUSEEVENTF_LEFTUP) sawLeftUp = true;
+            } else if (in.type == INPUT_KEYBOARD) {
+                CHECK(in.ki.dwExtraInfo == selfTag);
+                CHECK(md::isSelfInjectedExtraInfo(in.ki.dwExtraInfo));
+                KBDLLHOOKSTRUCT kb{};
+                kb.vkCode = in.ki.wVk;
+                kb.flags = LLKHF_INJECTED;
+                kb.dwExtraInfo = in.ki.dwExtraInfo;
+                CHECK(!md::shouldProcessKeyboardHookEvent(kb));
+
+                if (in.ki.wVk == VK_CONTROL) {
+                    if (in.ki.dwFlags & KEYEVENTF_KEYUP) sawCtrlUp = true;
+                    else sawCtrlDown = true;
+                }
+            }
+        }
+        CHECK(sawMouseMove && sawLeftDown && sawLeftUp && sawCtrlDown && sawCtrlUp);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -594,6 +738,7 @@ int main() {
     testFocusLossSafetyAndPixelMapping();
     testConfigPersistenceAndOverlays();
     testSimulatedCanvasExecution();
+    testRemoteAndInjectedInputHandling();
 
     Gdiplus::GdiplusShutdown(token);
 

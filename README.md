@@ -80,9 +80,10 @@ build\Release\mapdrawer_tests.exe
 - `src/layout.*`: Word-preserving DP line wrapping (preferring one word per line when practical), piecewise binary-search sizing across the `26.0 px` spacing threshold, bounded vertical scaling (`<= 1.45x`), near-collinear vertex cleanup, deterministic top-to-bottom left-to-right reading order per word and glyph, and bounds clamping.
 - `src/config.*`: INI config persistence (`Timing v13` schema upgrade preserving calibration) and height/edge-anchored resolution adaptation.
 - `src/dota_window.*`: Foreground `dota2.exe` identification and client-area tracking.
-- `src/input_engine.*`: Geometry-aware `SendInput` (`MOUSEEVENTF_MOVE_NOCOALESCE`) stroke injector (`InterpolationMode=0/1/2`), role-tiered high-resolution QPC dwells, optional session-long `Ctrl` holding (`HoldCtrlThroughout=1`), `SendInput` return/partial-submit error tracking, shared `estimateExecution` model, cursor restoration, and focus-loss safety guard.
+- `src/hook_input.*`: `dwExtraInfo` self-input tagging (`selfInputExtraInfo`), external/remote-injected hook acceptance (`shouldProcessMouseHookEvent` / `shouldProcessKeyboardHookEvent`), hook-level `ModifierTracker`, and `VK_PACKET`/zero-scancode translation.
+- `src/input_engine.*`: Geometry-aware `SendInput` (`MOUSEEVENTF_MOVE_NOCOALESCE`) stroke injector (`InterpolationMode=0/1/2`) tagging all drawing, modifier, emergency-cleanup, and cursor-restoration events via `dwExtraInfo`, role-tiered high-resolution QPC dwells, optional session-long `Ctrl` holding (`HoldCtrlThroughout=1`), `SendInput` return/partial-submit error tracking, shared `estimateExecution` model, and focus-loss safety guard.
 - `src/overlay_windows.*`: Per-pixel alpha GDI+ `UpdateLayeredWindow` overlays with reusable `LayeredSurface` buffers released on hide/destroy, cached preview plans across caret blinks, and estimated duration display.
-- `src/app.*`: Tray icon (`TaskbarCreated`-aware), `SetWinEventHook` listeners, dynamic `RegisterHotKey`, cached plan handoff, and temporary calibration/input hooks.
+- `src/app.*`: Tray icon (`TaskbarCreated`-aware), `SetWinEventHook` listeners, dynamic `RegisterHotKey` (with `WH_KEYBOARD_LL` hotkey fallback if claimed), `dwExtraInfo`-filtered calibration/input hooks accepting external injected events, cached plan handoff, and input interception.
 
 ### Timing Tuning (`config.ini`)
 
@@ -94,11 +95,11 @@ Verified offline on Windows x64 Release (`/O1 /Os /GL /MT`, static CRT):
 
 | Metric | Measured Result |
 |---|---|
-| Portable executable size (`MapDrawer.exe`) | **367,104 bytes (0.35 MB)** |
-| Idle memory (`WorkingSet64` / `PrivateMemorySize64`) | **0.15 MB / 1.30 MB** |
+| Portable executable size (`MapDrawer.exe`) | **368,640 bytes (0.35 MB)** |
+| Idle memory (`WorkingSet64` / `PrivateMemorySize64`) | **0.14 MB / 2.16 MB** |
 | Idle CPU usage (3s window) | **0.00%** |
-| Overlay activation & render latency | **0.93 ms** (hint) / **2.68 ms** (input + preview) |
-| Unit, layout, glyph & UI-cache test suite (`mapdrawer_tests.exe`) | **ALL UNIT TESTS PASSED** *(see scope note below)* |
+| Overlay activation & render latency | **0.93 ms** (hint) / **3.31 ms** (input + preview) |
+| Unit, layout, glyph, UI-cache & hook-filter tests (`mapdrawer_tests.exe`) | **ALL UNIT TESTS PASSED** *(see scope note below)* |
 
 Baseline (`v1.0.11`) vs. Optimized (`v1.0.12` / Timing v13 Sparse & VertexOnly) on a `222x216 px` calibrated minimap:
 
@@ -119,7 +120,7 @@ Sample `260x256 px` (`1080p`) layout & estimated execution outputs (`Sparse` def
 - `STOP FEEDING MID`: 3 lines, `41.5x60.2 px`, `18` strokes, `1902 px` ink, `990 px` travel, `3.35s`, `193` events
 - `PUSH TOP TOWER NOW OR LOSE`: 5 lines, `37.0x37.4 px`, `29` strokes, `2244 px` ink, `1290 px` travel, `5.18s`, `271` events
 
-> **Verification scope note**: Offline build, unit tests (`mapdrawer_tests.exe` covering resolution adaptation, geometry layout/preview parity, UI caching, overlay activation/render latency, and non-matching focus abort), PNG preview inspection, executable size, idle RAM/CPU, and shared execution estimates were directly verified in this environment. Because automated shell sessions run on a non-interactive desktop where `SetForegroundWindow` fails, live synthetic `SendInput` canvas injection was skipped cleanly, and live in-game Dota 2 verification across display modes, client framerates (30 / 60 / 120+ FPS), teammate `MapLine` sync, and fade timing on long messages remains unverified here — users can inspect and tune `[Timing]` parameters interactively in `%LOCALAPPDATA%\Dota2MinimapDrawer\config.ini`.
+> **Verification scope note**: Offline build, unit tests (`mapdrawer_tests.exe` covering resolution adaptation, geometry layout/preview parity, UI caching, overlay activation/render latency, non-matching focus abort, `dwExtraInfo` self-input tagging across drawing/cleanup/cursor restoration, external `LLKHF_INJECTED`/`LLMHF_INJECTED` hook acceptance, `ModifierTracker`, and `VK_PACKET` decoding), PNG preview inspection, executable size, and idle RAM/CPU were directly verified in this environment. Because automated shell sessions run on a non-interactive desktop where `SetForegroundWindow` fails and remote desktop clients are not attached, live synthetic `SendInput` canvas injection, live Parsec/DeskIn end-to-end interaction (`Ctrl+Shift+Enter`, typing/`Backspace`/`Enter`/`Esc`, `Ctrl+Shift+Delete`, mouse calibration drag, and drawing), and live in-game Dota 2 testing (30 / 60 / 120+ FPS, teammate `MapLine` sync, fade timing) remain unverified here and should be tested interactively on the host.
 
 ## Display Mode Compatibility & Limitations
 

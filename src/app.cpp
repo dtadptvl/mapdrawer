@@ -23,6 +23,8 @@ constexpr UINT WM_APP_INPUT_REPAINT = WM_APP + 7;
 constexpr UINT WM_APP_CALIB_UPDATE = WM_APP + 8;
 constexpr UINT WM_APP_DRAW_FINISHED = WM_APP + 9;
 constexpr UINT WM_APP_FOREGROUND_PING = WM_APP + 10;
+constexpr UINT WM_APP_HOTKEY_DRAW = WM_APP + 11;
+constexpr UINT WM_APP_HOTKEY_CALIBRATE = WM_APP + 12;
 
 constexpr int HOTKEY_DRAW = 1;
 constexpr int HOTKEY_CALIBRATE = 2;
@@ -234,14 +236,34 @@ void Application::showTrayContextMenu() {
 
 void Application::updateHotkeysForForeground(bool dotaFocused) {
     if (!m_hwnd) return;
-    if (dotaFocused && !m_hotkeysRegistered) {
-        bool ok1 = RegisterHotKey(m_hwnd, HOTKEY_DRAW, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_RETURN) != 0;
-        bool ok2 = RegisterHotKey(m_hwnd, HOTKEY_CALIBRATE, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_DELETE) != 0;
-        m_hotkeysRegistered = (ok1 || ok2);
-    } else if (!dotaFocused && m_hotkeysRegistered) {
-        UnregisterHotKey(m_hwnd, HOTKEY_DRAW);
-        UnregisterHotKey(m_hwnd, HOTKEY_CALIBRATE);
+    if (dotaFocused) {
+        if (!m_drawHotkeyRegistered) {
+            m_drawHotkeyRegistered =
+                RegisterHotKey(m_hwnd, HOTKEY_DRAW, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_RETURN) != 0;
+        }
+        if (!m_calibHotkeyRegistered) {
+            m_calibHotkeyRegistered =
+                RegisterHotKey(m_hwnd, HOTKEY_CALIBRATE, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_DELETE) != 0;
+        }
+        m_hotkeysRegistered = (m_drawHotkeyRegistered || m_calibHotkeyRegistered);
+        m_hotkeyFallbackHook = (!m_drawHotkeyRegistered || !m_calibHotkeyRegistered);
+        if (m_hotkeyFallbackHook) {
+            installKeyboardHook();
+        } else {
+            uninstallKeyboardHookIfIdle();
+        }
+    } else {
+        if (m_drawHotkeyRegistered) {
+            UnregisterHotKey(m_hwnd, HOTKEY_DRAW);
+            m_drawHotkeyRegistered = false;
+        }
+        if (m_calibHotkeyRegistered) {
+            UnregisterHotKey(m_hwnd, HOTKEY_CALIBRATE);
+            m_calibHotkeyRegistered = false;
+        }
         m_hotkeysRegistered = false;
+        m_hotkeyFallbackHook = false;
+        uninstallKeyboardHookIfIdle();
     }
 }
 
@@ -503,12 +525,13 @@ void Application::executeDrawAsync(DrawingPlan plan) {
 
 void Application::installKeyboardHook() {
     if (!m_kbHook) {
+        m_modTracker.reset();
         m_kbHook = SetWindowsHookExW(WH_KEYBOARD_LL, &Application::lowLevelKeyboardProc, m_hInst, 0);
     }
 }
 
 void Application::uninstallKeyboardHookIfIdle() {
-    if (m_kbHook && !m_inputOpen && !m_calibrating) {
+    if (m_kbHook && !m_hotkeyFallbackHook && !m_inputOpen && !m_calibrating) {
         bool anyPendingUp = false;
         for (bool b : m_swallowKeyUp) {
             if (b) {
@@ -521,6 +544,7 @@ void Application::uninstallKeyboardHookIfIdle() {
             m_kbHook = nullptr;
             KillTimer(m_hwnd, TIMER_HOOK_UNINSTALL);
             ZeroMemory(m_swallowKeyUp, sizeof(m_swallowKeyUp));
+            m_modTracker.reset();
         }
     }
 }
@@ -558,7 +582,7 @@ LRESULT CALLBACK Application::lowLevelMouseProc(int nCode, WPARAM wParam, LPARAM
     }
 
     const auto* ms = reinterpret_cast<const MSLLHOOKSTRUCT*>(lParam);
-    if (ms->flags & LLMHF_INJECTED) {
+    if (!shouldProcessMouseHookEvent(*ms)) {
         return CallNextHookEx(nullptr, nCode, wParam, lParam);
     }
 
@@ -619,13 +643,17 @@ LRESULT CALLBACK Application::lowLevelKeyboardProc(int nCode, WPARAM wParam, LPA
     }
 
     const auto* kb = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam);
-    if (kb->flags & LLKHF_INJECTED) {
+    if (!shouldProcessKeyboardHookEvent(*kb)) {
         return CallNextHookEx(nullptr, nCode, wParam, lParam);
     }
 
     const DWORD vk = kb->vkCode;
     const bool isDown = (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN);
     const bool isUp = (wParam == WM_KEYUP || wParam == WM_SYSKEYUP);
+
+    if (isModifierKey(vk) && (isDown || isUp)) {
+        app.m_modTracker.onHookKeyEvent(vk, isDown);
+    }
 
     // Always consume matching KEYUP for any KEYDOWN we consumed, even right after dialog closes
     if (isUp && vk < 256 && app.m_swallowKeyUp[vk]) {
@@ -634,7 +662,7 @@ LRESULT CALLBACK Application::lowLevelKeyboardProc(int nCode, WPARAM wParam, LPA
         return 1;
     }
 
-    if (!app.m_calibrating && !app.m_inputOpen) {
+    if (!app.m_calibrating && !app.m_inputOpen && !app.m_hotkeyFallbackHook) {
         return CallNextHookEx(nullptr, nCode, wParam, lParam);
     }
 
@@ -644,14 +672,32 @@ LRESULT CALLBACK Application::lowLevelKeyboardProc(int nCode, WPARAM wParam, LPA
         return CallNextHookEx(nullptr, nCode, wParam, lParam);
     }
 
-    // Never block modifier state or Alt+Tab / Alt+F4 / Win shortcuts
+    // Never block modifier keys themselves or Alt+Tab / Alt+F4 / Alt+Esc
     if (isModifierKey(vk)) {
         return CallNextHookEx(nullptr, nCode, wParam, lParam);
     }
-    const bool altDown = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
-    const bool ctrlDown = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-    const bool shiftDown = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+    const bool altDown = app.m_modTracker.altDown();
+    const bool ctrlDown = app.m_modTracker.ctrlDown();
+    const bool shiftDown = app.m_modTracker.shiftDown();
     if (altDown && (vk == VK_TAB || vk == VK_F4 || vk == VK_ESCAPE)) {
+        return CallNextHookEx(nullptr, nCode, wParam, lParam);
+    }
+
+    // Fallback hotkey detection when RegisterHotKey could not claim one or both hotkeys
+    if (app.m_hotkeyFallbackHook && isDown && ctrlDown && shiftDown && !altDown) {
+        if (vk == VK_RETURN && !app.m_drawHotkeyRegistered && !app.m_inputOpen) {
+            if (vk < 256) app.m_swallowKeyUp[vk] = true;
+            PostMessageW(app.m_hwnd, WM_APP_HOTKEY_DRAW, 0, 0);
+            return 1;
+        }
+        if (vk == VK_DELETE && !app.m_calibHotkeyRegistered && !app.m_calibrating) {
+            if (vk < 256) app.m_swallowKeyUp[vk] = true;
+            PostMessageW(app.m_hwnd, WM_APP_HOTKEY_CALIBRATE, 0, 0);
+            return 1;
+        }
+    }
+
+    if (!app.m_calibrating && !app.m_inputOpen) {
         return CallNextHookEx(nullptr, nCode, wParam, lParam);
     }
 
@@ -667,7 +713,7 @@ LRESULT CALLBACK Application::lowLevelKeyboardProc(int nCode, WPARAM wParam, LPA
     // Input dialog is open: intercept typing keys cleanly without leaking to Dota 2
     if (app.m_inputOpen) {
         // Allow Ctrl+Shift+Del hotkey to switch directly to recalibration
-        if (ctrlDown && shiftDown && vk == VK_DELETE) {
+        if (ctrlDown && shiftDown && !altDown && vk == VK_DELETE) {
             return CallNextHookEx(nullptr, nCode, wParam, lParam);
         }
 
@@ -715,43 +761,22 @@ LRESULT CALLBACK Application::lowLevelKeyboardProc(int nCode, WPARAM wParam, LPA
             return 1;
         }
 
-        // Translate virtual key using Dota's keyboard layout with clean Shift/Caps state
-        BYTE kbState[256] = {};
-        if (shiftDown) kbState[VK_SHIFT] = 0x80;
-        if ((GetKeyState(VK_CAPITAL) & 0x0001) != 0) kbState[VK_CAPITAL] = 0x01;
-
+        // Translate virtual key (including VK_PACKET / zero-scancode remote input) using Dota's layout
         HWND fg = GetForegroundWindow();
         DWORD tid = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
         HKL layout = GetKeyboardLayout(tid);
-        wchar_t buf[8] = {};
-        int ret = ToUnicodeEx(vk, kb->scanCode, kbState, buf, 8, 0, layout);
-
-        wchar_t outCh = 0;
-        if (ret > 0) {
-            wchar_t c = buf[0];
-            if (c >= L'a' && c <= L'z') c = static_cast<wchar_t>(c - L'a' + L'A');
-            if (isSupportedInputChar(c)) {
-                outCh = c;
-            }
-        }
-        // Fallback for direct Latin VK_A..VK_Z / VK_0..VK_9 if layout is non-Latin (e.g. Cyrillic/IME)
-        if (outCh == 0 && !ctrlDown && !altDown) {
-            if (vk >= 'A' && vk <= 'Z') {
-                outCh = static_cast<wchar_t>(vk);
-            } else if (vk >= '0' && vk <= '9' && !shiftDown) {
-                outCh = static_cast<wchar_t>(vk);
-            } else if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) {
-                outCh = static_cast<wchar_t>(L'0' + (vk - VK_NUMPAD0));
-            }
-        }
+        const bool capsLockOn = (GetKeyState(VK_CAPITAL) & 0x0001) != 0;
+        const wchar_t outCh = decodeSupportedKeyboardChar(
+            vk, kb->scanCode, shiftDown, ctrlDown, altDown, capsLockOn, layout);
 
         if (outCh != 0 && app.m_inputText.size() < 120) {
             app.m_inputText.push_back(outCh);
             PostMessageW(app.m_hwnd, WM_APP_INPUT_REPAINT, 0, 0);
         }
 
-        // Swallow all printable, numeric, OEM, and navigation keys so typing never hits Dota
+        // Swallow all printable, Unicode-packet, numeric, OEM, and navigation keys so typing never hits Dota
         const bool isTypingOrNav =
+            vk == VK_PACKET ||
             (vk >= '0' && vk <= '9') ||
             (vk >= 'A' && vk <= 'Z') ||
             (vk >= VK_NUMPAD0 && vk <= VK_DIVIDE) ||
@@ -784,6 +809,14 @@ LRESULT CALLBACK Application::mainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
         } else if (wParam == HOTKEY_CALIBRATE) {
             app.beginCalibration();
         }
+        return 0;
+
+    case WM_APP_HOTKEY_DRAW:
+        app.openInputDialog();
+        return 0;
+
+    case WM_APP_HOTKEY_CALIBRATE:
+        app.beginCalibration();
         return 0;
 
     case WM_APP_TRAY:

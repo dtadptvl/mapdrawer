@@ -39,21 +39,11 @@ bool sendSingleInput(const INPUT& in, DrawStats& stats) {
 }
 
 bool sendMouseFlags(DWORD flags, DrawStats& stats, int32_t ax = 0, int32_t ay = 0) {
-    INPUT in{};
-    in.type = INPUT_MOUSE;
-    in.mi.dx = ax;
-    in.mi.dy = ay;
-    in.mi.dwFlags = flags;
-    return sendSingleInput(in, stats);
+    return sendSingleInput(makeTaggedMouseInput(flags, ax, ay), stats);
 }
 
 bool sendKey(WORD vk, bool keyUp, DrawStats& stats) {
-    INPUT in{};
-    in.type = INPUT_KEYBOARD;
-    in.ki.wVk = vk;
-    in.ki.wScan = static_cast<WORD>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
-    in.ki.dwFlags = keyUp ? KEYEVENTF_KEYUP : 0;
-    return sendSingleInput(in, stats);
+    return sendSingleInput(makeTaggedKeyInput(vk, keyUp), stats);
 }
 
 bool sendAbsoluteMove(int px, int py, DrawStats& stats) {
@@ -64,6 +54,21 @@ bool sendAbsoluteMove(int px, int py, DrawStats& stats) {
         stats, ax, ay);
 }
 
+INPUT buildCursorRestoreInput(POINT pt) {
+    int32_t ax = 0, ay = 0;
+    screenPixelToVirtualAbsolute(pt.x, pt.y, ax, ay);
+    return makeTaggedMouseInput(
+        MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_MOVE_NOCOALESCE,
+        ax, ay);
+}
+
+void restoreCursorPosition(POINT pt) {
+    INPUT in = buildCursorRestoreInput(pt);
+    if (SendInput(1, &in, sizeof(INPUT)) != 1) {
+        SetCursorPos(pt.x, pt.y);
+    }
+}
+
 struct InputCleanupGuard {
     bool mouseHeld = false;
     bool ctrlHeld = false;
@@ -71,18 +76,12 @@ struct InputCleanupGuard {
     POINT origCursor{0, 0};
 
     static void bestEffortMouseUp() {
-        INPUT in{};
-        in.type = INPUT_MOUSE;
-        in.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+        INPUT in = makeTaggedMouseInput(MOUSEEVENTF_LEFTUP);
         SendInput(1, &in, sizeof(INPUT));
     }
 
     static void bestEffortCtrlUp() {
-        INPUT in{};
-        in.type = INPUT_KEYBOARD;
-        in.ki.wVk = VK_CONTROL;
-        in.ki.wScan = static_cast<WORD>(MapVirtualKeyW(VK_CONTROL, MAPVK_VK_TO_VSC));
-        in.ki.dwFlags = KEYEVENTF_KEYUP;
+        INPUT in = makeTaggedKeyInput(VK_CONTROL, true);
         SendInput(1, &in, sizeof(INPUT));
     }
 
@@ -116,7 +115,7 @@ struct InputCleanupGuard {
     ~InputCleanupGuard() {
         releaseAllBestEffort();
         if (restoreCursor) {
-            SetCursorPos(origCursor.x, origCursor.y);
+            restoreCursorPosition(origCursor);
         }
     }
 };
@@ -464,7 +463,7 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
 
     guard.releaseAllBestEffort();
     if (guard.restoreCursor) {
-        SetCursorPos(guard.origCursor.x, guard.origCursor.y);
+        restoreCursorPosition(guard.origCursor);
         guard.restoreCursor = false;
     }
 
@@ -473,6 +472,50 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
                       static_cast<double>(freq.QuadPart);
     stats.completed = true;
     return stats;
+}
+
+std::vector<INPUT> collectDrawingInputsForTest(const DrawingPlan& plan,
+                                               const TimingConfig& timing,
+                                               POINT restoreCursorPt,
+                                               bool includeCleanup) {
+    std::vector<INPUT> out;
+    if (plan.strokes.empty() || !plan.targetRect.isValid(36)) {
+        return out;
+    }
+
+    runSchedule(
+        plan, timing,
+        [&]() {
+            out.push_back(makeTaggedMouseInput(MOUSEEVENTF_LEFTUP));
+            out.push_back(makeTaggedKeyInput(VK_CONTROL, true));
+            return true;
+        },
+        [&](int px, int py) {
+            int32_t ax = 0, ay = 0;
+            screenPixelToVirtualAbsolute(px, py, ax, ay);
+            out.push_back(makeTaggedMouseInput(
+                MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_MOVE_NOCOALESCE,
+                ax, ay));
+            return true;
+        },
+        [&](WORD vk, bool keyUp) {
+            out.push_back(makeTaggedKeyInput(vk, keyUp));
+            return true;
+        },
+        [&](DWORD flags) {
+            out.push_back(makeTaggedMouseInput(flags));
+            return true;
+        },
+        [&](int) {
+            return true;
+        });
+
+    if (includeCleanup) {
+        out.push_back(makeTaggedMouseInput(MOUSEEVENTF_LEFTUP));
+        out.push_back(makeTaggedKeyInput(VK_CONTROL, true));
+        out.push_back(buildCursorRestoreInput(restoreCursorPt));
+    }
+    return out;
 }
 
 } // namespace md

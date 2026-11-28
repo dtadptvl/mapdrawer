@@ -17,6 +17,7 @@ add_library(mapdrawer_core STATIC
     src/layout.cpp
     src/config.cpp
     src/dota_window.cpp
+    src/hook_input.cpp
     src/input_engine.cpp
 )
 target_include_directories(mapdrawer_core PUBLIC src)

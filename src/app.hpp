@@ -1,6 +1,7 @@
 #pragma once
 
 #include "config.hpp"
+#include "hook_input.hpp"
 #include "overlay_windows.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -75,6 +76,9 @@ private:
     InputOverlay m_inputOverlay;
 
     bool m_hotkeysRegistered = false;
+    bool m_drawHotkeyRegistered = false;
+    bool m_calibHotkeyRegistered = false;
+    bool m_hotkeyFallbackHook = false;
     bool m_dotaFocused = false;
     bool m_calibrating = false;
     bool m_calibDragging = false;
@@ -85,6 +89,7 @@ private:
     bool m_inputOpen = false;
     std::wstring m_inputText;
     bool m_swallowKeyUp[256] = {};
+    ModifierTracker m_modTracker;
     DWORD m_hookReleaseDeadline = 0;
 
     std::atomic<bool> m_isDrawing{false};

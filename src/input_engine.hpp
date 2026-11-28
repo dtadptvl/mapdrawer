@@ -1,7 +1,9 @@
 #pragma once
 
+#include "hook_input.hpp"
 #include "types.hpp"
 #include <atomic>
+#include <vector>
 
 namespace md {
 
@@ -32,6 +34,13 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
 // Computes predicted total drawing time (ms) and exact Win32 input event count
 // using the exact same geometry-aware step/dwell rules as `executeDrawingPlan`.
 ExecutionEstimate estimateExecution(const DrawingPlan& plan, const TimingConfig& timing);
+
+// Builds the exact Win32 INPUT sequence generated during drawing, emergency cleanup,
+// and cursor restoration (without sending OS input), for deterministic tests.
+std::vector<INPUT> collectDrawingInputsForTest(const DrawingPlan& plan,
+                                               const TimingConfig& timing,
+                                               POINT restoreCursorPt,
+                                               bool includeCleanup = true);
 
 // Helper exposed for coordinate round-trip testing.
 void screenPixelToVirtualAbsolute(int px, int py, int32_t& outAx, int32_t& outAy);
