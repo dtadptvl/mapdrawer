@@ -8,13 +8,13 @@ An ultra-lightweight native C++17 / Win32 utility that converts typed text into 
 - **Focus-Safe Non-Activating Overlays**: Every overlay uses `WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED` so Dota 2 never loses focus, minimizes, or triggers Alt-Tab.
 - **On-Screen Drag Calibration**: Supports both left-sided and right-sided minimaps, persists calibration to `%LOCALAPPDATA%\Dota2MinimapDrawer\config.ini`, and adapts automatically when resolution or window dimensions change.
 - **Real-Time Input Preview**: Intercepts typing cleanly via a temporary `WH_KEYBOARD_LL` hook while open (preventing unintended in-game actions), automatically uppercases Latin letters/digits, and renders the exact stroke geometry used for execution.
-- **Geometry-Aware Stroke Planner & Performance Engine (`1.0.16`)**:
-  - Restored `1.0.14` glyph geometry (`A-Z`, `0-9`, common punctuation): clean separated strokes avoiding `180°` foldbacks on `E, F, H, K, R, T, Y, 3`, 13-point rounded-bevel dual-bowl `B`, rectangular `O`/`0`, and full `0.16` straight-edge seam overlaps on closed paths (`O, D, Q, 0, 8, B, P, R`).
-  - Smart readability-aware word wrapping: keeps short/medium words intact (`FEEDER`, `ROSHAN`, `GOOD / JOB`, `STOP / FEEDING / MID`) while automatically splitting excessively narrow words at compound/affix/syllable boundaries (`UNDERSTAND` -> `UNDER / STAND`, `UNBELIEVABLE` -> `UNBELI / EVABLE`), with readable height caps (`58/52/48 px` on 1080p) so text stays crisp without excessive ink travel.
-  - **`Balanced1016`** default timing recovers **`1.0.9`** speed (`6 ms` deterministic QPC stepping, `6.5 px` straight cruise) while retaining **`1.0.14`** adaptive corner/reversal/endpoint precision zones (`2.0–3.5 px` inside `4.5 px` vertex pockets, `7–16 ms` corner dwells, and `48 ms` guaranteed QPC pen-up isolation with `HoldCtrlThroughout=0`).
-  - Selectable fallbacks via the system tray menu or `%LOCALAPPDATA%\Dota2MinimapDrawer\config.ini`: **`Balanced1016`** (Default), **`Quality1014`** (`1.0.14` Adaptive Fast), **`Reference1014`** (`3.0 px / 10 ms` safe fallback), **`Legacy109`** (`5.0 px / 6 ms` QPC classic pacing), and **`HoldCtrl1016`** (`Balanced1016` + continuous `Ctrl`).
-  - Cached `DrawingPlan` + `ExecutionEstimate` across caret blinks with persistent GDI+ `UpdateLayeredWindow` surfaces, estimated duration display (`~X.XXs`) matching the exact shared schedule, `dwExtraInfo`-tagged `SendInput` allowing external Parsec/DeskIn input without feedback loops, original cursor restoration, and instant focus-loss abort.
-  - See [CHANGELOG.md](CHANGELOG.md) for version history from `1.0.9` through `1.0.16`.
+- **Geometry-Aware Stroke Planner & Diagnostic Execution Engine (`1.0.17`)**:
+  - Clean geometric glyph set (`1.0.14` rounded-bevel dual-bowl `'B'`, separated multi-stroke `E, F, H, K, R, T, Y, 3`, rectangular `O`/`0`, and `0.16` straight-edge seam overlaps on `O, D, Q, 0, 8, B, P, R`).
+  - Smart readability-aware word wrapping: keeps short/medium words intact (`FEEDER`, `ROSHAN`, `GOOD / JOB`, `STOP / FEEDING / MID`) while splitting overly narrow long words (`UNDERSTAND` -> `UNDER / STAND`, `UNBELIEVABLE` -> `UNBELI / EVABLE`).
+  - **Safe `1.0.14` Reference Default (`Reference1014`)**: Known empirically acceptable `3.0 px / 10 ms` dense QPC baseline (`HoldCtrlThroughout=0`, `70/35/35/40/.../45/30 ms`) retained as default until faster experimental profiles are live-verified in Dota 2.
+  - **Restored Historical Controls & Controlled Experiments** via tray menu or `%LOCALAPPDATA%\Dota2MinimapDrawer\config.ini`: **`Legacy109Exact`** (exact `1.0.9` `GetTickCount` `5px/6ms` implementation), **`Quality1014`** (`1.0.14` `AdaptiveFast`), **`ExpLean300`** (`3px/10ms` + lean `48/38/22 ms` transitions), **`ExpStep333`** (`5px/15ms` QPC matching `1.0.9` real wall speed), and **`ExpFast400`** (`4px/10ms` + lean transitions).
+  - Cached `DrawingPlan` + `ExecutionEstimate` across caret blinks with persistent GDI+ `UpdateLayeredWindow` surfaces, estimated duration display (`~X.XXs`), `dwExtraInfo`-tagged `SendInput` allowing external Parsec/DeskIn input without feedback loops, original cursor restoration, and instant focus-loss abort.
+  - See [CHANGELOG.md](CHANGELOG.md) for root-cause analysis and version history (`1.0.9`–`1.0.17`).
 
 ## Hotkeys & Controls
 
@@ -80,26 +80,41 @@ build\Release\mapdrawer_tests.exe
 
 - `src/font.*`: Geometric glyph vector table (`A-Z`, `0-9`, punctuation) avoiding `180°` foldbacks on `E, F, H, K, R, T, Y, 3`, `1.0.14` 13-point rounded-bevel `B`, rectangular `O`/`0`, full `0.16` straight-edge seam overlaps on closed paths (`O, D, Q, 0, 8, B, P, R`), and uppercase text normalization.
 - `src/layout.*`: Smart readability-aware word wrapping (`UNDER / STAND`, `UNBELI / EVABLE`, short/medium words intact), piecewise binary-search sizing across the `26.0 px` threshold, bounded vertical scaling (`<= 1.45x`), time-aware height ceilings (`48–58 px` on 1080p), near-collinear cleanup, sequential reading order, and bounds clamping.
-- `src/config.*`: INI config persistence (`Version=16`), clean auto-migration from pre-`1.0.16` timing settings to `Balanced1016` while preserving `[Calibration]`, and resolution adaptation.
+- `src/config.*`: INI config persistence (`Version=17`), safe recovery from `1.0.16` experimental auto-promotion back to `Reference1014`, preservation of manual pre-`1.0.16` and `Custom` settings preserving `[Calibration]`, and resolution adaptation.
 - `src/dota_window.*`: Foreground `dota2.exe` identification and client-area tracking.
 - `src/hook_input.*`: `dwExtraInfo` self-input tagging (`selfInputExtraInfo`), external/remote-injected hook acceptance, hook-level `ModifierTracker`, and `VK_PACKET`/zero-scancode translation.
-- `src/input_engine.*`: `SendInput` (`MOUSEEVENTF_MOVE_NOCOALESCE`) stroke injector (`InterpolationMode=0/1/2/3`, where `3` skips micro-substeps on tiny edges and accelerates straight runs while decelerating in `4.5 px` corner/bevel/reversal/endpoint zones), QPC high-resolution waiting, `dwExtraInfo` self-input tagging, shared `estimateExecution`, and focus-loss safety guard.
+- `src/input_engine.*`: `SendInput` (`MOUSEEVENTF_MOVE_NOCOALESCE`) stroke injector supporting both deterministic QPC schedules (`ExecutionMode::ScheduleQpc`) and restored exact `1.0.9` `GetTickCount()` execution (`ExecutionMode::Legacy109Gtc`), `dwExtraInfo` self-input tagging, shared `estimateExecution` & live `DrawStats` phase timing (`move`/`dwell`/`transition`), and focus-loss safety guard.
 - `src/overlay_windows.*`: Per-pixel alpha GDI+ `UpdateLayeredWindow` overlays with reusable `LayeredSurface` buffers released on hide/destroy, cached preview plans across caret blinks, and estimated duration display.
-- `src/app.*`: Tray icon (`TaskbarCreated`-aware) with live **Timing Profile** switcher (`Balanced1016`, `Quality1014`, `Reference1014`, `Legacy109`, `HoldCtrl1016`), `SetWinEventHook` listeners, dynamic `RegisterHotKey` (with `WH_KEYBOARD_LL` hotkey fallback), `dwExtraInfo`-filtered calibration/input hooks, cached plan handoff, and input interception.
+- `src/app.*`: Tray icon (`TaskbarCreated`-aware) with live **Timing Profile** switcher (`Reference1014`, `Legacy109Exact`, `Quality1014`, `ExpLean300`, `ExpStep333`, `ExpFast400`), `SetWinEventHook` listeners, dynamic `RegisterHotKey` (with `WH_KEYBOARD_LL` hotkey fallback), `dwExtraInfo`-filtered calibration/input hooks, cached plan handoff, and input interception.
 
-### Timing Tuning & Selectable Profiles (`config.ini`)
+### Root Cause Summary (`1.0.9` vs `1.0.14` vs `1.0.16`)
 
-Timing settings live under `[Timing]` in `%LOCALAPPDATA%\Dota2MinimapDrawer\config.ini` and can be switched live via the system tray menu or edited directly without rebuilding:
+1. **`1.0.9` real timing vs nominal timing**: Empirical measurement of `1.0.9` (`b83824d`) on Windows proves its `GetTickCount()` wait loop phase-locked onto `15.625 ms` OS ticks. Instead of nominal `5 px / 6 ms` (`833 px/s`) and `27/19/10 ms` waits, `1.0.9` actually executed at **`5 px / 15.63 ms` (`~320 px/s`)**, **`31.2 ms` pre-move + `31.3 ms` pre-down + `15.5 ms` post-down (`78 ms` stroke isolation)**, and **`15.6 ms` corner dwells** (`6.48s` real wall time on `I HAVE A BIG DICK`).
+2. **Why `1.0.16` failed in live Dota 2**: `1.0.16` ran `1.0.9`'s small *nominal* numbers through a `1 ms` QPC timer (`26 ms` pre-move `< 33.3 ms` Dota tick, `22 ms` pre-down, `8 ms` Ctrl settle, `12 ms` post-down) and `6.5 px / 6 ms` (`1083 px/s`) adaptive cruising, causing diagonal stroke bridges, dropped short strokes, inconsistent glyph phase, and distortion — compounded by silent migration to default.
+3. **`1.0.17` recovery design**: Keeps `1.0.14 Reference` as safe default (`Reference1014`), restores the exact `1.0.9` execution path as `Legacy109Exact`, retains historical `Quality1014`, and exposes three single-variable dense QPC experiments with `48 ms` pre-move + `38 ms` pre-down + `22 ms` post-down (`108 ms`) stroke isolation.
 
-| Profile | Mode & Ctrl Behavior | Intent |
+### Timing Profiles & Live Testing Matrix (`config.ini`)
+
+Timing settings live under `[Timing]` in `%LOCALAPPDATA%\Dota2MinimapDrawer\config.ini` and can be switched live via the system tray menu without rebuilding:
+
+| Profile | Engine & Parameters | Scientific Role |
 |---|---|---|
-| **`Balanced1016`** *(Default)* | `InterpolationMode=3` (`CruiseStepPx=6.5`, `MoveStepMs=6`, `2.0–3.5 px` inside `4.5 px` vertex zones, `7–16 ms` corner/end dwells, `48 ms` pen-up isolation), `HoldCtrlThroughout=0` | `1.0.16` default: recovers `1.0.9` speed while preserving `1.0.14` glyphs and vertex precision |
-| **`Quality1014`** | `InterpolationMode=3`, `1.0.14` conservative adaptive pacing, `HoldCtrlThroughout=0` | More conservative `1.0.14` adaptive speed fallback |
-| **`Reference1014`** | `InterpolationMode=2` (`3.0 px / 10 ms`), `HoldCtrlThroughout=0`, `70/35/35/40/.../45/30 ms` | Empirically tested `1.0.13` / `1.0.14` slow maximum-fidelity fallback |
-| **`Legacy109`** | `InterpolationMode=2` (`5.0 px / 6 ms`), `60/7/12/10/.../3/24/10 ms`, `HoldCtrlThroughout=0` | Exact `1.0.9` pacing driven by deterministic QPC waits |
-| **`HoldCtrl1016`** *(Experimental)* | Same as `Balanced1016` with `HoldCtrlThroughout=1` (`CtrlSettleMs=10`, `PostReleaseSettleMs=28`) | Isolates session-long `Ctrl` holding during drawing |
+| **`Reference1014`** *(Default)* | `ScheduleQpc`, `InterpolationMode=2` (`3.0 px / 10 ms`), `HoldCtrlThroughout=0`, `70/35/35/40/.../45/30 ms` | Empirically verified safe acceptable-quality baseline |
+| **`Legacy109Exact`** *(Historical Control)* | `Legacy109Gtc` (`GetTickCount()`), exact `1.0.9` step/dwell logic, `5.0 px / 6 ms` nominal (`~320 px/s` actual) | Reproduces exact historical `1.0.9` execution on `1.0.14` glyph paths |
+| **`Quality1014`** *(Historical Control)* | `ScheduleQpc`, `InterpolationMode=3` (`CruiseStepPx=7.5`, `45/14/16/18/.../6/22/12 ms`), `HoldCtrlThroughout=0` | Exact historical `1.0.14` `AdaptiveFast` preset |
+| **`ExpLean300`** *(Experimental)* | `ScheduleQpc`, `3.0 px / 10 ms` (`300 px/s`), `48 ms` pre-move, `38 ms` pre-down, `22 ms` post-down, `12/18 ms` dwells | Isolates trimmed dwells & `>1`-tick transitions at unchanged `1.0.14` velocity |
+| **`ExpStep333`** *(Experimental)* | `ScheduleQpc`, `5.0 px / 15 ms` (`333 px/s`), same `48/38/22 ms` transitions & `12/18 ms` dwells | Reproduces `1.0.9`'s real effective `~320 px/s` speed deterministically on QPC |
+| **`ExpFast400`** *(Experimental)* | `ScheduleQpc`, `4.0 px / 10 ms` (`400 px/s`), same `48/38/22 ms` transitions & `12/18 ms` dwells | Isolates `+33%` velocity step (`400 px/s`) over `Reference1014` |
 
-On first launch of `1.0.16`, any existing pre-`1.0.16` `[Timing]` section (`Version <= 15`) is migrated once to **`Balanced1016`** (`Version=16`) while preserving `[Calibration]` untouched. Changing `Profile=` in `config.ini` or the tray menu switches presets cleanly; manual numeric edits under `Profile=Custom` persist automatically.
+When upgrading from `1.0.16` (`Version=16`, `Profile=Balanced1016` or `HoldCtrl1016`), `loadConfig()` automatically restores **`Reference1014`** while preserving `[Calibration]`. Manual `Version=13` or `Profile=Custom` configurations are preserved untouched.
+
+### Suggested Live Dota 2 Validation Protocol
+
+Test in a Demo Hero / Lobby match using the same calibrated minimap and phrases (`IIII`, `OOOO`, `BBBB`, `FEEDER`, `BUY BKB`, `UNDERSTAND`, `STOP FEEDING MID`, `DO U GET IT?`, `I HAVE A BIG DICK`):
+1. Confirm **`1.0.14 Reference`** draws cleanly as baseline.
+2. Switch tray menu to **`1.0.9 Historical Control`** to verify `GetTickCount()` control behavior vs `Reference`.
+3. Test **`ExpLean300`** -> **`ExpStep333`** -> **`ExpFast400`** in order; check for zero diagonal bridges, zero missing strokes, consistent repeated glyphs, and complete message readability before fade.
+4. Report which profile works cleanly before promoting any faster profile to default.
 
 ## Measured Performance & Verification Scope
 
@@ -107,27 +122,29 @@ Verified offline on Windows x64 Release (`/O1 /Os /GL /MT`, static CRT):
 
 | Metric | Measured Result |
 |---|---|
-| Portable executable size (`MapDrawer.exe`) | **384,000 bytes (0.37 MB)** |
-| Idle memory (`WorkingSet64` / `PrivateMemorySize64`) | **0.14 MB / 1.31 MB** |
+| Portable executable size (`MapDrawer.exe`) | **389,120 bytes (0.37 MB)** |
+| Idle memory (`WorkingSet64` / `PrivateMemorySize64`) | **0.15 MB / 1.30 MB** |
 | Idle CPU usage (3s window) | **0.00%** |
-| Overlay activation & render latency | **1.36 ms** (hint) / **2.44 ms** (input + preview) |
-| Unit, layout, smart-wrap, seam, UI-cache, hook & profile tests (`mapdrawer_tests.exe`) | **ALL UNIT TESTS PASSED** *(see scope note below)* |
+| Overlay activation & render latency | **0.94 ms** (hint) / **2.17 ms** (input + preview) |
+| Offline unit, migration & diagnostic tests (`mapdrawer_tests.exe`) | **ALL UNIT TESTS PASSED** *(see scope note below)* |
 
-Schedule estimate comparison on the calibrated `217x218 px` (1080p) minimap comparing historical snapshots (`1.0.9`, `1.0.14 Reference`, `1.0.15 Speed`) and `1.0.16` profiles:
+Schedule estimate comparison on the calibrated `217x218 px` (1080p) minimap (`Total(Move+Dwell+Trans, events)` where shown; `Legacy109Exact` reports `Effective 15.625ms-tick / Nominal`):
 
-| Input | Historical `1.0.9` (`b83824d`) | Historical `1.0.14 Ref` (`0cf2e49`) | Historical `1.0.15 Speed` (`66519a2`) | **`1.0.16 Balanced`** *(Default)* | `1.0.14 Quality` (`Quality1014`) | `1.0.9 Classic` (`Legacy109` + `1.0.14` glyphs) | `1.0.16 + HoldCtrl` |
+| Input | Real `1.0.9` Meas. (`b83824d`) | `Ref1014` *(Default)* | `Leg109GTC` (`Eff / Nom`, `ev`) | `Qual1014` | `ExpLean300` | `ExpStep333` | `ExpFast400` *(M+D+T, ev)* |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `GG` | `0.93s` | `2.44s` | `0.58s` | **`0.73s`** (`98` ev) | `1.01s` | `0.68s` | `0.72s` |
-| `FEEDER` | `1.56s` | `5.54s` | `1.66s` | **`2.07s`** (`258` ev) | `2.91s` | `1.87s` | `2.01s` |
-| `BUY BKB` | `2.53s` | `8.08s` | `1.78s` | **`2.16s`** (`288` ev) | `3.10s` | `2.02s` | `2.11s` |
-| `UNDERSTAND` | `1.81s` *(tiny 21px)* | `6.42s` | `2.66s` | **`3.30s`** (`UNDER / STAND`) | `4.64s` | `2.95s` | `3.23s` |
-| `STOP FEEDING MID` | `2.95s` | `10.36s` | `3.14s` | **`3.94s`** (`497` ev) | `5.54s` | `3.43s` | `3.84s` |
-| `DO U GET IT?` | `2.40s` | `7.37s` | `2.08s` | **`2.56s`** (`324` ev) | `3.57s` | `2.32s` | `2.48s` |
-| `I HAVE A BIG DICK` | `3.19s` | `10.04s` | `3.01s` | **`3.66s`** (`464` ev) | `5.15s` | `3.25s` | `3.57s` |
-| `OOOO` | `1.37s` | `4.78s` | `1.19s` | **`1.51s`** (`206` ev) | `2.13s` | `1.43s` | `1.49s` |
-| `BBBB` | `1.51s` | `6.02s` | `1.50s` | **`1.80s`** (`254` ev) | `2.56s` | `1.63s` | `1.78s` |
+| `IIII` | `1.49s` | `1.62s` (`0.76+0.16+0.70`, `102`) | `1.12s / 0.60s` (`70`) | `0.83s` (`70`) | `1.27s` (`102`) | `1.17s` (`70`) | **`1.07s`** (`0.56+0.07+0.44`, `82`) |
+| `LLLL` | `1.62s` | `2.22s` (`1.20+0.32+0.70`, `150`) | `1.62s / 0.83s` (`102`) | `1.16s` (`102`) | `1.78s` (`150`) | `1.66s` (`102`) | **`1.46s`** (`0.88+0.14+0.44`, `118`) |
+| `OOOO` | `2.88s` | `4.06s` (`2.56+0.80+0.70`, `298`) | `3.00s / 1.45s` (`190`) | `2.13s` (`194`) | `3.36s` (`298`) | `3.02s` (`190`) | **`2.72s`** (`1.92+0.36+0.44`, `234`) |
+| `BBBB` | `3.31s` | `5.42s` (`2.96+1.76+0.70`, `366`) | `3.62s / 1.66s` (`230`) | `2.56s` (`238`) | `4.07s` (`366`) | `3.51s` (`230`) | **`3.35s`** (`2.24+0.67+0.44`, `294`) |
+| `GG` | `2.00s` | `1.96s` (`1.20+0.40+0.36`, `142`) | `1.41s / 0.71s` (`88`) | `1.01s` (`92`) | `1.60s` (`142`) | `1.39s` (`88`) | **`1.24s`** (`0.84+0.18+0.22`, `106`) |
+| `FEEDER` | `2.95s` | `5.54s` (`2.55+1.10+1.89`, `340`) | `3.58s / 1.89s` (`229`) | `2.91s` (`251`) | `4.22s` (`340`) | `3.83s` (`229`) | **`3.54s`** (`1.86+0.48+1.20`, `271`) |
+| `BUY BKB` | `5.68s` | `6.17s` (`3.11+1.68+1.38`, `398`) | `4.27s / 2.05s` (`271`) | `3.10s` (`279`) | `4.65s` (`398`) | `4.30s` (`271`) | **`3.74s`** (`2.20+0.67+0.87`, `307`) |
+| `UNDERSTAND` | `3.24s` *(21px)* | `8.59s` (`4.64+1.72+2.23`, `575`) | `6.02s / 2.97s` (`383`) | `4.64s` (`405`) | `6.81s` (`575`) | `6.25s` (`383`) | **`5.58s`** (`3.41+0.76+1.41`, `452`) |
+| `STOP FEEDING MID` | `5.65s` | `10.11s` (`4.84+2.19+3.08`, `632`) | `6.73s / 3.46s` (`429`) | `5.54s` (`480`) | `7.75s` (`632`) | `7.12s` (`429`) | **`6.42s`** (`3.51+0.96+1.95`, `499`) |
+| `DO U GET IT?` | `4.89s` | `6.80s` (`3.18+1.40+2.23`, `421`) | `4.58s / 2.35s` (`291`) | `3.57s` (`310`) | `5.18s` (`421`) | `4.83s` (`291`) | **`4.34s`** (`2.34+0.59+1.41`, `337`) |
+| `I HAVE A BIG DICK` | `6.48s` | `9.53s` (`4.68+1.94+2.91`, `605`) | `6.48s / 3.27s` (`413`) | `5.15s` (`445`) | `7.36s` (`605`) | `6.82s` (`413`) | **`6.09s`** (`3.41+0.84+1.84`, `478`) |
 
-> **Verification scope note**: Offline Release compilation (`/W4 /WX`), `mapdrawer_tests.exe` unit tests (resolution adaptation, smart word wrapping, time-aware height caps, `1.0.14` 13-point rounded `'B'`, closed-path seam overlaps, UI caching, overlay latency, focus abort, `dwExtraInfo` self-input tagging, external `LLKHF_INJECTED`/`LLMHF_INJECTED` hook acceptance, `ModifierTracker`, `VK_PACKET` decoding, `Version <= 15` to `Version=16` migration preserving calibration, tray profile switching, and schedule benchmarks), generated PNG preview inspection, executable size, and idle RAM/CPU were directly verified in this environment. Because automated shell sessions run on a non-interactive desktop (`SetForegroundWindow`/`SendInput` blocked) without an attached Dota 2 instance or Parsec/DeskIn client, `testSimulatedCanvasExecution` was skipped cleanly, and live in-game Dota 2 visual quality/fade verification and live Parsec/DeskIn remote-desktop testing of `1.0.16` remain to be verified by the user (`Reference1014` and `Legacy109` remain one-click fallbacks in the tray menu).
+> **Verification scope note**: Offline Release compilation (`/W4 /WX`), `mapdrawer_tests.exe` unit & diagnostic tests, Windows `GetTickCount()` real-clock measurement of `1.0.9`, executable size, and idle RAM/CPU were directly verified in this environment. Because automated shell sessions run on a non-interactive desktop (`SetForegroundWindow`/`SendInput` blocked) without an attached Dota 2 instance or Parsec/DeskIn client, `testSimulatedCanvasExecution` was skipped cleanly, and **live in-game Dota 2 visual quality, fade behavior, zero unintended connections, and Parsec/DeskIn end-to-end verification remain unverified here** until tested interactively by the user. `Reference1014` therefore remains the safe default.
 
 ## Display Mode Compatibility & Limitations
 

@@ -35,11 +35,12 @@ constexpr UINT_PTR TIMER_HOOK_UNINSTALL = 4;
 
 constexpr UINT MENU_RESET_CALIB = 1001;
 constexpr UINT MENU_EXIT = 1002;
-constexpr UINT MENU_PROFILE_BALANCED_1016 = 1010;
-constexpr UINT MENU_PROFILE_QUALITY_1014 = 1011;
-constexpr UINT MENU_PROFILE_REFERENCE_1014 = 1012;
-constexpr UINT MENU_PROFILE_LEGACY_109 = 1013;
-constexpr UINT MENU_PROFILE_HOLD_CTRL_1016 = 1014;
+constexpr UINT MENU_PROFILE_REFERENCE_1014 = 1010;
+constexpr UINT MENU_PROFILE_LEGACY_109_EXACT = 1011;
+constexpr UINT MENU_PROFILE_QUALITY_1014 = 1012;
+constexpr UINT MENU_PROFILE_EXP_LEAN_300 = 1013;
+constexpr UINT MENU_PROFILE_EXP_STEP_333 = 1014;
+constexpr UINT MENU_PROFILE_EXP_FAST_400 = 1015;
 
 bool isModifierKey(DWORD vk) {
     return vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL ||
@@ -222,11 +223,13 @@ void Application::showTrayContextMenu() {
             UINT flags = MF_STRING | ((m_cfg.timing.profile == prof) ? MF_CHECKED : 0);
             AppendMenuW(profileMenu, flags, id, label);
         };
-        addProfileItem(MENU_PROFILE_BALANCED_1016, L"1.0.16 Balanced (Default - 1.0.9 Speed + 1.0.14 Quality)", TimingProfile::Balanced1016);
-        addProfileItem(MENU_PROFILE_QUALITY_1014, L"1.0.14 Adaptive Fast (Conservative Fallback)", TimingProfile::Quality1014);
-        addProfileItem(MENU_PROFILE_REFERENCE_1014, L"1.0.14 Reference Fallback (3px/10ms)", TimingProfile::Reference1014);
-        addProfileItem(MENU_PROFILE_LEGACY_109, L"1.0.9 Classic Speed (5px/6ms QPC)", TimingProfile::Legacy109);
-        addProfileItem(MENU_PROFILE_HOLD_CTRL_1016, L"1.0.16 + Hold Ctrl (Experimental)", TimingProfile::HoldCtrl1016);
+        addProfileItem(MENU_PROFILE_REFERENCE_1014, L"1.0.14 Reference (Safe Default, 3px/10ms)", TimingProfile::Reference1014);
+        addProfileItem(MENU_PROFILE_LEGACY_109_EXACT, L"1.0.9 Historical Control (Exact GTC 5px/6ms Engine)", TimingProfile::Legacy109Exact);
+        addProfileItem(MENU_PROFILE_QUALITY_1014, L"1.0.14 Historical Adaptive Fast (7.5px Cruise)", TimingProfile::Quality1014);
+        AppendMenuW(profileMenu, MF_SEPARATOR, 0, nullptr);
+        addProfileItem(MENU_PROFILE_EXP_LEAN_300, L"Experimental: 3px/10ms (300px/s) + Lean Transitions", TimingProfile::ExpLean300);
+        addProfileItem(MENU_PROFILE_EXP_STEP_333, L"Experimental: 5px/15ms (333px/s QPC) + Lean Transitions", TimingProfile::ExpStep333);
+        addProfileItem(MENU_PROFILE_EXP_FAST_400, L"Experimental: 4px/10ms (400px/s) + Lean Transitions", TimingProfile::ExpFast400);
         if (m_cfg.timing.profile == TimingProfile::Custom) {
             AppendMenuW(profileMenu, MF_SEPARATOR, 0, nullptr);
             AppendMenuW(profileMenu, MF_STRING | MF_CHECKED | MF_GRAYED, 0, L"Custom (config.ini)");
@@ -253,20 +256,23 @@ void Application::showTrayContextMenu() {
         if (!m_dotaFocused) {
             showStartupHintIfNeeded();
         }
-    } else if (cmd == MENU_PROFILE_BALANCED_1016) {
-        applyTimingPreset(m_cfg.timing, TimingProfile::Balanced1016);
+    } else if (cmd == MENU_PROFILE_REFERENCE_1014) {
+        applyTimingPreset(m_cfg.timing, TimingProfile::Reference1014);
+        saveConfig(m_cfg);
+    } else if (cmd == MENU_PROFILE_LEGACY_109_EXACT) {
+        applyTimingPreset(m_cfg.timing, TimingProfile::Legacy109Exact);
         saveConfig(m_cfg);
     } else if (cmd == MENU_PROFILE_QUALITY_1014) {
         applyTimingPreset(m_cfg.timing, TimingProfile::Quality1014);
         saveConfig(m_cfg);
-    } else if (cmd == MENU_PROFILE_REFERENCE_1014) {
-        applyTimingPreset(m_cfg.timing, TimingProfile::Reference1014);
+    } else if (cmd == MENU_PROFILE_EXP_LEAN_300) {
+        applyTimingPreset(m_cfg.timing, TimingProfile::ExpLean300);
         saveConfig(m_cfg);
-    } else if (cmd == MENU_PROFILE_LEGACY_109) {
-        applyTimingPreset(m_cfg.timing, TimingProfile::Legacy109);
+    } else if (cmd == MENU_PROFILE_EXP_STEP_333) {
+        applyTimingPreset(m_cfg.timing, TimingProfile::ExpStep333);
         saveConfig(m_cfg);
-    } else if (cmd == MENU_PROFILE_HOLD_CTRL_1016) {
-        applyTimingPreset(m_cfg.timing, TimingProfile::HoldCtrl1016);
+    } else if (cmd == MENU_PROFILE_EXP_FAST_400) {
+        applyTimingPreset(m_cfg.timing, TimingProfile::ExpFast400);
         saveConfig(m_cfg);
     } else if (cmd == MENU_EXIT) {
         PostQuitMessage(0);

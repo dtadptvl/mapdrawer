@@ -179,6 +179,36 @@ void sleepInterruptible(int ms, std::atomic<bool>& abortFlag) {
     }
 }
 
+// Exact historical 1.0.9 GetTickCount()-based wait implementation (15.625 ms tick clock quantization).
+void sleepInterruptibleLegacy109(int ms, std::atomic<bool>& abortFlag) {
+    if (ms <= 0 || abortFlag.load(std::memory_order_relaxed)) {
+        return;
+    }
+    if (ms <= 4) {
+        Sleep(static_cast<DWORD>(ms));
+        return;
+    }
+    DWORD start = GetTickCount();
+    while (!abortFlag.load(std::memory_order_relaxed)) {
+        if (!isDotaForeground()) {
+            abortFlag.store(true, std::memory_order_relaxed);
+            return;
+        }
+        DWORD elapsed = GetTickCount() - start;
+        if (static_cast<int>(elapsed) >= ms) {
+            return;
+        }
+        DWORD rem = static_cast<DWORD>(ms) - elapsed;
+        Sleep(rem > 4 ? 4 : rem);
+    }
+}
+
+enum class WaitPhase {
+    Transition,
+    Move,
+    Dwell
+};
+
 double vertexTurnCosine(const Stroke& stroke, size_t vertexIdx) {
     if (vertexIdx == 0 || vertexIdx + 1 >= stroke.size()) {
         return 1.0;
@@ -312,7 +342,7 @@ bool emitAdaptiveSegment(const Stroke& stroke,
             lastSentX = px;
             lastSentY = py;
             if (d < segLen - 1e-6) {
-                if (!onWait(stepMs)) return false;
+                if (!onWait(stepMs, WaitPhase::Move)) return false;
             }
         }
     }
@@ -359,7 +389,7 @@ int classifyVertexDwellMs(const Stroke& stroke, size_t vi,
     return std::min(4, timing.bevelPauseMs); // nearly collinear continuation
 }
 
-// Drives both live execution and exact duration/event estimation from one shared schedule.
+// Drives both live execution and exact duration/event estimation for QPC schedules.
 template <typename OnInitialClean, typename OnMove, typename OnKey, typename OnMouse, typename OnWait>
 bool runSchedule(const DrawingPlan& plan,
                  const TimingConfig& timing,
@@ -375,11 +405,11 @@ bool runSchedule(const DrawingPlan& plan,
                 static_cast<int>(std::lround(firstPt.y)))) {
         return false;
     }
-    if (!onWait(timing.initialSettleMs)) return false;
+    if (!onWait(timing.initialSettleMs, WaitPhase::Transition)) return false;
 
     if (timing.holdCtrlThroughout) {
         if (!onKey(VK_CONTROL, false)) return false;
-        if (!onWait(timing.ctrlSettleMs)) return false;
+        if (!onWait(timing.ctrlSettleMs, WaitPhase::Transition)) return false;
     }
 
     for (size_t si = 0; si < plan.strokes.size(); ++si) {
@@ -392,16 +422,16 @@ bool runSchedule(const DrawingPlan& plan,
         const int sy = static_cast<int>(std::lround(stroke[0].y));
         if (si > 0) {
             if (!onMove(sx, sy)) return false;
-            if (!onWait(timing.prePressSettleMs)) return false;
+            if (!onWait(timing.prePressSettleMs, WaitPhase::Transition)) return false;
         }
 
         if (!timing.holdCtrlThroughout) {
             if (!onKey(VK_CONTROL, false)) return false;
-            if (!onWait(timing.ctrlSettleMs)) return false;
+            if (!onWait(timing.ctrlSettleMs, WaitPhase::Transition)) return false;
         }
 
         if (!onMouse(MOUSEEVENTF_LEFTDOWN)) return false;
-        if (!onWait(timing.postPressSettleMs)) return false;
+        if (!onWait(timing.postPressSettleMs, WaitPhase::Transition)) return false;
 
         int lastSentX = sx;
         int lastSentY = sy;
@@ -432,33 +462,157 @@ bool runSchedule(const DrawingPlan& plan,
                         lastSentX = px;
                         lastSentY = py;
                         if (step < steps) {
-                            if (!onWait(timing.moveStepMs)) return false;
+                            if (!onWait(timing.moveStepMs, WaitPhase::Move)) return false;
                         }
                     }
                 }
             }
 
             const int dwellMs = classifyVertexDwellMs(stroke, vi, x0, y0, x1, y1, timing);
-            if (!onWait(dwellMs)) return false;
+            if (!onWait(dwellMs, WaitPhase::Dwell)) return false;
         }
 
         if (!onMouse(MOUSEEVENTF_LEFTUP)) return false;
 
         if (!timing.holdCtrlThroughout) {
-            if (!onWait(timing.releaseGapMs)) return false;
+            if (!onWait(timing.releaseGapMs, WaitPhase::Transition)) return false;
             if (!onKey(VK_CONTROL, true)) return false;
         }
 
         if (si + 1 < plan.strokes.size()) {
-            if (!onWait(timing.postReleaseSettleMs)) return false;
+            if (!onWait(timing.postReleaseSettleMs, WaitPhase::Transition)) return false;
         }
     }
 
-    if (!onWait(timing.finalSettleMs)) return false;
+    if (!onWait(timing.finalSettleMs, WaitPhase::Transition)) return false;
     if (timing.holdCtrlThroughout) {
         if (!onKey(VK_CONTROL, true)) return false;
     }
     return true;
+}
+
+// Reproduces the exact historical 1.0.9 execution step/dwell/transition sequence.
+template <typename OnInitialClean, typename OnMove, typename OnKey, typename OnMouse, typename OnWait>
+bool runLegacy109Schedule(const DrawingPlan& plan,
+                          const TimingConfig& timing,
+                          OnInitialClean&& onInitialClean,
+                          OnMove&& onMove,
+                          OnKey&& onKey,
+                          OnMouse&& onMouse,
+                          OnWait&& onWait) {
+    if (!onInitialClean()) return false;
+
+    const Vec2& firstPt = plan.strokes[0][0];
+    if (!onMove(static_cast<int>(std::lround(firstPt.x)),
+                static_cast<int>(std::lround(firstPt.y)))) {
+        return false;
+    }
+    if (!onWait(timing.initialSettleMs, WaitPhase::Transition)) return false;
+
+    for (size_t si = 0; si < plan.strokes.size(); ++si) {
+        const Stroke& stroke = plan.strokes[si];
+        if (stroke.size() < 2) {
+            continue;
+        }
+
+        const int sx = static_cast<int>(std::lround(stroke[0].x));
+        const int sy = static_cast<int>(std::lround(stroke[0].y));
+        if (si > 0) {
+            if (!onMove(sx, sy)) return false;
+            if (!onWait(timing.prePressSettleMs, WaitPhase::Transition)) return false;
+        }
+
+        if (!onKey(VK_CONTROL, false)) return false;
+        if (!onWait(timing.ctrlSettleMs, WaitPhase::Transition)) return false;
+
+        if (!onMouse(MOUSEEVENTF_LEFTDOWN)) return false;
+        if (!onWait(timing.postPressSettleMs, WaitPhase::Transition)) return false;
+
+        int lastSentX = sx;
+        int lastSentY = sy;
+
+        for (size_t vi = 1; vi < stroke.size(); ++vi) {
+            const double x0 = stroke[vi - 1].x;
+            const double y0 = stroke[vi - 1].y;
+            const double x1 = stroke[vi].x;
+            const double y1 = stroke[vi].y;
+            const double segLen = std::hypot(x1 - x0, y1 - y0);
+            if (segLen < 0.4) {
+                continue;
+            }
+
+            int steps = 1;
+            if (segLen > timing.moveStepPx) {
+                steps = std::max(2, static_cast<int>(std::ceil(segLen / timing.moveStepPx)));
+            } else if (segLen > 7.0) {
+                steps = 2;
+            }
+
+            for (int step = 1; step <= steps; ++step) {
+                const double t = static_cast<double>(step) / static_cast<double>(steps);
+                const int px = static_cast<int>(std::lround(x0 + (x1 - x0) * t));
+                const int py = static_cast<int>(std::lround(y0 + (y1 - y0) * t));
+                if (px != lastSentX || py != lastSentY) {
+                    if (!onMove(px, py)) return false;
+                    lastSentX = px;
+                    lastSentY = py;
+                    if (step < steps) {
+                        if (!onWait(timing.moveStepMs, WaitPhase::Move)) return false;
+                    }
+                }
+            }
+
+            if (timing.cornerPauseMs > 0) {
+                int pauseMs = std::min(3, timing.cornerPauseMs);
+                if (vi + 1 >= stroke.size()) {
+                    pauseMs = timing.cornerPauseMs;
+                } else {
+                    const double nx0 = x1 - x0;
+                    const double ny0 = y1 - y0;
+                    const double nx1 = stroke[vi + 1].x - x1;
+                    const double ny1 = stroke[vi + 1].y - y1;
+                    const double l0 = std::hypot(nx0, ny0);
+                    const double l1 = std::hypot(nx1, ny1);
+                    if (l0 > 0.1 && l1 > 0.1) {
+                        const double cosA = (nx0 * nx1 + ny0 * ny1) / (l0 * l1);
+                        if (cosA < 0.35) {
+                            pauseMs = timing.cornerPauseMs;
+                        } else if (cosA < 0.82) {
+                            pauseMs = std::min(6, timing.cornerPauseMs);
+                        }
+                    }
+                }
+                if (pauseMs > 0) {
+                    if (!onWait(pauseMs, WaitPhase::Dwell)) return false;
+                }
+            }
+        }
+
+        if (!onMouse(MOUSEEVENTF_LEFTUP)) return false;
+        if (!onWait(timing.releaseGapMs, WaitPhase::Transition)) return false;
+        if (!onKey(VK_CONTROL, true)) return false;
+        // Historical 1.0.9 slept postReleaseSettleMs after every stroke before finalSettleMs.
+        if (!onWait(timing.postReleaseSettleMs, WaitPhase::Transition)) return false;
+    }
+
+    if (!onWait(timing.finalSettleMs, WaitPhase::Transition)) return false;
+    return true;
+}
+
+template <typename OnInitialClean, typename OnMove, typename OnKey, typename OnMouse, typename OnWait>
+bool runSelectedSchedule(const DrawingPlan& plan,
+                         const TimingConfig& timing,
+                         OnInitialClean&& onInitialClean,
+                         OnMove&& onMove,
+                         OnKey&& onKey,
+                         OnMouse&& onMouse,
+                         OnWait&& onWait) {
+    if (timing.executionMode == ExecutionMode::Legacy109Gtc) {
+        return runLegacy109Schedule(plan, timing,
+                                    onInitialClean, onMove, onKey, onMouse, onWait);
+    }
+    return runSchedule(plan, timing,
+                       onInitialClean, onMove, onKey, onMouse, onWait);
 }
 
 } // namespace
@@ -490,27 +644,61 @@ ExecutionEstimate estimateExecution(const DrawingPlan& plan, const TimingConfig&
         return est;
     }
 
-    runSchedule(
+    constexpr double kOsTickMs = 15.625;
+    double virtualTickClockMs = 0.0;
+    const bool gtcQuantized = (timing.executionMode == ExecutionMode::Legacy109Gtc);
+
+    runSelectedSchedule(
         plan, timing,
         [&]() {
-            est.inputEvents += 2; // initial LMB up + Ctrl up
+            est.mouseButtonEvents += 1; // initial LMB up
+            est.keyEvents += 1;         // initial Ctrl up
+            est.inputEvents += 2;
             return true;
         },
         [&](int, int) {
+            ++est.moveEvents;
             ++est.inputEvents;
             return true;
         },
         [&](WORD, bool) {
+            ++est.keyEvents;
             ++est.inputEvents;
             return true;
         },
         [&](DWORD) {
+            ++est.mouseButtonEvents;
             ++est.inputEvents;
             return true;
         },
-        [&](int ms) {
-            if (ms > 0) {
-                est.durationMs += static_cast<double>(ms);
+        [&](int ms, WaitPhase phase) {
+            if (ms <= 0) {
+                return true;
+            }
+            const double nom = static_cast<double>(ms);
+            est.nominalDurationMs += nom;
+
+            double eff = nom;
+            if (gtcQuantized) {
+                if (ms <= 4) {
+                    eff = nom;
+                    virtualTickClockMs += eff;
+                } else {
+                    // Model GetTickCount() phase lock across consecutive >=5ms waits (15.625ms OS tick).
+                    const double startTick = std::floor(virtualTickClockMs / kOsTickMs + 1e-9);
+                    const double ticksNeeded = std::ceil(nom / kOsTickMs);
+                    const double nextClock = (startTick + ticksNeeded) * kOsTickMs;
+                    eff = std::max(nom, nextClock - virtualTickClockMs);
+                    virtualTickClockMs = nextClock;
+                }
+            }
+            est.durationMs += eff;
+            if (phase == WaitPhase::Move) {
+                est.moveDurationMs += eff;
+            } else if (phase == WaitPhase::Dwell) {
+                est.dwellDurationMs += eff;
+            } else {
+                est.transitionDurationMs += eff;
             }
             return true;
         });
@@ -557,7 +745,9 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
         return stats;
     }
 
-    const bool ok = runSchedule(
+    const bool useLegacyWait = (timing.executionMode == ExecutionMode::Legacy109Gtc);
+
+    const bool ok = runSelectedSchedule(
         plan, timing,
         [&]() -> bool {
             return sendMouseFlags(MOUSEEVENTF_LEFTUP, stats) &&
@@ -593,8 +783,24 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
             }
             return true;
         },
-        [&](int ms) -> bool {
-            sleepInterruptible(ms, abortFlag);
+        [&](int ms, WaitPhase phase) -> bool {
+            LARGE_INTEGER w0{}, w1{};
+            QueryPerformanceCounter(&w0);
+            if (useLegacyWait) {
+                sleepInterruptibleLegacy109(ms, abortFlag);
+            } else {
+                sleepInterruptible(ms, abortFlag);
+            }
+            QueryPerformanceCounter(&w1);
+            const double waitedMs =
+                static_cast<double>(w1.QuadPart - w0.QuadPart) * 1000.0 / static_cast<double>(freq.QuadPart);
+            if (phase == WaitPhase::Move) {
+                stats.moveElapsedMs += waitedMs;
+            } else if (phase == WaitPhase::Dwell) {
+                stats.dwellElapsedMs += waitedMs;
+            } else {
+                stats.transitionElapsedMs += waitedMs;
+            }
             return checkFocus();
         });
 
@@ -629,7 +835,7 @@ std::vector<INPUT> collectDrawingInputsForTest(const DrawingPlan& plan,
         return out;
     }
 
-    runSchedule(
+    runSelectedSchedule(
         plan, timing,
         [&]() {
             out.push_back(makeTaggedMouseInput(MOUSEEVENTF_LEFTUP));
@@ -652,7 +858,7 @@ std::vector<INPUT> collectDrawingInputsForTest(const DrawingPlan& plan,
             out.push_back(makeTaggedMouseInput(flags));
             return true;
         },
-        [&](int) {
+        [&](int, WaitPhase) {
             return true;
         });
 

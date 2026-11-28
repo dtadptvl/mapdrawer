@@ -50,41 +50,48 @@ struct CalibrationData {
     int refClientHeight = 0;
 };
 
+enum class ExecutionMode {
+    ScheduleQpc = 0,   // High-resolution QPC scheduler and dense/adaptive stepping
+    Legacy109Gtc = 1   // Exact historical 1.0.9 GetTickCount() scheduler and step/dwell logic
+};
+
 enum class TimingProfile {
-    Balanced1016 = 0,   // Default 1.0.16: 1.0.9 6ms cadence + 1.0.14 adaptive corner/end precision
-    Quality1014 = 1,    // 1.0.14 adaptive conservative fallback
-    Reference1014 = 2,  // 1.0.13 / 1.0.14 verified manual 3px/10ms reference fallback
-    Legacy109 = 3,      // 1.0.9 dense 5px/6ms QPC pacing fallback
-    HoldCtrl1016 = 4,   // 1.0.16 balanced + experimental session-long Ctrl hold
-    Custom = 5
+    Reference1014 = 0,  // Default: verified 1.0.13/1.0.14 acceptable-quality 3px/10ms reference baseline
+    Legacy109Exact = 1, // Historical control: exact 1.0.9 GetTickCount 5px/6ms execution implementation
+    Quality1014 = 2,    // Historical control: exact 1.0.14 AdaptiveFast (7.5px cruise, 45/14/16/18)
+    ExpLean300 = 3,     // Experimental: verified 3px/10ms (300px/s) + lean 48/38/22ms transitions & dwells
+    ExpStep333 = 4,     // Experimental: 5px/15ms (333px/s, QPC 1.0.9 effective cadence) + lean transitions
+    ExpFast400 = 5,     // Experimental: 4px/10ms (400px/s) + lean 48/38/22ms transitions & dwells
+    Custom = 6
 };
 
 struct TimingConfig {
-    int version = 16;
-    TimingProfile profile = TimingProfile::Balanced1016;
-    TimingProfile appliedProfile = TimingProfile::Balanced1016;
-    int interpolationMode = 3; // 0 = sparse, 1 = vertex-only, 2 = dense, 3 = adaptive geometry-aware
+    int version = 17;
+    ExecutionMode executionMode = ExecutionMode::ScheduleQpc;
+    TimingProfile profile = TimingProfile::Reference1014;
+    TimingProfile appliedProfile = TimingProfile::Reference1014;
+    int interpolationMode = 2; // 0 = sparse, 1 = vertex-only, 2 = dense (Reference default), 3 = adaptive
     bool holdCtrlThroughout = false;
-    int initialSettleMs = 38;
-    int ctrlSettleMs = 8;
-    int prePressSettleMs = 14;
-    int postPressSettleMs = 12;
-    int moveStepMs = 6;
-    double moveStepPx = 5.0;         // fixed hop ceiling for dense/sparse modes
+    int initialSettleMs = 70;
+    int ctrlSettleMs = 35;
+    int prePressSettleMs = 35;
+    int postPressSettleMs = 40;
+    int moveStepMs = 10;
+    double moveStepPx = 3.0;         // fixed hop ceiling for dense/sparse/legacy modes
     double cruiseStepPx = 6.5;       // long straight segment step in adaptive mode
-    double nearCornerStepPx = 3.5;   // bevel zone step in adaptive mode
+    double nearCornerStepPx = 3.0;   // bevel zone step in adaptive mode
     double cornerStepPx = 2.5;       // sharp corner zone step in adaptive mode
     double reversalStepPx = 2.0;     // reversal zone step in adaptive mode
-    int reversalStepMs = 8;          // reversal zone interval in adaptive mode
+    int reversalStepMs = 12;         // reversal zone interval in adaptive mode
     double endpointStepPx = 2.5;     // start takeoff & endpoint approach step in adaptive mode
     double precisionZonePx = 4.5;    // deceleration/takeoff window around important vertices
-    int bevelPauseMs = 7;
-    int cornerPauseMs = 14;
-    int reversalPauseMs = 16;
-    int endDwellMs = 14;
-    int releaseGapMs = 4;
-    int postReleaseSettleMs = 22;
-    int finalSettleMs = 8;
+    int bevelPauseMs = 35;
+    int cornerPauseMs = 40;
+    int reversalPauseMs = 40;
+    int endDwellMs = 40;
+    int releaseGapMs = 15;
+    int postReleaseSettleMs = 45;
+    int finalSettleMs = 30;
     int waitModifiersMs = 150;
 };
 

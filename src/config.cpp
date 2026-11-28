@@ -60,6 +60,10 @@ bool equalsInsensitive(const std::wstring& a, const wchar_t* b) {
 }
 
 TimingConfig readNumericTimingFields(const std::wstring& path, TimingConfig base) {
+    base.executionMode = (std::clamp(getIniInt(L"Timing", L"ExecutionMode",
+                                               static_cast<int>(base.executionMode), path), 0, 1) == 1)
+                             ? ExecutionMode::Legacy109Gtc
+                             : ExecutionMode::ScheduleQpc;
     base.interpolationMode = std::clamp(getIniInt(L"Timing", L"InterpolationMode", base.interpolationMode, path), 0, 3);
     base.holdCtrlThroughout = (getIniInt(L"Timing", L"HoldCtrlThroughout", base.holdCtrlThroughout ? 1 : 0, path) != 0);
     base.initialSettleMs = std::clamp(getIniInt(L"Timing", L"InitialSettleMs", base.initialSettleMs, path), 5, 300);
@@ -90,61 +94,84 @@ TimingConfig readNumericTimingFields(const std::wstring& path, TimingConfig base
 
 const wchar_t* timingProfileKeyName(TimingProfile profile) {
     switch (profile) {
-    case TimingProfile::Balanced1016:  return L"Balanced1016";
-    case TimingProfile::Quality1014:   return L"Quality1014";
-    case TimingProfile::Reference1014: return L"Reference1014";
-    case TimingProfile::Legacy109:     return L"Legacy109";
-    case TimingProfile::HoldCtrl1016:  return L"HoldCtrl1016";
-    case TimingProfile::Custom:        return L"Custom";
+    case TimingProfile::Reference1014:  return L"Reference1014";
+    case TimingProfile::Legacy109Exact: return L"Legacy109Exact";
+    case TimingProfile::Quality1014:    return L"Quality1014";
+    case TimingProfile::ExpLean300:     return L"ExpLean300";
+    case TimingProfile::ExpStep333:     return L"ExpStep333";
+    case TimingProfile::ExpFast400:     return L"ExpFast400";
+    case TimingProfile::Custom:         return L"Custom";
     }
-    return L"Balanced1016";
+    return L"Reference1014";
 }
 
 TimingProfile parseTimingProfileName(const std::wstring& name) {
-    if (equalsInsensitive(name, L"Balanced1016") || equalsInsensitive(name, L"Speed")) {
-        return TimingProfile::Balanced1016;
+    if (equalsInsensitive(name, L"Reference1014") || equalsInsensitive(name, L"Reference")) {
+        return TimingProfile::Reference1014;
+    }
+    if (equalsInsensitive(name, L"Legacy109Exact") ||
+        equalsInsensitive(name, L"Legacy109") ||
+        equalsInsensitive(name, L"1.0.9")) {
+        return TimingProfile::Legacy109Exact;
     }
     if (equalsInsensitive(name, L"Quality1014") ||
         equalsInsensitive(name, L"AdaptiveFast") ||
         equalsInsensitive(name, L"AdaptiveVelocity")) {
         return TimingProfile::Quality1014;
     }
-    if (equalsInsensitive(name, L"Reference1014") || equalsInsensitive(name, L"Reference")) {
-        return TimingProfile::Reference1014;
+    if (equalsInsensitive(name, L"ExpLean300")) {
+        return TimingProfile::ExpLean300;
     }
-    if (equalsInsensitive(name, L"Legacy109") || equalsInsensitive(name, L"1.0.9")) {
-        return TimingProfile::Legacy109;
+    if (equalsInsensitive(name, L"ExpStep333")) {
+        return TimingProfile::ExpStep333;
     }
-    if (equalsInsensitive(name, L"HoldCtrl1016") || equalsInsensitive(name, L"AdaptiveHoldCtrl")) {
-        return TimingProfile::HoldCtrl1016;
+    if (equalsInsensitive(name, L"ExpFast400")) {
+        return TimingProfile::ExpFast400;
     }
     if (equalsInsensitive(name, L"Custom")) {
         return TimingProfile::Custom;
     }
-    return TimingProfile::Balanced1016;
+    // Deprecated 1.0.15/1.0.16 experimental presets map back to safe Reference1014.
+    return TimingProfile::Reference1014;
+}
+
+TimingConfig makeLeanExperimentPreset(TimingProfile profile, double moveStepPx, int moveStepMs) {
+    TimingConfig cfg;
+    cfg.executionMode = ExecutionMode::ScheduleQpc;
+    cfg.profile = profile;
+    cfg.appliedProfile = profile;
+    cfg.interpolationMode = 2; // dense linear QPC stepping
+    cfg.holdCtrlThroughout = false;
+    cfg.initialSettleMs = 50;
+    cfg.releaseGapMs = 12;        // 12 + 36 = 48 ms strictly before cursor teleport (> 1 Dota 30Hz tick)
+    cfg.postReleaseSettleMs = 36;
+    cfg.prePressSettleMs = 22;    // 22 + 16 = 38 ms after teleport before LEFTDOWN
+    cfg.ctrlSettleMs = 16;
+    cfg.postPressSettleMs = 22;   // settle before first drag step
+    cfg.moveStepPx = moveStepPx;
+    cfg.moveStepMs = moveStepMs;
+    cfg.bevelPauseMs = 12;
+    cfg.cornerPauseMs = 18;
+    cfg.reversalPauseMs = 20;
+    cfg.endDwellMs = 18;
+    cfg.finalSettleMs = 15;
+    cfg.waitModifiersMs = 150;
+    return cfg;
 }
 
 TimingConfig makeTimingPreset(TimingProfile profile) {
-    TimingConfig cfg; // starts at 1.0.16 Balanced1016 default (Version=16)
-    if (profile == TimingProfile::Balanced1016 || profile == TimingProfile::Custom) {
+    TimingConfig cfg; // starts at verified 1.0.14 Reference1014 default (Version=17)
+    if (profile == TimingProfile::Reference1014 || profile == TimingProfile::Custom) {
         cfg.profile = profile;
         cfg.appliedProfile = profile;
         return cfg;
     }
 
-    if (profile == TimingProfile::HoldCtrl1016) {
-        cfg.profile = TimingProfile::HoldCtrl1016;
-        cfg.appliedProfile = TimingProfile::HoldCtrl1016;
-        cfg.holdCtrlThroughout = true;
-        cfg.ctrlSettleMs = 10;
-        cfg.postReleaseSettleMs = 28;
-        return cfg;
-    }
-
-    if (profile == TimingProfile::Legacy109) {
-        // Exact 1.0.9 dense 5px/6ms pacing driven by deterministic QPC waits.
-        cfg.profile = TimingProfile::Legacy109;
-        cfg.appliedProfile = TimingProfile::Legacy109;
+    if (profile == TimingProfile::Legacy109Exact) {
+        // Exact historical 1.0.9 execution control: GetTickCount() scheduler + 1.0.9 step/dwell rules.
+        cfg.executionMode = ExecutionMode::Legacy109Gtc;
+        cfg.profile = TimingProfile::Legacy109Exact;
+        cfg.appliedProfile = TimingProfile::Legacy109Exact;
         cfg.interpolationMode = 2;
         cfg.holdCtrlThroughout = false;
         cfg.initialSettleMs = 60;
@@ -164,30 +191,23 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
         return cfg;
     }
 
-    if (profile == TimingProfile::Reference1014) {
-        // Verified 1.0.13 / 1.0.14 manual 3.0px/10ms conservative fallback.
-        cfg.profile = TimingProfile::Reference1014;
-        cfg.appliedProfile = TimingProfile::Reference1014;
-        cfg.interpolationMode = 2;
-        cfg.holdCtrlThroughout = false;
-        cfg.initialSettleMs = 70;
-        cfg.ctrlSettleMs = 35;
-        cfg.prePressSettleMs = 35;
-        cfg.postPressSettleMs = 40;
-        cfg.moveStepMs = 10;
-        cfg.moveStepPx = 3.0;
-        cfg.bevelPauseMs = 35;
-        cfg.cornerPauseMs = 40;
-        cfg.reversalPauseMs = 40;
-        cfg.endDwellMs = 40;
-        cfg.releaseGapMs = 15;
-        cfg.postReleaseSettleMs = 45;
-        cfg.finalSettleMs = 30;
-        cfg.waitModifiersMs = 150;
-        return cfg;
+    if (profile == TimingProfile::ExpLean300) {
+        // Isolates lean transitions/dwells at proven 3.0px/10ms (300px/s) velocity.
+        return makeLeanExperimentPreset(TimingProfile::ExpLean300, 3.0, 10);
     }
 
-    // Quality1014: 1.0.14 adaptive conservative fallback.
+    if (profile == TimingProfile::ExpStep333) {
+        // Isolates 5.0px/15ms (333px/s) deterministic QPC cadence matching 1.0.9 real effective speed.
+        return makeLeanExperimentPreset(TimingProfile::ExpStep333, 5.0, 15);
+    }
+
+    if (profile == TimingProfile::ExpFast400) {
+        // Isolates +33% velocity bump to 4.0px/10ms (400px/s) with lean verified transitions.
+        return makeLeanExperimentPreset(TimingProfile::ExpFast400, 4.0, 10);
+    }
+
+    // Quality1014: exact historical 1.0.14 AdaptiveFast control.
+    cfg.executionMode = ExecutionMode::ScheduleQpc;
     cfg.profile = TimingProfile::Quality1014;
     cfg.appliedProfile = TimingProfile::Quality1014;
     cfg.interpolationMode = 3;
@@ -260,8 +280,8 @@ AppConfig loadConfig() {
     }
 
     const int timingVersion = getIniInt(L"Timing", L"Version", 1, path);
-    if (timingVersion >= 16) {
-        const std::wstring profStr = getIniString(L"Timing", L"Profile", L"Balanced1016", path);
+    if (timingVersion >= 17) {
+        const std::wstring profStr = getIniString(L"Timing", L"Profile", L"Reference1014", path);
         const std::wstring appliedStr = getIniString(L"Timing", L"AppliedProfile", L"", path);
 
         const TimingProfile requested = parseTimingProfileName(profStr);
@@ -279,8 +299,32 @@ AppConfig loadConfig() {
         cfg.timing.version = timingVersion;
         cfg.timing.profile = requested;
         cfg.timing.appliedProfile = applied;
+    } else if (timingVersion >= 13) {
+        const std::wstring profStr = getIniString(L"Timing", L"Profile", L"", path);
+        const bool wasBrokenExperimentalDefault =
+            (timingVersion == 16) &&
+            (profStr.empty() ||
+             equalsInsensitive(profStr, L"Balanced1016") ||
+             equalsInsensitive(profStr, L"HoldCtrl1016") ||
+             equalsInsensitive(profStr, L"Speed") ||
+             equalsInsensitive(profStr, L"AdaptiveHoldCtrl"));
+        if (wasBrokenExperimentalDefault) {
+            // Recover cleanly from broken 1.0.16 experimental auto-promotion back to safe Reference1014.
+            applyTimingPreset(cfg.timing, TimingProfile::Reference1014);
+            if (cfg.calib.valid) {
+                saveConfig(cfg);
+            }
+            return cfg;
+        }
+
+        // Preserve existing manual V13/V14/V15 timing numbers without silently promoting experimental defaults.
+        const TimingProfile requested = profStr.empty() ? TimingProfile::Reference1014 : parseTimingProfileName(profStr);
+        cfg.timing = readNumericTimingFields(path, makeTimingPreset(requested));
+        cfg.timing.version = timingVersion;
+        cfg.timing.profile = requested;
+        cfg.timing.appliedProfile = requested;
     } else if (cfg.calib.valid) {
-        // Migrate pre-1.0.16 timing settings cleanly to 1.0.16 Balanced while preserving calibration.
+        // Pre-1.0.12 configs initialize to verified Reference1014 defaults while preserving calibration.
         saveConfig(cfg);
     }
 
@@ -303,6 +347,7 @@ bool saveConfig(const AppConfig& cfg) {
     writeIniInt(L"Timing", L"Version", cfg.timing.version, path);
     WritePrivateProfileStringW(L"Timing", L"Profile", timingProfileKeyName(cfg.timing.profile), path.c_str());
     WritePrivateProfileStringW(L"Timing", L"AppliedProfile", timingProfileKeyName(cfg.timing.appliedProfile), path.c_str());
+    writeIniInt(L"Timing", L"ExecutionMode", static_cast<int>(cfg.timing.executionMode), path);
     writeIniInt(L"Timing", L"InterpolationMode", cfg.timing.interpolationMode, path);
     writeIniInt(L"Timing", L"HoldCtrlThroughout", cfg.timing.holdCtrlThroughout ? 1 : 0, path);
     writeIniInt(L"Timing", L"InitialSettleMs", cfg.timing.initialSettleMs, path);
