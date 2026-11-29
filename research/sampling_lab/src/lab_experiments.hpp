@@ -29,8 +29,17 @@ TrialSpec buildTrialSpec(const ExperimentConfig& cfg,
                          double sweepValue);
 
 // Builds an ordered batch of trials (single config, one-variable sweep,
-// QuickStartMatrix, or FullEmpiricalMatrix) with deterministic RNG seeding.
+// QuickStartMatrix, FullEmpiricalMatrix, or AutoResearchSuite) with deterministic RNG seeding.
 std::vector<TrialSpec> buildExperimentBatch(const ExperimentConfig& cfg,
                                             const md::ScreenRect& targetRect);
+
+// Builds adaptive refinement Exp C trials tightly bracketing observed vertex drop-off intervals.
+std::vector<TrialSpec> buildAdaptiveExpCRefinementTrials(const ExperimentConfig& baseCfg,
+                                                         const md::ScreenRect& targetRect,
+                                                         double lowerMs,
+                                                         double upperMs,
+                                                         int startTrialId,
+                                                         int clearGroupId,
+                                                         int reps = 2);
 
 } // namespace lab

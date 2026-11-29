@@ -1,10 +1,5 @@
 #include "lab_logger.hpp"
 
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -42,15 +37,6 @@ std::string jsonEscape(const std::string& s) {
                 break;
         }
     }
-    return out;
-}
-
-std::string wideToUtf8(const std::wstring& w) {
-    if (w.empty()) return {};
-    int needed = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
-    if (needed <= 0) return {};
-    std::string out(static_cast<size_t>(needed), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), needed, nullptr, nullptr);
     return out;
 }
 
@@ -127,7 +113,7 @@ TrialResult LabSessionLogger::finalizeTrialStats(const TrialSpec& spec,
         LoggedEventRow& row = sessionRows[i];
         row.trialAborted = completed ? 0 : 1;
 
-        if (row.eventType != LabEventType::DwellNoop && row.suppressedDuplicate == 0) {
+        if (row.eventType != LabEventType::DwellNoop && row.suppressedDuplicate == 0 && row.sendInputResult >= 0) {
             ++res.eventsAttempted;
             if (row.sendInputResult > 0) ++res.eventsSucceeded;
             else ++res.eventsFailed;
@@ -145,7 +131,7 @@ TrialResult LabSessionLogger::finalizeTrialStats(const TrialSpec& spec,
         const bool isDrawMove = (row.eventType == LabEventType::MoveDraw ||
                                  row.eventType == LabEventType::MoveLanding ||
                                  row.eventType == LabEventType::MoveRetrace);
-        if (isDrawMove && row.actualIntervalUs > 0.0) {
+        if (isDrawMove && row.suppressedDuplicate == 0 && row.sendInputResult > 0 && row.actualIntervalUs > 0.0) {
             moveIvSumUs += row.actualIntervalUs;
             ++moveIvCount;
             if (row.actualDisplacementPx > 0.0) {
@@ -232,6 +218,7 @@ bool LabSessionLogger::exportFiles(const std::wstring& outputDir,
               << r.batchOrderIndex << ','
               << r.trialAborted << '\n';
         }
+        f.close();
         if (!f.good()) {
             outError = "Failed while writing CSV output file.";
             return false;
@@ -267,6 +254,7 @@ bool LabSessionLogger::exportFiles(const std::wstring& outputDir,
 
         // Environment metadata
         f << "  \"environment\": {\n";
+        f << "    \"settings_provenance\": \"User settings or defaults; FPS, latency, lobby type, display mode and transport not independently verified.\",\n";
         f << "    \"target_fps\": " << m_meta.environment.targetFps << ",\n";
         f << "    \"lobby_type\": \"" << lobbyTypeName(m_meta.environment.lobbyType) << "\",\n";
         f << "    \"network_latency_ms\": " << m_meta.environment.networkLatencyMs << ",\n";
@@ -304,8 +292,7 @@ bool LabSessionLogger::exportFiles(const std::wstring& outputDir,
         f << "    \"randomize_phase_offset\": " << (m_meta.baseConfig.randomizePhaseOffset ? "true" : "false") << ",\n";
         f << "    \"max_phase_offset_ms\": " << std::setprecision(3) << m_meta.baseConfig.maxPhaseOffsetMs << ",\n";
         f << "    \"seed\": " << m_meta.baseConfig.seed << ",\n";
-        f << "    \"sweep_param\": \"" << sweepParamName(m_meta.baseConfig.sweepParam) << "\",\n";
-        f << "    \"output_dir\": \"" << jsonEscape(wideToUtf8(outputDir)) << "\"\n";
+        f << "    \"sweep_param\": \"" << sweepParamName(m_meta.baseConfig.sweepParam) << "\"\n";
         f << "  },\n";
 
         // Trials + intended geometry & vertices
@@ -370,6 +357,7 @@ bool LabSessionLogger::exportFiles(const std::wstring& outputDir,
         f << "  ]\n";
         f << "}\n";
 
+        f.close();
         if (!f.good()) {
             outError = "Failed while writing JSON output file.";
             return false;

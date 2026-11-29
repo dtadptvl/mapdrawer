@@ -45,12 +45,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
 
     ULONG_PTR gdiToken = 0;
     Gdiplus::GdiplusStartupInput gdiIn;
-    Gdiplus::GdiplusStartup(&gdiToken, &gdiIn, nullptr);
-
-    int rc = lab::LabApplication::instance().run(hInstance);
-
-    if (gdiToken != 0) {
+    const auto graphics = Gdiplus::GdiplusStartup(&gdiToken, &gdiIn, nullptr);
+    int rc = 1;
+    if (graphics == Gdiplus::Ok) {
+        rc = lab::LabApplication::instance().run(hInstance);
         Gdiplus::GdiplusShutdown(gdiToken);
+    } else {
+        MessageBoxW(nullptr, L"Could not initialize Windows graphics.", L"MapDrawer Sampling Lab", MB_OK | MB_ICONERROR);
     }
     if (SUCCEEDED(comHr)) {
         CoUninitialize();

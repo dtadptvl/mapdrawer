@@ -13,5 +13,8 @@ if errorlevel 1 exit /b 1
 cmake --build "%ROOT_DIR%\build" --config Release --target MapDrawerSamplingLab sampling_lab_tests
 if errorlevel 1 exit /b 1
 
-copy /Y "%ROOT_DIR%\build\research\sampling_lab\Release\MapDrawerSamplingLab.exe" "%~dp0MapDrawerSamplingLab.exe" >nul
+set "EXE=%ROOT_DIR%\build\research\sampling_lab\Release\MapDrawerSamplingLab.exe"
+if not exist "%EXE%" set "EXE=%ROOT_DIR%\build\research\sampling_lab\MapDrawerSamplingLab.exe"
+copy /Y "%EXE%" "%~dp0MapDrawerSamplingLab.exe" >nul
+if errorlevel 1 exit /b 1
 echo Build succeeded: %~dp0MapDrawerSamplingLab.exe

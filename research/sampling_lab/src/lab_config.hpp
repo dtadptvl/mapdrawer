@@ -9,6 +9,7 @@ struct LabAppSettings {
     md::CalibrationData calib;
     ExperimentConfig exp;
     EnvironmentMetadata env;
+    bool advancedMode = false;
 };
 
 // Independent config path: %LOCALAPPDATA%\Dota2MinimapDrawer\sampling_lab_config.ini

@@ -1,4 +1,6 @@
 build/
+/build-recovery/
+/research/sampling_lab/sampling_lab_runs/
 *.exe
 *.user
 *.suo

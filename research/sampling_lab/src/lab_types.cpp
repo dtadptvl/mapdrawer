@@ -1,5 +1,6 @@
 #include "lab_types.hpp"
 
+#include <cmath>
 #include <cstdlib>
 
 namespace lab {
@@ -15,6 +16,7 @@ const char* experimentShortName(ExperimentId id) {
         case ExperimentId::G_EnvironmentBenchmark: return "EXP_G_ENV_BENCH";
         case ExperimentId::QuickStartMatrix: return "QUICK_START_MATRIX";
         case ExperimentId::FullEmpiricalMatrix: return "FULL_EMPIRICAL_MATRIX";
+        case ExperimentId::AutoResearchSuite: return "AUTO_RESEARCH_SUITE";
     }
     return "UNKNOWN";
 }
@@ -157,7 +159,7 @@ std::vector<double> parseSweepValueList(const std::wstring& text) {
         if (cur.empty()) return;
         wchar_t* endPtr = nullptr;
         double v = std::wcstod(cur.c_str(), &endPtr);
-        if (endPtr != cur.c_str()) {
+        if (endPtr != cur.c_str() && *endPtr == L'\0' && std::isfinite(v) && std::abs(v) <= 10000.0) {
             vals.push_back(v);
         }
         cur.clear();

@@ -56,6 +56,24 @@ private:
 
     HINSTANCE m_hInst = nullptr;
     HWND m_hwnd = nullptr;
+    HWND m_dashboard = nullptr;
+    static INT_PTR CALLBACK dashboardProc(HWND, UINT, WPARAM, LPARAM);
+    void refreshReport();
+    void importReplay();
+    std::wstring m_reportDir, m_zip;
+    ULONGLONG m_armUntil = 0;
+    bool m_lostFocus = false;
+    HWND m_target = nullptr;
+    bool m_live = false;
+    bool m_importing = false;
+    bool m_closePending = false;
+    bool m_hotkey = false;
+    HWINEVENTHOOK m_focusHook = nullptr;
+    static void CALLBACK foregroundChanged(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD);
+    void checkFocus(HWND hwnd);
+    void stop();
+    void close();
+    void refreshControls();
     HWND m_calibOverlay = nullptr;
     HFONT m_font = nullptr;
     HFONT m_boldFont = nullptr;
@@ -63,7 +81,6 @@ private:
     HHOOK m_mouseHook = nullptr;
 
     LabAppSettings m_settings{};
-    md::ModifierTracker m_modTracker{};
     SchedulerValidationReport m_lastSchedCheck{};
 
     // Worker & synchronization state

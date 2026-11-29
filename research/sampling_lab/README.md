@@ -1,52 +1,33 @@
-# MapDrawer Sampling Lab (`MapDrawerSamplingLab.exe`)
+# MapDrawer Sampling Lab v0.2.0
 
-Standalone Win32 research instrument designed to empirically measure and characterize Dota 2's minimap drawing input sampling, distance/time filtering, endpoint registration, zigzag resolution, stroke transitions, and environmental effects.
+The lab sends scheduled mouse and keyboard input to Dota 2 and records what appears on the minimap. It runs separately from `MapDrawer.exe`. Use it only in a private empty lobby or Demo Hero, never in public matchmaking.
 
-- **Does NOT alter production `MapDrawer.exe` behavior.**
-- **Uses raw, deterministic movement schedules** (`SendInput` tagged via `md::selfInputExtraInfo()` for Parsec/DeskIn remote compatibility) with high-resolution `QueryPerformanceCounter` logging buffered in memory and exported to CSV/JSON after each run.
+## Run a session
 
-## Directory Layout
+For a source checkout on Windows, run `research\sampling_lab\build_sampling_lab.bat`, then `research\sampling_lab\run_sampling_lab.bat`. A prebuilt `MapDrawerSamplingLab.exe` can be launched directly.
 
-- `src/` — Core QPC scheduler, raw Experiments A–G & matrix builders, CSV/JSON trace logger, and native Win32 GUI.
-- `tests/` — C++ unit tests (`sampling_lab_tests.cpp`) and Python replay/analysis tests (`test_replay_and_analysis.py`).
-- `replay_analysis/` — Zero-dependency Python Source 2 `.dem` `MapLine` extractor (`extract_mapline.py`), visual reference & screenshot comparator (`visual_compare.py`), offline analyzer (`analyze_sampling_lab.py`), and parser comparison notes (`clarity_mapline_poc.md`).
-- `build_sampling_lab.bat` / `run_sampling_lab.bat` — Standalone build and launch scripts.
+1. Start Dota 2 in a private session. Leave an unobstructed minimap visible, preferably in borderless or windowed mode. Launch `MapDrawerSamplingLab.exe`.
+2. Check the calibration and timer status. If calibration is missing or the rectangle no longer matches the drawable minimap, select **Calibrate…**, focus Dota and drag across the drawable area. **Validate timer** runs a timing check without sending input.
+3. Check the private-lobby confirmation, focus Dota and press **Ctrl+Alt+F9** once. **Run All Experiments** can also arm the run before switching to Dota. Keep Dota focused and leave the mouse alone. Progress identifies the current experiment and shows an ETA. **Esc**, **F10**, or **Cancel** stops or disarms the run; loss of game focus also interrupts an active run. Keep default settings for a first run; other settings are in **Advanced Mode…**.
+4. At completion choose **Latest Report** for `SUMMARY.md` or **Open Results Folder** to find all evidence, including `FINDINGS.json`. Keep the session directory or ZIP, not just the summary: trial images and input traces let another reader check a reported effect. Review captures and metadata before sharing.
+5. Optional: choose **Import Replay…** and select a `.dem` from the same lobby session if one exists. Replay evidence supplements the automatic visual report; no replay, manual screenshot, or Python installation is needed to run the default study.
 
-## Quick-Start Protocol (Recommended Initial Batch)
+## Duration and saved evidence
 
-Use a **private empty lobby or Demo Hero** — never public matchmaking.
+The default suite schedules 138 trials in 42 groups. For a 200 × 200 px minimap, the schedule is about 6 minutes before screenshot processing, packaging, or optional adaptive zigzag follow-up trials. This is an offline estimate, not a measured live completion time; use the ETA shown during the run.
 
-1. Launch Dota 2 (private lobby) and `MapDrawerSamplingLab.exe`.
-2. Click **Validate QPC Timer** first (offline, sends no input) to confirm OS timer jitter (typically P95 < 150 µs on Windows with `timeBeginPeriod(1)`).
-3. Click **Calibrate in Dota 2** (if not already auto-loaded read-only from `MapDrawer`'s `config.ini`), left-drag across the minimap, and verify pixel dimensions.
-4. Set **Experiment G Environment Metadata** (`Target FPS`, `Local Host` vs `Hosted Private Lobby`, `Transport`: `Local`/`Parsec`/`DeskIn`).
-5. Click **Quick-Start (~45s)** (or select an individual Experiment A–G + single-variable Sweep).
-6. Focus Dota 2 and press **`Ctrl + Alt + F9`** to run.
-   - **Focus Safety:** Stops immediately if Dota 2 loses focus.
-   - **Emergency Stop:** Press **`Esc`** or **`F10`** anytime to abort immediately and release `LMB` + `Ctrl`.
-7. **Evidence Collection Options:**
-   - **Visual Fallback (Recommended in single-player local demo/lobby):** Immediately after batch completion (within <2s to avoid fadeout), take a PNG screenshot (`Win+Shift+S` or Steam F12) and run:
-     ```bat
-     python replay_analysis\visual_compare.py render-ref --session <run_session.json> --out-dir report_out
-     python replay_analysis\visual_compare.py compare --session <run_session.json> --screenshot <shot.png> --capture-delay-s 1.5 --out-dir report_out
-     ```
-   - **SourceTV / Replay Path:** If testing in a SourceTV-recorded match or lobby replay (`.dem`), extract accepted server MapLine messages with:
-     ```bat
-     python replay_analysis\extract_mapline.py <match.dem> --out-dir report_out
-     ```
-8. Generate combined statistical & model comparison report:
-   ```bat
-   python replay_analysis\analyze_sampling_lab.py --events <run_events.csv> --session <run_session.json> --maplines report_out\<match>_maplines.json --visual report_out\visual_compare_report.json --out-dir report_out
-   ```
+By default, `sampling_lab_runs` beside `MapDrawerSamplingLab.exe` contains `SamplingLab_Results_<timestamp>.zip` and an unpacked session directory of the same name. Compare `baseline.png`, then `trial_<id>_pre.png` and `_post.png` with `_intended.svg` or `_intended.png`; `_overlay.png` shows the comparison when available. Use the `*_events.csv` and `*_session.json` files to check trial identity, order and timing. A partial session can also produce an archive: verify completion before quoting a result.
 
-## Experiment Matrix Reference
+## Reading the results
 
-| Experiment | Purpose | Isolated Variables |
+| Evidence | What it measures | What it cannot establish |
 |---|---|---|
-| **Exp A** | Constant Velocity Straight Lines | Orientation, direction, length, velocity (`100..1200 px/s`), event interval (`2..60 ms`) |
-| **Exp B** | Time vs Distance Filtering | Constant velocity + varying interval vs constant displacement + varying interval; duplicate coord flag |
-| **Exp C** | Zigzag Frequency Sweep | Triangular/sawtooth pitch, amplitude, vertex interval (`5..70 ms`), event interval, vertex dwell, random phase |
-| **Exp D** | Endpoint Registration | Immediate release, stationary dwell (`10..100 ms`), landing zone (`4..20 px`), retrace (`2..8 px`), matched duration, repeated identical coords |
-| **Exp E** | Stroke Init & Termination | Isolated sweeps of `CtrlDown`, `LMBDown`, `InitMove`, `FinalMove->LMBUp`, `LMBUp->CtrlUp`, `PenUpMove`, gap, held Ctrl |
-| **Exp F** | Sustained Drawing Behavior | Bounded sequence up to 48 strokes + rest pauses to distinguish throttling vs stroke fade |
-| **Exp G** | Environment Benchmark | FPS (`20, 30, 60, 120, 200`), local vs hosted lobby, ping, minimap px, window mode, Local vs Parsec/DeskIn |
+| Scheduled events and QPC trace | Intended event spacing and actual sender timing; compare timing error across trials | A successful send is not proof that Dota sampled, drew or broadcast the point. |
+| Before/after minimap crops | Visible path coverage, missing endpoints or peaks relative to the intended geometry | A line joins points: the number of lit pixels is not a count of accepted input events. Moving icons, old ink, fading, occlusion and miscalibration can change those pixels too. |
+| Replay MapLine messages | Recorded points and stroke starts grouped by player and replay tick | A replay tick timestamps a packet, not an individual input. Missing messages or an unrelated replay do not prove rejection. |
+
+Check the images and usable trial count before comparing conditions. A failed or contaminated capture is missing evidence, not zero coverage. Environment labels describe the session; they do not prove achieved frame rate or network latency. Repeat a suspected effect in the same calibration and environment before generalizing. See the [research notes](../../docs/sampling-research.md) for historical observations and open questions.
+
+## Experiment families
+
+A tests straight-line speed and event spacing; B contrasts time with distance by holding velocity or displacement constant; C tests zigzag peak retention; D compares endpoint dwell, landing and retrace; E varies stroke transitions; F studies sustained drawing; G records environment conditions. A controlled environment comparison needs separate runs at each condition: one run does not test multiple hosts or frame rates.

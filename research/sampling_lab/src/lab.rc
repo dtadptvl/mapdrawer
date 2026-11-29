@@ -1,0 +1,45 @@
+#include <windows.h>
+101 ICON "../../../assets/app_icon.ico"
+1 VERSIONINFO
+ FILEVERSION 0,2,0,0
+ PRODUCTVERSION 0,2,0,0
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+BEGIN
+ BLOCK "StringFileInfo"
+ BEGIN
+  BLOCK "040904B0"
+  BEGIN
+   VALUE "FileDescription", "MapDrawer Sampling Lab\0"
+   VALUE "FileVersion", "0.2.0\0"
+   VALUE "ProductName", "MapDrawer Sampling Lab\0"
+   VALUE "ProductVersion", "0.2.0\0"
+   VALUE "OriginalFilename", "MapDrawerSamplingLab.exe\0"
+  END
+ END
+ BLOCK "VarFileInfo"
+ BEGIN
+  VALUE "Translation", 0x409,1200
+ END
+END
+200 DIALOGEX 0,0,330,221
+STYLE WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | DS_SETFONT | DS_CENTER
+CAPTION "MapDrawer Sampling Lab 0.2.0"
+FONT 9,"Segoe UI"
+BEGIN
+ LTEXT "Private lobby research",-1,10,8,200,12
+ LTEXT "",201,10,25,215,23
+ PUSHBUTTON "Calibrate...",202,241,22,79,17
+ LTEXT "Timer: not yet validated",203,10,49,215,15
+ PUSHBUTTON "Validate timer",204,241,45,79,17
+ CONTROL "I am in a private Dota 2 lobby or local demo.",205,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,69,300,14
+ DEFPUSHBUTTON "Run All Experiments",206,10,90,110,20
+ PUSHBUTTON "Cancel",207,125,90,60,20
+ PUSHBUTTON "Advanced Mode...",208,241,90,79,20
+ LTEXT "Focus Dota 2 and press Ctrl+Alt+F9 to start. Esc or F10 stops a run.",-1,10,117,310,20
+ LTEXT "Idle",209,10,139,310,29
+ LTEXT "No research report yet.",213,10,169,310,16,SS_PATHELLIPSIS
+ PUSHBUTTON "Open Results Folder",210,10,192,100,19
+ PUSHBUTTON "Latest Report",211,115,192,86,19
+ PUSHBUTTON "Import Replay...",212,206,192,114,19
+END

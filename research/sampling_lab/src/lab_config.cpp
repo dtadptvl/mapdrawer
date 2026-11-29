@@ -8,6 +8,8 @@
 #include <shlobj.h>
 #include <windows.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cwchar>
 #include <filesystem>
@@ -43,7 +45,25 @@ double getDouble(const wchar_t* sec, const wchar_t* key, double defVal, const wc
     if (buf[0] == L'\0') return defVal;
     wchar_t* end = nullptr;
     double v = std::wcstod(buf, &end);
-    return (end != buf) ? v : defVal;
+    return end != buf && *end == L'\0' && std::isfinite(v) && std::abs(v) <= 10000.0 ? v : defVal;
+}
+
+md::CalibrationData readCalibration(const wchar_t* path) {
+    constexpr auto section = L"Calibration";
+    md::CalibrationData calib;
+    if (getInt(section, L"Valid", 0, path) != 1) return calib;
+    calib.side = getInt(section, L"Side", 0, path) == 1 ? md::MinimapSide::Right : md::MinimapSide::Left;
+    calib.marginHorizRatio = getDouble(section, L"MarginHorizRatio", -1.0, path);
+    calib.marginBottomRatio = getDouble(section, L"MarginBottomRatio", -1.0, path);
+    calib.widthRatio = getDouble(section, L"WidthRatio", 0.0, path);
+    calib.heightRatio = getDouble(section, L"HeightRatio", 0.0, path);
+    calib.refClientWidth = getInt(section, L"RefWidth", getInt(section, L"RefClientWidth", 0, path), path);
+    calib.refClientHeight = getInt(section, L"RefHeight", getInt(section, L"RefClientHeight", 0, path), path);
+    calib.valid = calib.marginHorizRatio >= 0.0 && calib.marginHorizRatio <= 10.0 &&
+        calib.marginBottomRatio >= 0.0 && calib.marginBottomRatio <= 1.0 &&
+        calib.widthRatio >= 0.05 && calib.widthRatio <= 0.85 &&
+        calib.heightRatio >= 0.05 && calib.heightRatio <= 0.85;
+    return calib;
 }
 
 std::wstring getStr(const wchar_t* sec, const wchar_t* key, const wchar_t* defVal, const wchar_t* path) {
@@ -79,11 +99,7 @@ LabAppSettings loadLabSettings() {
     LabAppSettings out;
     out.exp.outputDir = getDefaultOutputDir();
 
-    // Seed calibration from production MapDrawer config.ini READ-ONLY if available
-    const md::AppConfig prodCfg = md::loadConfig();
-    if (prodCfg.calib.valid) {
-        out.calib = prodCfg.calib;
-    }
+    out.calib = readCalibration(md::getConfigFilePath().c_str());
 
     const std::wstring path = getLabConfigFilePath();
     if (!fs::exists(path)) {
@@ -91,18 +107,14 @@ LabAppSettings loadLabSettings() {
     }
 
     const wchar_t* p = path.c_str();
-    if (getInt(L"Calibration", L"Valid", 0, p) != 0) {
-        out.calib.valid = true;
-        out.calib.side = (getInt(L"Calibration", L"Side", 0, p) == 1) ? md::MinimapSide::Right : md::MinimapSide::Left;
-        out.calib.marginHorizRatio = getDouble(L"Calibration", L"MarginHorizRatio", out.calib.marginHorizRatio, p);
-        out.calib.marginBottomRatio = getDouble(L"Calibration", L"MarginBottomRatio", out.calib.marginBottomRatio, p);
-        out.calib.widthRatio = getDouble(L"Calibration", L"WidthRatio", out.calib.widthRatio, p);
-        out.calib.heightRatio = getDouble(L"Calibration", L"HeightRatio", out.calib.heightRatio, p);
-        out.calib.refClientWidth = getInt(L"Calibration", L"RefClientWidth", out.calib.refClientWidth, p);
-        out.calib.refClientHeight = getInt(L"Calibration", L"RefClientHeight", out.calib.refClientHeight, p);
-    }
+    const auto labCalib = readCalibration(p);
+    if (labCalib.valid) out.calib = labCalib;
 
-    out.exp.experiment = static_cast<ExperimentId>(getInt(L"Experiment", L"ExperimentId", 0, p));
+    const int cfgVer = getInt(L"Experiment", L"ConfigVersion", 1, p);
+    out.advancedMode = (getInt(L"UI", L"AdvancedMode", 0, p) != 0);
+    const int autoSuite = static_cast<int>(ExperimentId::AutoResearchSuite);
+    const int selected = getInt(L"Experiment", L"ExperimentId", autoSuite, p);
+    if (cfgVer >= 2 && selected >= 0 && selected <= autoSuite) out.exp.experiment = static_cast<ExperimentId>(selected);
     out.exp.orientation = static_cast<Orientation>(getInt(L"Experiment", L"Orientation", 0, p));
     out.exp.reverseDirection = (getInt(L"Experiment", L"ReverseDirection", 0, p) != 0);
     out.exp.staggerLanesAcrossTrials = (getInt(L"Experiment", L"StaggerLanes", 1, p) != 0);
@@ -118,7 +130,7 @@ LabAppSettings loadLabSettings() {
     out.exp.zigzagAmplitudePx = getDouble(L"Experiment", L"ZigzagAmplitudePx", 36.0, p);
     out.exp.zigzagVertexIntervalMs = getDouble(L"Experiment", L"ZigzagVertexIntervalMs", 20.0, p);
     out.exp.vertexDwellMs = getDouble(L"Experiment", L"VertexDwellMs", 0.0, p);
-    out.exp.zigzagCycles = getInt(L"Experiment", L"ZigzagCycles", 4, p);
+    out.exp.zigzagCycles = std::clamp(getInt(L"Experiment", L"ZigzagCycles", 4, p), 1, 64);
     out.exp.endpointMode = static_cast<EndpointMode>(getInt(L"Experiment", L"EndpointMode", 1, p));
     out.exp.endpointDwellMs = getDouble(L"Experiment", L"EndpointDwellMs", 40.0, p);
     out.exp.landingZonePx = getDouble(L"Experiment", L"LandingZonePx", 12.0, p);
@@ -131,11 +143,11 @@ LabAppSettings loadLabSettings() {
     out.exp.penUpMoveDelayMs = getDouble(L"Experiment", L"PenUpMoveDelayMs", 45.0, p);
     out.exp.interStrokeGapMs = getDouble(L"Experiment", L"InterStrokeGapMs", 120.0, p);
     out.exp.holdCtrlThroughout = (getInt(L"Experiment", L"HoldCtrlThroughout", 0, p) != 0);
-    out.exp.parallelStrokeCount = getInt(L"Experiment", L"ParallelStrokeCount", 3, p);
-    out.exp.sustainedStrokeCount = getInt(L"Experiment", L"SustainedStrokeCount", 12, p);
+    out.exp.parallelStrokeCount = std::clamp(getInt(L"Experiment", L"ParallelStrokeCount", 3, p), 1, 64);
+    out.exp.sustainedStrokeCount = std::clamp(getInt(L"Experiment", L"SustainedStrokeCount", 12, p), 1, 200);
     out.exp.sustainedRestMs = getDouble(L"Experiment", L"SustainedRestMs", 250.0, p);
-    out.exp.repetitions = getInt(L"Experiment", L"Repetitions", 5, p);
-    out.exp.interTrialPauseMs = getInt(L"Experiment", L"InterTrialPauseMs", 450, p);
+    out.exp.repetitions = std::clamp(getInt(L"Experiment", L"Repetitions", 5, p), 1, 100);
+    out.exp.interTrialPauseMs = std::clamp(getInt(L"Experiment", L"InterTrialPauseMs", 450, p), 0, 60000);
     out.exp.randomizeOrder = (getInt(L"Experiment", L"RandomizeOrder", 1, p) != 0);
     out.exp.randomizePhaseOffset = (getInt(L"Experiment", L"RandomizePhaseOffset", 1, p) != 0);
     out.exp.maxPhaseOffsetMs = getDouble(L"Experiment", L"MaxPhaseOffsetMs", 16.67, p);
@@ -174,6 +186,8 @@ bool saveLabSettings(const LabAppSettings& settings) {
     writeInt(L"Calibration", L"RefClientWidth", settings.calib.refClientWidth, p);
     writeInt(L"Calibration", L"RefClientHeight", settings.calib.refClientHeight, p);
 
+    writeInt(L"UI", L"AdvancedMode", settings.advancedMode ? 1 : 0, p);
+    writeInt(L"Experiment", L"ConfigVersion", 2, p);
     writeInt(L"Experiment", L"ExperimentId", static_cast<int>(settings.exp.experiment), p);
     writeInt(L"Experiment", L"Orientation", static_cast<int>(settings.exp.orientation), p);
     writeInt(L"Experiment", L"ReverseDirection", settings.exp.reverseDirection ? 1 : 0, p);

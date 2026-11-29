@@ -415,14 +415,19 @@ void buildZigzagStroke(ScheduleBuilder& sb,
 
 void buildParallelTransitionsBatch(ScheduleBuilder& sb,
                                    const md::ScreenRect& safe,
-                                   const ExperimentConfig& cfg) {
+                                   const ExperimentConfig& cfg,
+                                   int laneIndex = 0,
+                                   int totalLanes = 1) {
     const int count = clampInt(cfg.parallelStrokeCount, 2, 8);
     const double spacing = std::max(8.0, cfg.parallelStrokeSpacingPx);
     const double span = static_cast<double>(count - 1) * spacing;
-    const double cx = 0.5 * (safe.left + safe.right);
-    const double cy = 0.5 * (safe.top + safe.bottom);
     const bool horiz = (cfg.orientation != Orientation::Vertical);
     const double len = clampDouble(cfg.strokeLengthPx, 24.0, (horiz ? safe.width() : safe.height()) * 0.85);
+    const double bandShift = laneOffsetScalar(
+        laneIndex, totalLanes,
+        std::max(0.0, ((horiz ? safe.height() : safe.width()) - span) * 0.34));
+    const double cx = 0.5 * (safe.left + safe.right) + (horiz ? 0.0 : bandShift);
+    const double cy = 0.5 * (safe.top + safe.bottom) + (horiz ? bandShift : 0.0);
 
     for (int i = 0; i < count; ++i) {
         const double offset = -0.5 * span + static_cast<double>(i) * spacing;
@@ -613,7 +618,7 @@ TrialSpec buildTrialSpec(const ExperimentConfig& cfg,
             break;
         }
         case ExperimentId::E_StrokeTransitions:
-            buildParallelTransitionsBatch(sb, safe, cfg);
+            buildParallelTransitionsBatch(sb, safe, cfg, effLane, std::min(2, effTotalLanes));
             break;
         case ExperimentId::F_SustainedDrawing:
             buildSustainedDrawingTrial(sb, safe, cfg);
@@ -621,6 +626,7 @@ TrialSpec buildTrialSpec(const ExperimentConfig& cfg,
         case ExperimentId::G_EnvironmentBenchmark:
         case ExperimentId::QuickStartMatrix:
         case ExperimentId::FullEmpiricalMatrix:
+        case ExperimentId::AutoResearchSuite:
             buildEnvironmentBenchmarkTrial(sb, safe, cfg);
             break;
     }
@@ -638,6 +644,210 @@ std::vector<TrialSpec> buildExperimentBatch(const ExperimentConfig& cfg,
     auto nextPhase = [&]() -> double {
         return cfg.randomizePhaseOffset ? phaseDist(rng) : 0.0;
     };
+
+    if (cfg.experiment == ExperimentId::AutoResearchSuite) {
+        const int baseReps = (cfg.repetitions == 1) ? 1 : std::max(2, std::min(4, cfg.repetitions));
+        int tid = 0;
+        int clearGrp = 0;
+
+        struct Entry {
+            ExperimentConfig sub;
+            std::string expId;
+            std::string label;
+            std::string sweepName;
+            double sweepVal;
+        };
+
+        auto emitGroupClass = [&](std::vector<Entry> items, int lanesPerBlock) {
+            std::vector<std::string> conditions;
+            std::vector<int> counts;
+            for (const auto& item : items) {
+                const auto key = item.expId + ":" + item.label;
+                if (std::find(conditions.begin(), conditions.end(), key) == conditions.end()) conditions.push_back(key);
+            }
+            counts.resize(conditions.size());
+            if (cfg.randomizeOrder && items.size() > 1) {
+                std::shuffle(items.begin(), items.end(), rng);
+            }
+            for (size_t i = 0; i < items.size(); ++i) {
+                const int lane = static_cast<int>(i) % std::max(1, lanesPerBlock);
+                if (i > 0 && lane == 0) {
+                    ++clearGrp;
+                }
+                const auto key = items[i].expId + ":" + items[i].label;
+                const auto ci = static_cast<size_t>(std::find(conditions.begin(), conditions.end(), key) - conditions.begin());
+                TrialSpec t = buildTrialSpec(items[i].sub, targetRect, items[i].expId, tid++,
+                                             static_cast<int>(ci), counts[ci]++, lane, lanesPerBlock, nextPhase(),
+                                             items[i].label, items[i].sweepName, items[i].sweepVal);
+                t.clearGroupId = clearGrp;
+                t.captureScreenshot = true;
+                trials.push_back(std::move(t));
+            }
+            ++clearGrp;
+        };
+
+        // 1. Exp A + Straight Exp B (5 spatially separated horizontal lanes per fade block)
+        {
+            std::vector<Entry> straightItems;
+            for (double v : {200.0, 450.0, 830.0, 1100.0}) {
+                for (int r = 0; r < baseReps; ++r) {
+                    ExperimentConfig c = cfg;
+                    c.experiment = ExperimentId::A_ConstantVelocity;
+                    c.spacingMode = ScheduleSpacingMode::VelocityAndInterval;
+                    c.velocityPxPerSec = v;
+                    c.eventIntervalMs = 10.0;
+                    c.reverseDirection = (r % 2 == 1);
+                    c.staggerLanesAcrossTrials = true;
+                    straightItems.push_back({c, "EXP_A_CONST_VEL", "v=" + fmtVal(v) + "px/s_iv=" + fmtVal(c.eventIntervalMs) + "ms", "velocity_px_s", v});
+                }
+            }
+            for (double iv : {4.0, 16.67, 40.0}) {
+                for (int r = 0; r < baseReps; ++r) {
+                    ExperimentConfig cv = cfg;
+                    cv.experiment = ExperimentId::B_TimeVsDistance;
+                    cv.expBMode = ExpBSubMode::ConstantVelocityVaryInterval;
+                    cv.velocityPxPerSec = 450.0;
+                    cv.eventIntervalMs = iv;
+                    cv.staggerLanesAcrossTrials = true;
+                    straightItems.push_back({cv, "EXP_B_TIME_VS_DIST", "const_vel_450_iv=" + fmtVal(iv) + "ms", "event_interval_ms", iv});
+
+                    ExperimentConfig cd = cfg;
+                    cd.experiment = ExperimentId::B_TimeVsDistance;
+                    cd.expBMode = ExpBSubMode::ConstantDisplacementVaryInterval;
+                    cd.eventDisplacementPx = 3.0;
+                    cd.eventIntervalMs = iv;
+                    cd.staggerLanesAcrossTrials = true;
+                    straightItems.push_back({cd, "EXP_B_TIME_VS_DIST", "const_disp_3px_iv=" + fmtVal(iv) + "ms", "event_interval_ms", iv});
+                }
+            }
+            emitGroupClass(std::move(straightItems), 5);
+        }
+
+        // 2. Exp B Zigzag Time-vs-Distance decoupling + Exp C Zigzag Frequency Sweep (3 bands/block)
+        {
+            std::vector<Entry> zigItems;
+            // Time-vs-distance corner probes (constant displacement pitch 10px vs 22px across fast/slow intervals)
+            for (double sp : {10.0, 22.0}) {
+                for (double iv : {6.0, 25.0}) {
+                    for (int r = 0; r < baseReps; ++r) {
+                        ExperimentConfig c = cfg;
+                        c.experiment = ExperimentId::C_ZigzagSweep;
+                        c.zigzagShape = ZigzagWaveShape::Triangular;
+                        c.zigzagSpacingPx = sp;
+                        c.zigzagAmplitudePx = 30.0;
+                        c.zigzagCycles = 4;
+                        c.zigzagVertexIntervalMs = iv;
+                        c.eventIntervalMs = 3.0;
+                        c.staggerLanesAcrossTrials = true;
+                        zigItems.push_back({c, "EXP_B_ZIG_PROBE", "spc=" + fmtVal(sp) + "px_vtx=" + fmtVal(iv) + "ms", "zigzag_spacing_px", sp});
+                    }
+                }
+            }
+            // Full Exp C Nyquist frequency sweep
+            for (double viv : {6.0, 10.0, 14.0, 18.0, 25.0, 35.0, 50.0, 70.0}) {
+                for (int r = 0; r < baseReps; ++r) {
+                    ExperimentConfig c = cfg;
+                    c.experiment = ExperimentId::C_ZigzagSweep;
+                    c.zigzagShape = ZigzagWaveShape::Triangular;
+                    c.zigzagSpacingPx = 15.0;
+                    c.zigzagAmplitudePx = 32.0;
+                    c.zigzagCycles = 4;
+                    c.zigzagVertexIntervalMs = viv;
+                    c.eventIntervalMs = 3.0;
+                    c.reverseDirection = (r % 2 == 1);
+                    c.staggerLanesAcrossTrials = true;
+                    zigItems.push_back({c, "EXP_C_ZIGZAG", "vtx_iv=" + fmtVal(viv) + "ms", "zigzag_vertex_interval_ms", viv});
+                }
+            }
+            emitGroupClass(std::move(zigItems), 3);
+        }
+
+        // 3. Exp D Endpoint Registration (forward + reverse balanced, 5 lanes/block)
+        {
+            std::vector<Entry> endItems;
+            const int endReps = std::max(baseReps, (cfg.repetitions == 1) ? 1 : 4);
+            struct EndDef { EndpointMode m; double dwell; double land; double retrace; const char* lbl; double val; };
+            const EndDef defs[] = {
+                {EndpointMode::ImmediateRelease, 0.0, 0.0, 0.0, "immediate_0ms", 0.0},
+                {EndpointMode::StationaryDwell, 20.0, 0.0, 0.0, "dwell_20ms", 20.0},
+                {EndpointMode::StationaryDwell, 40.0, 0.0, 0.0, "dwell_40ms", 40.0},
+                {EndpointMode::StationaryDwell, 80.0, 0.0, 0.0, "dwell_80ms", 80.0},
+                {EndpointMode::LandingZone, 0.0, 12.0, 0.0, "landing_12px", 12.0},
+                {EndpointMode::RetraceMatchedDuration, 40.0, 0.0, 4.0, "retrace_4px_matched_40ms", 4.0},
+                {EndpointMode::RepeatedIdenticalCoords, 40.0, 0.0, 0.0, "repeat_coords_40ms", 1.0}
+            };
+            for (const auto& d : defs) {
+                for (int r = 0; r < endReps; ++r) {
+                    ExperimentConfig c = cfg;
+                    c.experiment = ExperimentId::D_EndpointReg;
+                    c.velocityPxPerSec = 450.0;
+                    c.eventIntervalMs = 10.0;
+                    c.endpointMode = d.m;
+                    c.endpointDwellMs = d.dwell;
+                    c.landingZonePx = d.land;
+                    c.retraceDistPx = d.retrace;
+                    c.reverseDirection = (r % 2 == 1);
+                    c.staggerLanesAcrossTrials = true;
+                    endItems.push_back({c, "EXP_D_ENDPOINT", d.lbl, "endpoint_mode_param", d.val});
+                }
+            }
+            emitGroupClass(std::move(endItems), 5);
+        }
+
+        // 4. Exp E Stroke Initialization & Isolation (2 non-overlapping parallel 2-stroke pairs per block)
+        {
+            std::vector<Entry> transItems;
+            struct TrDef { double ctrlDown; double lmbDown; double penUp; bool holdCtrl; const char* lbl; double val; };
+            const TrDef defs[] = {
+                {8.0, 4.0, 4.0, false, "tight_4ms_ctrl_sep", 4.0},
+                {16.0, 12.0, 12.0, false, "med_12ms_ctrl_sep", 12.0},
+                {35.0, 30.0, 35.0, false, "safe_35ms_ctrl_sep", 35.0},
+                {8.0, 8.0, 8.0, true, "tight_8ms_ctrl_held", 8.0},
+                {35.0, 35.0, 35.0, true, "safe_35ms_ctrl_held", 35.0}
+            };
+            for (const auto& d : defs) {
+                for (int r = 0; r < baseReps; ++r) {
+                    ExperimentConfig c = cfg;
+                    c.experiment = ExperimentId::E_StrokeTransitions;
+                    c.parallelStrokeCount = 2;
+                    c.parallelStrokeSpacingPx = 18.0;
+                    c.ctrlDownSettleMs = d.ctrlDown;
+                    c.lmbDownSettleMs = d.lmbDown;
+                    c.initialMoveDelayMs = d.lmbDown;
+                    c.finalMoveToLmbUpMs = 30.0;
+                    c.penUpMoveDelayMs = d.penUp;
+                    c.interStrokeGapMs = d.penUp * 2.0;
+                    c.holdCtrlThroughout = d.holdCtrl;
+                    c.staggerLanesAcrossTrials = true;
+                    transItems.push_back({c, "EXP_E_TRANSITIONS", d.lbl, "pen_up_move_delay_ms", d.val});
+                }
+            }
+            emitGroupClass(std::move(transItems), 2);
+        }
+
+        // 5. Exp F Sustained Drawing Behavior (each gets its own clean full minimap block)
+        {
+            for (int seqIdx = 0; seqIdx < 2; ++seqIdx) {
+                ExperimentConfig c = cfg;
+                c.experiment = ExperimentId::F_SustainedDrawing;
+                c.sustainedStrokeCount = (seqIdx == 0) ? 14 : 22;
+                c.sustainedRestMs = (seqIdx == 0) ? 250.0 : 0.0;
+                c.velocityPxPerSec = 550.0;
+                c.eventIntervalMs = 8.0;
+                TrialSpec t = buildTrialSpec(c, targetRect, "EXP_F_SUSTAINED", tid++, seqIdx, 0, 0, 1,
+                                             nextPhase(), seqIdx == 0 ? "sustained_14_with_rest" : "sustained_22_continuous",
+                                             "sustained_stroke_count", static_cast<double>(c.sustainedStrokeCount));
+                t.clearGroupId = clearGrp++;
+                t.captureScreenshot = true;
+                trials.push_back(std::move(t));
+            }
+        }
+
+        for (size_t i = 0; i < trials.size(); ++i) {
+            trials[i].batchOrderIndex = static_cast<int>(i);
+        }
+        return trials;
+    }
 
     if (cfg.experiment == ExperimentId::QuickStartMatrix || cfg.experiment == ExperimentId::FullEmpiricalMatrix) {
         const bool full = (cfg.experiment == ExperimentId::FullEmpiricalMatrix);
@@ -756,6 +966,45 @@ std::vector<TrialSpec> buildExperimentBatch(const ExperimentConfig& cfg,
         trials[i].batchOrderIndex = static_cast<int>(i);
     }
     return trials;
+}
+
+std::vector<TrialSpec> buildAdaptiveExpCRefinementTrials(const ExperimentConfig& baseCfg,
+                                                         const md::ScreenRect& targetRect,
+                                                         double lowerMs,
+                                                         double upperMs,
+                                                         int startTrialId,
+                                                         int clearGroupId,
+                                                         int reps) {
+    std::vector<TrialSpec> out;
+    const double mid = 0.5 * (lowerMs + upperMs);
+    const double lo = std::max(3.0, lowerMs + 0.25 * (upperMs - lowerMs));
+    const double hi = std::max(lo + 1.0, upperMs - 0.25 * (upperMs - lowerMs));
+    std::vector<double> probes = {lo, mid, hi};
+    const int nReps = std::max(1, reps);
+    int tid = startTrialId;
+    int grp = clearGroupId;
+    for (int r = 0; r < nReps; ++r) {
+        for (size_t pi = 0; pi < probes.size(); ++pi) {
+            ExperimentConfig c = baseCfg;
+            c.experiment = ExperimentId::C_ZigzagSweep;
+            c.zigzagShape = ZigzagWaveShape::Triangular;
+            c.zigzagSpacingPx = 15.0;
+            c.zigzagAmplitudePx = 32.0;
+            c.zigzagCycles = 4;
+            c.zigzagVertexIntervalMs = probes[pi];
+            c.eventIntervalMs = 3.0;
+            c.staggerLanesAcrossTrials = true;
+            TrialSpec spec = buildTrialSpec(
+                c, targetRect, "EXP_C_ZIGZAG_REFINE", tid++, static_cast<int>(pi), r,
+                static_cast<int>(pi), 3, 2.5 * static_cast<double>(r),
+                "refine_vtx=" + fmtVal(probes[pi]) + "ms", "zigzag_vertex_interval_ms", probes[pi]);
+            spec.clearGroupId = grp;
+            spec.captureScreenshot = true;
+            out.push_back(std::move(spec));
+        }
+        ++grp;
+    }
+    return out;
 }
 
 } // namespace lab

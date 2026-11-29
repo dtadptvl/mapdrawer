@@ -1,4 +1,6 @@
 #include "lab_app.hpp"
+#include "lab_pipeline.hpp"
+#include "lab_report.hpp"
 
 #include "config.hpp"
 #include "dota_window.hpp"
@@ -30,7 +32,10 @@ constexpr wchar_t kCalibClassName[] = L"MapDrawerSamplingLabCalibOverlay";
 
 constexpr UINT WM_APP_PROGRESS = WM_APP + 101;
 constexpr UINT WM_APP_DONE = WM_APP + 102;
-constexpr UINT WM_APP_TRIGGER_HOTKEY = WM_APP + 103;
+constexpr int kStartHotkey = 510;
+constexpr UINT kDashboardTimer = 511;
+enum DashboardId { CalibStatus = 201, Calibrate, TimerStatus, Validate, ConfirmLobby,
+                   RunAll, Cancel, Advanced, RunStatus, Results, LatestReport, ImportReplay, ReportStatus };
 constexpr UINT WM_APP_CANCEL_HOTKEY = WM_APP + 104;
 constexpr UINT WM_APP_CALIB_DONE = WM_APP + 105;
 
@@ -134,7 +139,7 @@ double readEditDouble(HWND parent, int id, double fallback) {
     if (buf[0] == L'\0') return fallback;
     wchar_t* end = nullptr;
     double v = std::wcstod(buf, &end);
-    return (end != buf) ? v : fallback;
+    return (end != buf && *end == L'\0' && std::isfinite(v) && std::abs(v) <= 1e6) ? v : fallback;
 }
 
 int readEditInt(HWND parent, int id, int fallback) {
@@ -210,6 +215,7 @@ LabApplication::~LabApplication() {
     if (m_worker.joinable()) {
         m_worker.join();
     }
+    if (m_focusHook) UnhookWinEvent(m_focusHook);
     if (m_keyHook) UnhookWindowsHookEx(m_keyHook);
     if (m_mouseHook) UnhookWindowsHookEx(m_mouseHook);
     if (m_calibOverlay) DestroyWindow(m_calibOverlay);
@@ -250,7 +256,7 @@ int LabApplication::run(HINSTANCE hInstance) {
     m_hwnd = CreateWindowExW(
         0,
         kMainClassName,
-        L"MapDrawer Sampling Lab (Research Utility v0.1.0)",
+         L"MapDrawer Sampling Lab 0.2.0 - Advanced Mode",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
         CW_USEDEFAULT, CW_USEDEFAULT,
         1040, 790,
@@ -267,11 +273,23 @@ int LabApplication::run(HINSTANCE hInstance) {
     m_keyHook = SetWindowsHookExW(WH_KEYBOARD_LL, &LabApplication::lowLevelKeyProc, hInstance, 0);
     m_mouseHook = SetWindowsHookExW(WH_MOUSE_LL, &LabApplication::lowLevelMouseProc, hInstance, 0);
 
-    ShowWindow(m_hwnd, SW_SHOW);
-    UpdateWindow(m_hwnd);
+    m_dashboard = CreateDialogParamW(hInstance, MAKEINTRESOURCEW(200), nullptr, dashboardProc, 0);
+    if (!m_dashboard) return 1;
+    m_focusHook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, foregroundChanged, 0, 0, WINEVENT_OUTOFCONTEXT);
+    if (!m_focusHook || !m_keyHook || !m_mouseHook) {
+        SetDlgItemTextW(m_dashboard, RunStatus, L"Windows input/focus monitoring unavailable. Live runs disabled.");
+    }
+    SetTimer(m_dashboard, kDashboardTimer, 250, nullptr);
+    ShowWindow(m_dashboard, SW_SHOW);
+    refreshControls();
+    updateCalibrationStatusLabel();
+    refreshReport();
+    SendMessageW(m_dashboard, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(LoadIconW(hInstance, MAKEINTRESOURCEW(101))));
 
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (IsWindowVisible(m_dashboard) && IsDialogMessageW(m_dashboard, &msg)) continue;
+        if (IsWindowVisible(m_hwnd) && IsDialogMessageW(m_hwnd, &msg)) continue;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
@@ -283,32 +301,11 @@ LRESULT CALLBACK LabApplication::lowLevelKeyProc(int nCode, WPARAM wParam, LPARA
         const auto* kb = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam);
         auto& app = LabApplication::instance();
         if (md::shouldProcessKeyboardHookEvent(*kb)) {
-            const bool isDown = (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN);
-            const bool isUp = (wParam == WM_KEYUP || wParam == WM_SYSKEYUP);
-            if (isDown || isUp) {
-                app.m_modTracker.onHookKeyEvent(kb->vkCode, isDown);
-            }
-            if (isDown) {
-                if (app.m_calibrating.load(std::memory_order_acquire) && kb->vkCode == VK_ESCAPE) {
-                    app.finishCalibration(false);
-                    return 1;
-                }
-                if (app.m_running.load(std::memory_order_acquire) &&
-                    (kb->vkCode == VK_ESCAPE || kb->vkCode == VK_F10)) {
+            if (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN) {
+                if ((kb->vkCode == VK_ESCAPE || kb->vkCode == VK_F10) &&
+                    (app.m_calibrating || app.m_live || app.m_armUntil)) {
                     app.m_cancelFlag.store(true, std::memory_order_release);
-                    emergencyReleaseInputs();
-                    if (app.m_hwnd) {
-                        PostMessageW(app.m_hwnd, WM_APP_CANCEL_HOTKEY, 0, 0);
-                    }
-                    return 1;
-                }
-                if (kb->vkCode == VK_F9 &&
-                    app.m_modTracker.ctrlDown() &&
-                    app.m_modTracker.altDown() &&
-                    !app.m_running.load(std::memory_order_acquire)) {
-                    if (app.m_hwnd) {
-                        PostMessageW(app.m_hwnd, WM_APP_TRIGGER_HOTKEY, 0, 0);
-                    }
+                    PostMessageW(app.m_hwnd, WM_APP_CANCEL_HOTKEY, 0, 0);
                     return 1;
                 }
             }
@@ -321,8 +318,8 @@ LRESULT CALLBACK LabApplication::lowLevelMouseProc(int nCode, WPARAM wParam, LPA
     if (nCode == HC_ACTION && lParam) {
         const auto* ms = reinterpret_cast<const MSLLHOOKSTRUCT*>(lParam);
         auto& app = LabApplication::instance();
-        if (app.m_calibrating.load(std::memory_order_acquire) &&
-            md::shouldProcessMouseHookEvent(*ms)) {
+        if (app.m_calibrating.load(std::memory_order_acquire) && !app.m_cancelFlag.load() &&
+            GetForegroundWindow() == app.m_target && md::shouldProcessMouseHookEvent(*ms)) {
             if (wParam == WM_LBUTTONDOWN) {
                 app.m_calibDragging = true;
                 app.m_calibStart = ms->pt;
@@ -562,7 +559,7 @@ void LabApplication::createControls(HWND hwnd) {
     makeBtn(24, 704, 120, 28, L"Validate QPC Timer", IDC_BTN_VALIDATE_QPC);
     makeBtn(150, 704, 130, 28, L"Quick-Start (~45s)", IDC_BTN_QUICK_START);
     makeBtn(286, 704, 110, 28, L"Dry-Run Logs", IDC_BTN_DRY_RUN);
-    makeBtn(402, 704, 120, 28, L"Start (Dota Focus)", IDC_BTN_RUN_LIVE);
+    makeBtn(402, 704, 120, 28, L"Back", IDC_BTN_RUN_LIVE);
     makeBtn(528, 704, 102, 28, L"Cancel / Stop", IDC_BTN_CANCEL);
     EnableWindow(GetDlgItem(hwnd, IDC_BTN_CANCEL), FALSE);
 
@@ -733,6 +730,10 @@ void LabApplication::updateCalibrationStatusLabel() {
         ss << L"Not calibrated! Run 'Calibrate in Dota 2' (or use synthetic 240x240 for Dry-Run).";
     }
     SetDlgItemTextW(m_hwnd, IDC_LBL_CALIB_STATUS, ss.str().c_str());
+    const auto text = m_settings.calib.valid
+        ? L"Minimap calibration: saved (" + std::to_wstring(m_settings.calib.refClientHeight) + L" px reference height)"
+        : L"Minimap calibration: required";
+    SetDlgItemTextW(m_dashboard, CalibStatus, text.c_str());
 }
 
 void LabApplication::updatePreview() {
@@ -887,6 +888,12 @@ void LabApplication::renderCalibrationOverlay() {
     bmi.bmiHeader.biCompression = BI_RGB;
     void* bits = nullptr;
     HBITMAP dib = CreateDIBSection(screenDc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!screenDc || !memDc || !dib) {
+        if (dib) DeleteObject(dib);
+        if (memDc) DeleteDC(memDc);
+        if (screenDc) ReleaseDC(nullptr, screenDc);
+        return;
+    }
     HGDIOBJ oldBmp = SelectObject(memDc, dib);
 
     {
@@ -943,11 +950,20 @@ void LabApplication::onCalibrateClicked() {
         return;
     }
 
-    SetForegroundWindow(dota);
+    if (!m_calibOverlay || !m_mouseHook || !m_keyHook || !m_focusHook ||
+        (!SetForegroundWindow(dota) && GetForegroundWindow() != dota) || GetForegroundWindow() != dota) {
+        SetDlgItemTextW(m_dashboard, RunStatus, L"Could not focus Dota 2 for calibration.");
+        return;
+    }
+    m_target = dota;
+    m_cancelFlag.store(false);
+    SetDlgItemTextW(m_dashboard, RunStatus, L"Drag the minimap bounds in Dota 2. Esc cancels.");
     m_calibDragging = false;
     m_calibrating.store(true, std::memory_order_release);
+    checkFocus(dota);
     ShowWindow(m_calibOverlay, SW_SHOWNA);
     renderCalibrationOverlay();
+    refreshControls();
     appendLog(L"[Calibration] Drag a box over the Dota 2 minimap (ESC cancels).");
 }
 
@@ -968,12 +984,20 @@ void LabApplication::finishCalibration(bool accept) {
         std::max(m_calibStart.y, m_calibCur.y)
     };
     md::CalibrationData newCal = md::createCalibrationFromSelection(sel, m_calibClientBounds);
-    if (!newCal.valid) {
-        appendLog(L"[Calibration] Selection too small; ignored.");
+    if (!newCal.valid || sel.left < m_calibClientBounds.left || sel.top < m_calibClientBounds.top ||
+        sel.right > m_calibClientBounds.right || sel.bottom > m_calibClientBounds.bottom) {
+        SetDlgItemTextW(m_dashboard, RunStatus, L"Invalid minimap selection. Drag within the Dota 2 client.");
+        refreshControls();
         return;
     }
+    const auto oldCal = m_settings.calib;
     m_settings.calib = newCal;
-    saveLabSettings(m_settings);
+    if (!saveLabSettings(m_settings)) {
+        m_settings.calib = oldCal;
+        SetDlgItemTextW(m_dashboard, RunStatus, L"Could not save minimap calibration.");
+        refreshControls();
+        return;
+    }
     if (m_hwnd) {
         PostMessageW(m_hwnd, WM_APP_CALIB_DONE, 0, 0);
     }
@@ -989,6 +1013,8 @@ void LabApplication::onValidateSchedulerClicked() {
        << L" us | P95=" << fmtDoubleW(m_lastSchedCheck.p95AbsErrorUs, 1)
        << L" us | Max=" << fmtDoubleW(m_lastSchedCheck.maxAbsErrorUs, 1) << L" us";
     appendLog(ss.str());
+    const auto status = L"Timer: p95 error " + fmtDoubleW(m_lastSchedCheck.p95AbsErrorUs, 1) + L" us";
+    SetDlgItemTextW(m_dashboard, TimerStatus, status.c_str());
 }
 
 void LabApplication::onQuickStartClicked() {
@@ -1005,7 +1031,9 @@ void LabApplication::onQuickStartClicked() {
 }
 
 void LabApplication::onRunBatch(bool dryRun, bool triggeredFromHotkey) {
-    if (m_running.load()) return;
+    if (m_running || m_calibrating || m_closePending) return;
+    if (!dryRun && (!triggeredFromHotkey || !getChecked(m_dashboard, ConfirmLobby) ||
+                    !m_focusHook || !m_keyHook || !m_hotkey)) return;
     readSettingsFromUi();
     saveLabSettings(m_settings);
 
@@ -1013,8 +1041,8 @@ void LabApplication::onRunBatch(bool dryRun, bool triggeredFromHotkey) {
     md::ScreenRect dotaClient{0, 0, 1920, 1080};
 
     if (!dryRun) {
-        HWND dota = md::findDotaMainWindow();
-        if (!dota || !md::isDotaForeground()) {
+        HWND dota = nullptr;
+        if (!md::isDotaForeground(&dota)) {
             appendLog(triggeredFromHotkey
                 ? L"[Hotkey Ignored] Focus Dota 2 before pressing Ctrl+Alt+F9."
                 : L"[Blocked] Dota 2 must have foreground focus to start live OS input! Focus Dota 2 and press Ctrl+Alt+F9.");
@@ -1025,17 +1053,21 @@ void LabApplication::onRunBatch(bool dryRun, bool triggeredFromHotkey) {
             }
             return;
         }
+        m_target = dota;
         dotaClient = md::getWindowClientScreenRect(dota);
         if (!dotaClient.isValid(64)) {
             appendLog(L"[Error] Failed reading Dota 2 client rect.");
             return;
         }
         if (!m_settings.calib.valid) {
+            SetDlgItemTextW(m_dashboard, RunStatus, L"Calibrate the minimap before starting.");
             appendLog(L"[Blocked] Minimap not calibrated yet! Click 'Calibrate in Dota 2' first.");
             return;
         }
         targetRect = md::resolveCalibratedRect(m_settings.calib, dotaClient);
-        if (!targetRect.isValid(48)) {
+        if (!targetRect.isValid(48) || targetRect.left < dotaClient.left || targetRect.top < dotaClient.top ||
+            targetRect.right > dotaClient.right || targetRect.bottom > dotaClient.bottom) {
+            SetDlgItemTextW(m_dashboard, RunStatus, L"The minimap calibration no longer fits the Dota 2 client. Recalibrate.");
             appendLog(L"[Error] Resolved minimap rect is invalid/too small.");
             return;
         }
@@ -1045,8 +1077,10 @@ void LabApplication::onRunBatch(bool dryRun, bool triggeredFromHotkey) {
         targetRect = {100, 700, 100 + w, 700 + h};
     }
 
-    const std::vector<TrialSpec> trials = buildExperimentBatch(m_settings.exp, targetRect);
-    if (trials.empty()) {
+    auto config = m_settings.exp;
+    if (!dryRun) config.experiment = ExperimentId::AutoResearchSuite;
+    const auto trials = dryRun ? buildExperimentBatch(config, targetRect) : std::vector<TrialSpec>{};
+    if (dryRun && trials.empty()) {
         appendLog(L"[Error] Batch has 0 trials.");
         return;
     }
@@ -1060,7 +1094,7 @@ void LabApplication::onRunBatch(bool dryRun, bool triggeredFromHotkey) {
     meta.environment.minimapHeightPx = targetRect.height();
     meta.environment.displayWidthPx = dotaClient.width();
     meta.environment.displayHeightPx = dotaClient.height();
-    meta.baseConfig = m_settings.exp;
+    meta.baseConfig = config;
     meta.schedulerCheck = m_lastSchedCheck;
 
     const std::wstring outDir = m_settings.exp.outputDir;
@@ -1071,6 +1105,15 @@ void LabApplication::onRunBatch(bool dryRun, bool triggeredFromHotkey) {
     }
     m_cancelFlag.store(false, std::memory_order_release);
     m_running.store(true, std::memory_order_release);
+    m_live = !dryRun;
+    m_armUntil = 0;
+    m_lostFocus = false;
+    if (m_hotkey) {
+        UnregisterHotKey(m_hwnd, kStartHotkey);
+        m_hotkey = false;
+    }
+    SetDlgItemTextW(m_dashboard, RunStatus, dryRun ? L"Running offline dry run..." : L"Starting research session...\r\nValidating timer and capturing baseline.");
+    refreshControls();
 
     EnableWindow(GetDlgItem(m_hwnd, IDC_BTN_RUN_LIVE), FALSE);
     EnableWindow(GetDlgItem(m_hwnd, IDC_BTN_DRY_RUN), FALSE);
@@ -1081,29 +1124,38 @@ void LabApplication::onRunBatch(bool dryRun, bool triggeredFromHotkey) {
         ? L"[Run] Starting instant Dry-Run log verification (no OS input)..."
         : L"[Run] Starting live Dota 2 batch (press ESC or F10 anytime to abort & release inputs)...");
 
-    m_worker = std::thread([this, trials, meta, outDir, requireFocus, dryRun, triggeredFromHotkey]() {
+    m_worker = std::thread([this, trials, meta, outDir, requireFocus, dryRun, triggeredFromHotkey, target = m_target]() {
+        bool ready = dryRun;
+        const auto progress = [this](const BatchRunProgress& p) {
+            {
+                std::lock_guard<std::mutex> lk(m_stateMutex);
+                m_latestProgress = p;
+            }
+            PostMessageW(m_hwnd, WM_APP_PROGRESS, 0, 0);
+        };
         if (!dryRun && triggeredFromHotkey) {
             // Ensure physical trigger hotkey/modifiers (Alt/F9/Ctrl) are released before SendInput begins.
             for (int w = 0; w < 60 && !m_cancelFlag.load(std::memory_order_acquire); ++w) {
                 const bool altDown = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
                 const bool f9Down = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
                 const bool ctrlDown = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-                if (!altDown && !f9Down && !ctrlDown) break;
+                if (GetForegroundWindow() != target) break;
+                if (!altDown && !f9Down && !ctrlDown && !(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) {
+                    ready = true;
+                    break;
+                }
                 Sleep(10);
             }
         }
         LabSessionLogger logger;
-        BatchExecutionSummary sum = executeExperimentBatch(
-            trials, meta, outDir, m_cancelFlag, requireFocus, dryRun, logger,
-            [this](const BatchRunProgress& p) {
-                {
-                    std::lock_guard<std::mutex> lk(m_stateMutex);
-                    m_latestProgress = p;
-                }
-                if (m_hwnd) {
-                    PostMessageW(m_hwnd, WM_APP_PROGRESS, 0, 0);
-                }
-            });
+        BatchExecutionSummary sum;
+        if (!ready || m_cancelFlag.load() || (!dryRun && GetForegroundWindow() != target)) {
+            sum.message = "Start cancelled: keep Dota focused and release the hotkey and mouse button.";
+        } else if (dryRun) {
+            sum = executeExperimentBatch(trials, meta, outDir, m_cancelFlag, requireFocus, true, logger, progress);
+        } else {
+            sum = runResearchSession(meta, outDir, true, m_cancelFlag, logger, progress);
+        }
         {
             std::lock_guard<std::mutex> lk(m_stateMutex);
             m_lastSummary = std::move(sum);
@@ -1115,9 +1167,65 @@ void LabApplication::onRunBatch(bool dryRun, bool triggeredFromHotkey) {
 }
 
 void LabApplication::onCancelClicked() {
+    stop();
+}
+
+void LabApplication::stop() {
     m_cancelFlag.store(true, std::memory_order_release);
-    emergencyReleaseInputs();
-    appendLog(L"[Stop] Cancellation requested and emergency input release issued.");
+    m_armUntil = 0;
+    if (m_calibrating) finishCalibration(false);
+    if (m_live || !m_running) setChecked(m_dashboard, ConfirmLobby, false);
+    if (!m_importing) {
+        SetDlgItemTextW(m_dashboard, RunStatus, m_running ? L"Stopping..." : L"Cancelled.");
+    }
+    refreshControls();
+}
+
+void LabApplication::close() {
+    stop();
+    if (m_running) {
+        m_closePending = true;
+        refreshControls();
+        return;
+    }
+    readSettingsFromUi();
+    saveLabSettings(m_settings);
+    if (m_dashboard) DestroyWindow(m_dashboard);
+    DestroyWindow(m_hwnd);
+}
+
+void CALLBACK LabApplication::foregroundChanged(HWINEVENTHOOK, DWORD, HWND hwnd, LONG, LONG, DWORD, DWORD) {
+    instance().checkFocus(hwnd);
+}
+
+void LabApplication::checkFocus(HWND hwnd) {
+    if (!m_dashboard) return;
+    const bool leftTarget = (m_live || m_calibrating) && hwnd != m_target;
+    if (leftTarget && !m_cancelFlag.exchange(true)) {
+        m_lostFocus = m_live;
+        stop();
+        SetDlgItemTextW(m_dashboard, RunStatus, L"Dota 2 lost focus. Stopping.");
+    }
+    const bool wanted = !m_running && !m_calibrating && !m_closePending &&
+                        m_focusHook && m_keyHook && getChecked(m_dashboard, ConfirmLobby) && md::isDotaForeground();
+    if (wanted && !m_hotkey) {
+        m_hotkey = RegisterHotKey(m_hwnd, kStartHotkey, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_F9) != FALSE;
+        if (!m_hotkey) SetDlgItemTextW(m_dashboard, RunStatus, L"Ctrl+Alt+F9 is unavailable (another app may own it).");
+    } else if (!wanted && m_hotkey) {
+        UnregisterHotKey(m_hwnd, kStartHotkey);
+        m_hotkey = false;
+    }
+}
+
+void LabApplication::refreshControls() {
+    if (!m_dashboard) return;
+    const bool idle = !m_running && !m_calibrating && !m_closePending;
+    for (int id : {Calibrate, Validate, ConfirmLobby, RunAll, Advanced, Results})
+        EnableWindow(GetDlgItem(m_dashboard, id), idle);
+    EnableWindow(GetDlgItem(m_dashboard, Cancel), (m_running && !m_cancelFlag && !m_importing) || m_calibrating || m_armUntil);
+    for (int id : {LatestReport, ImportReplay})
+        EnableWindow(GetDlgItem(m_dashboard, id), idle && !m_reportDir.empty());
+    EnableWindow(m_hwnd, idle);
 }
 
 void LabApplication::onBrowseOutputDir() {
@@ -1141,7 +1249,11 @@ void LabApplication::onOpenOutputDir() {
     readSettingsFromUi();
     std::error_code ec;
     fs::create_directories(m_settings.exp.outputDir, ec);
-    ShellExecuteW(m_hwnd, L"explore", m_settings.exp.outputDir.c_str(), nullptr, nullptr, SW_SHOWDEFAULT);
+    const HWND owner = IsWindowVisible(m_hwnd) ? m_hwnd : m_dashboard;
+    if (ec || reinterpret_cast<INT_PTR>(ShellExecuteW(owner, L"open", m_settings.exp.outputDir.c_str(), nullptr, nullptr, SW_SHOWDEFAULT)) <= 32) {
+        SetDlgItemTextW(m_dashboard, RunStatus, L"Could not open the results folder.");
+        appendLog(L"[Error] Could not open the results folder.");
+    }
 }
 
 void LabApplication::handleProgressMessage(const BatchRunProgress& p) {
@@ -1149,6 +1261,14 @@ void LabApplication::handleProgressMessage(const BatchRunProgress& p) {
     ss << L"Running trial " << (p.completedTrials + 1) << L" / " << p.totalTrials
        << L"\r\n" << utf8ToWide(p.currentLabel);
     SetDlgItemTextW(m_hwnd, IDC_LBL_SUMMARY, ss.str().c_str());
+    if (!m_cancelFlag) {
+        ss << L" | ETA: ";
+        if (p.estimatedRemainingSeconds > 0)
+            ss << L"~" << fmtDoubleW(std::ceil(p.estimatedRemainingSeconds), 0) << L" s";
+        else
+            ss << L"estimating";
+        SetDlgItemTextW(m_dashboard, RunStatus, ss.str().c_str());
+    }
 }
 
 void LabApplication::handleCompletionMessage() {
@@ -1168,6 +1288,24 @@ void LabApplication::handleCompletionMessage() {
         sum = m_lastSummary;
     }
 
+    m_live = false;
+    m_importing = false;
+    if (sum.schedulerCheck.qpcFrequencyHz > 0) {
+        m_lastSchedCheck = sum.schedulerCheck;
+        const auto timer = L"Timer: p95 error " + fmtDoubleW(sum.schedulerCheck.p95AbsErrorUs, 1) + L" us";
+        SetDlgItemTextW(m_dashboard, TimerStatus, timer.c_str());
+    }
+    std::wstring status = m_lostFocus && !sum.finishedAll ? L"Stopped: Dota 2 lost focus." : utf8ToWide(sum.message);
+    if (sum.completedTrials) status += L"\r\nTrials completed: " + std::to_wstring(sum.completedTrials);
+    if (sum.abortedFocusLost) setChecked(m_dashboard, ConfirmLobby, false);
+    SetDlgItemTextW(m_dashboard, RunStatus, status.c_str());
+    refreshReport();
+    refreshControls();
+    if (m_closePending) {
+        close();
+        return;
+    }
+    checkFocus(GetForegroundWindow());
     appendLog(L"[Done] " + utf8ToWide(sum.message));
     appendLog(L"  Completed trials: " + std::to_wstring(sum.completedTrials) +
               L", Failed/Aborted: " + std::to_wstring(sum.failedTrials) +
@@ -1179,6 +1317,141 @@ void LabApplication::handleCompletionMessage() {
         appendLog(L"  JSON: " + sum.jsonPath);
     }
     updatePreview();
+}
+
+void LabApplication::refreshReport() {
+    m_reportDir.clear();
+    m_zip.clear();
+    std::error_code ec;
+    fs::file_time_type newest = fs::file_time_type::min();
+    for (fs::directory_iterator it(m_settings.exp.outputDir, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code itemError;
+        const auto name = it->path().filename().wstring();
+        if ((name.rfind(L"SamplingLab_Results_", 0) != 0 && name.rfind(L"research_", 0) != 0) ||
+            !it->is_directory(itemError)) continue;
+        const auto report = it->path() / L"SUMMARY.md";
+        const auto time = fs::last_write_time(report, itemError);
+        if (!itemError && time >= newest) {
+            newest = time;
+            m_reportDir = it->path().wstring();
+            m_zip = m_reportDir + L".zip";
+        }
+    }
+    const auto text = m_reportDir.empty() ? L"No research report yet."
+        : L"Latest: " + fs::path(m_reportDir).filename().wstring() + L" / SUMMARY.md";
+    SetDlgItemTextW(m_dashboard, ReportStatus, text.c_str());
+    refreshControls();
+}
+
+void LabApplication::importReplay() {
+    if (m_running || m_calibrating || m_reportDir.empty()) return;
+    std::wstring path(32768, L'\0');
+    OPENFILENAMEW dialog{};
+    dialog.lStructSize = sizeof(dialog);
+    dialog.hwndOwner = m_dashboard;
+    dialog.lpstrFilter = L"Dota 2 replays (*.dem)\0*.dem\0";
+    dialog.lpstrFile = path.data();
+    dialog.nMaxFile = static_cast<DWORD>(path.size());
+    dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (!GetOpenFileNameW(&dialog)) {
+        if (CommDlgExtendedError()) SetDlgItemTextW(m_dashboard, RunStatus, L"Could not open the replay picker.");
+        return;
+    }
+    path.resize(std::wcslen(path.c_str()));
+    m_running = true;
+    m_importing = true;
+    m_lostFocus = false;
+    m_armUntil = 0;
+    refreshControls();
+    SetDlgItemTextW(m_dashboard, RunStatus, L"Importing replay into latest research session...");
+    m_worker = std::thread([this, path, dir = m_reportDir, zip = m_zip] {
+        BatchExecutionSummary sum;
+        std::string error;
+        try {
+            if (importResearchReplay(dir, path, error)) {
+                if (packageResearchSession(dir, zip, error)) {
+                    sum.message = "Replay imported; report and archive updated.";
+                    sum.zipPath = zip;
+                } else {
+                    sum.message = "Replay imported, but archive not updated: " + error;
+                }
+            } else {
+                sum.message = "Replay import failed: " + error;
+            }
+        } catch (const std::exception& e) {
+            sum.message = e.what();
+        }
+        {
+            std::lock_guard<std::mutex> lock(m_stateMutex);
+            m_lastSummary = std::move(sum);
+        }
+        PostMessageW(m_hwnd, WM_APP_DONE, 0, 0);
+    });
+}
+
+INT_PTR CALLBACK LabApplication::dashboardProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM) {
+    auto& app = instance();
+    switch (message) {
+    case WM_TIMER:
+        if (wParam != kDashboardTimer) return FALSE;
+        if (app.m_armUntil && GetTickCount64() >= app.m_armUntil) app.stop();
+        if (app.m_calibrating || app.m_live) app.checkFocus(GetForegroundWindow());
+        return TRUE;
+    case WM_CLOSE:
+        app.close();
+        return TRUE;
+    case WM_COMMAND:
+        if (HIWORD(wParam) != BN_CLICKED && LOWORD(wParam) != IDCANCEL) return FALSE;
+        switch (LOWORD(wParam)) {
+        case Calibrate: app.onCalibrateClicked(); break;
+        case Validate: app.onValidateSchedulerClicked(); break;
+        case ConfirmLobby:
+            app.m_armUntil = 0;
+            app.checkFocus(GetForegroundWindow());
+            app.refreshControls();
+            SetDlgItemTextW(hwnd, RunStatus, getChecked(hwnd, ConfirmLobby)
+                ? L"Ready. Focus Dota 2 and press Ctrl+Alt+F9." : L"Private-lobby confirmation cleared.");
+            break;
+        case RunAll:
+            if (app.m_running || app.m_calibrating) return TRUE;
+            if (!getChecked(hwnd, ConfirmLobby)) {
+                SetDlgItemTextW(hwnd, RunStatus, L"Confirm that you are in a private lobby or local demo.");
+                SetFocus(GetDlgItem(hwnd, ConfirmLobby));
+                break;
+            }
+            if (!app.m_settings.calib.valid || !app.m_focusHook || !app.m_keyHook) {
+                SetDlgItemTextW(hwnd, RunStatus, L"Minimap calibration and Windows input monitoring are required.");
+                break;
+            }
+            app.m_armUntil = GetTickCount64() + 30000;
+            app.refreshControls();
+            SetDlgItemTextW(hwnd, RunStatus, L"Focus Dota 2 and press Ctrl+Alt+F9. Nothing runs until the hotkey.");
+            break;
+        case Cancel:
+        case IDCANCEL:
+            if (app.m_running || app.m_calibrating || app.m_armUntil) app.stop();
+            else if (LOWORD(wParam) == IDCANCEL) app.close();
+            break;
+        case Advanced:
+            ShowWindow(hwnd, SW_HIDE);
+            ShowWindow(app.m_hwnd, SW_SHOW);
+            SetForegroundWindow(app.m_hwnd);
+            break;
+        case Results: app.onOpenOutputDir(); break;
+        case LatestReport: {
+            if (app.m_reportDir.empty()) break;
+            const auto path = (fs::path(app.m_reportDir) / L"SUMMARY.md").wstring();
+            const auto args = L"\"" + path + L"\"";
+            if (reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd, L"open", L"notepad.exe", args.c_str(), nullptr, SW_SHOWNORMAL)) <= 32)
+                SetDlgItemTextW(hwnd, RunStatus, L"Could not open SUMMARY.md.");
+            break;
+        }
+        case ImportReplay: app.importReplay(); break;
+        default: return FALSE;
+        }
+        return TRUE;
+    }
+    return FALSE;
 }
 
 LRESULT CALLBACK LabApplication::mainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -1240,7 +1513,7 @@ LRESULT CALLBACK LabApplication::mainWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                 case IDC_BTN_VALIDATE_QPC: app.onValidateSchedulerClicked(); return 0;
                 case IDC_BTN_QUICK_START: app.onQuickStartClicked(); return 0;
                 case IDC_BTN_DRY_RUN: app.onRunBatch(true, false); return 0;
-                case IDC_BTN_RUN_LIVE: app.onRunBatch(false, false); return 0;
+                case IDC_BTN_RUN_LIVE: SendMessageW(hwnd, WM_CLOSE, 0, 0); return 0;
                 case IDC_BTN_CANCEL: app.onCancelClicked(); return 0;
                 case IDC_BTN_BROWSE_OUT: app.onBrowseOutputDir(); return 0;
                 case IDC_BTN_OPEN_OUT: app.onOpenOutputDir(); return 0;
@@ -1259,21 +1532,24 @@ LRESULT CALLBACK LabApplication::mainWndProc(HWND hwnd, UINT msg, WPARAM wParam,
         case WM_APP_DONE:
             app.handleCompletionMessage();
             return 0;
-        case WM_APP_TRIGGER_HOTKEY:
-            app.onRunBatch(false, true);
+        case WM_HOTKEY:
+            if (wParam == kStartHotkey) app.onRunBatch(false, true);
             return 0;
         case WM_APP_CANCEL_HOTKEY:
-            app.appendLog(L"[Emergency Stop] Hotkey pressed; inputs released.");
+            app.stop();
             return 0;
         case WM_APP_CALIB_DONE:
             app.updatePreview();
+            app.refreshControls();
+            SetDlgItemTextW(app.m_dashboard, RunStatus, L"Minimap calibration saved.");
             app.appendLog(L"[Calibration] Saved successfully to sampling_lab_config.ini.");
             return 0;
         case WM_CLOSE:
-            app.m_cancelFlag.store(true);
             app.readSettingsFromUi();
             saveLabSettings(app.m_settings);
-            DestroyWindow(hwnd);
+            ShowWindow(hwnd, SW_HIDE);
+            ShowWindow(app.m_dashboard, SW_SHOW);
+            app.refreshReport();
             return 0;
         case WM_DESTROY:
             PostQuitMessage(0);

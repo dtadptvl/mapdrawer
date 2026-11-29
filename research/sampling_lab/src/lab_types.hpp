@@ -16,7 +16,8 @@ enum class ExperimentId {
     F_SustainedDrawing = 5,
     G_EnvironmentBenchmark = 6,
     QuickStartMatrix = 7,
-    FullEmpiricalMatrix = 8
+    FullEmpiricalMatrix = 8,
+    AutoResearchSuite = 9
 };
 
 enum class Orientation {
@@ -108,7 +109,7 @@ struct EnvironmentMetadata {
 };
 
 struct ExperimentConfig {
-    ExperimentId experiment = ExperimentId::A_ConstantVelocity;
+    ExperimentId experiment = ExperimentId::AutoResearchSuite;
     Orientation orientation = Orientation::Horizontal;
     bool reverseDirection = false;
     bool staggerLanesAcrossTrials = true;
@@ -232,6 +233,8 @@ struct TrialSpec {
     std::vector<IntendedVertex> intendedVertices;
     std::vector<ScheduledEvent> events;
     double totalScheduledDurationMs = 0.0;
+    int clearGroupId = 0; // Trials with identical clearGroupId use spatially disjoint lanes before fade wait
+    bool captureScreenshot = true;
 };
 
 struct LoggedEventRow {

@@ -238,9 +238,10 @@ class SamplingLabPythonTests(unittest.TestCase):
             self.assertIn("Evidence Classification Matrix", md)
 
     def test_real_local_replay_smoke_if_present(self) -> None:
-        real_dem = Path(r"E:\SteamLibrary\steamapps\common\dota 2 beta\game\dota\replays\9108447355.dem")
-        if not real_dem.exists():
-            self.skipTest("Optional local replay 9108447355.dem not present.")
+        fixture = os.environ.get("SAMPLING_LAB_REPLAY_9108447355")
+        if not fixture:
+            self.skipTest("Optional replay fixture not requested.")
+        real_dem = Path(fixture)
         ext = extract_mapline.extract_maplines(str(real_dem))
         self.assertEqual(ext["total_mapline_messages"], 89)
 
