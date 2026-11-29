@@ -788,7 +788,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
     // 1. Verify safe 1.0.14 Reference default, historical controls (1.0.9, 1.0.14, 1.0.18),
     // and 1.0.19 High-Speed Fidelity profiles.
     const md::TimingConfig defCfg;
-    CHECK(defCfg.version == 20);
+    CHECK(defCfg.version == 21);
     CHECK(defCfg.profile == md::TimingProfile::Reference1014);
     CHECK(defCfg.executionMode == md::ExecutionMode::ScheduleQpc);
     CHECK(defCfg.glyphSet == md::GlyphSet::Reference1014);
@@ -882,6 +882,24 @@ void testAdaptiveVelocityAndTimingProfiles() {
     CHECK(std::abs(fid1020RetraceProf.endRetracePx - 4.0) < 1e-6);
     CHECK(!fid1020RetraceProf.endRetraceIndependentOnly);
 
+    const md::TimingConfig fid1021Prof = md::makeTimingPreset(md::TimingProfile::Fidelity1021);
+    CHECK(fid1021Prof.executionMode == md::ExecutionMode::ScheduleQpc);
+    CHECK(fid1021Prof.interpolationMode == 7);
+    CHECK(fid1021Prof.glyphSet == md::GlyphSet::Targeted1019);
+    CHECK(std::abs(fid1021Prof.cruiseStepPx - 5.1) < 1e-6);
+    CHECK(fid1021Prof.moveStepMs == 6);
+    CHECK(std::abs(fid1021Prof.cornerCosThreshold - 0.48) < 1e-6);
+    CHECK(std::abs(fid1021Prof.minPrecisionSegPx - 20.0) < 1e-6);
+    CHECK(std::abs(fid1021Prof.shortApproachStepPx - 3.2) < 1e-6);
+    CHECK(fid1021Prof.bevelPauseMs == 17);
+    CHECK(fid1021Prof.cornerPauseMs == 26);
+    CHECK(fid1021Prof.endDwellMs == 30);
+    CHECK(fid1021Prof.endRetracePreDwellMs == 14);
+    CHECK(fid1021Prof.endRetracePostDwellMs == 8);
+    CHECK(std::abs(fid1021Prof.endRetraceMinSegPx - 14.0) < 1e-6);
+    CHECK(fid1021Prof.releaseGapMs + fid1021Prof.postReleaseSettleMs >= 49);
+    CHECK(fid1021Prof.prePressSettleMs + fid1021Prof.ctrlSettleMs >= 37);
+
     // 2. Verify velocity envelope behavior, straight-segment speed metrics, and 1.0.19 short-segment precision.
     {
         md::DrawingPlan longPlan;
@@ -893,7 +911,8 @@ void testAdaptiveVelocityAndTimingProfiles() {
 
         for (const auto& prof : {defCfg, leg109Prof, qualProf, fast400Prof, vel830Prof,
                                  vel830Step8Prof, vel830SafeProf, fid1019Prof, fid1019EnvProf,
-                                 fid1020Prof, fid1020LandProf, fid1020DwellProf, fid1020RetraceProf}) {
+                                 fid1020Prof, fid1020LandProf, fid1020DwellProf, fid1020RetraceProf,
+                                 fid1021Prof}) {
             const auto est = md::estimateExecution(longPlan, prof);
             const auto ins = md::collectDrawingInputsForTest(longPlan, prof, POINT{10, 10}, false);
             CHECK(est.inputEvents == ins.size());
@@ -1023,7 +1042,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
         WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"Balanced1016", cfgPath.c_str());
         md::AppConfig recovered = md::loadConfig();
         CHECK(recovered.calib.valid);
-        CHECK(recovered.timing.version == 20);
+        CHECK(recovered.timing.version == 21);
         CHECK(recovered.timing.profile == md::TimingProfile::Reference1014);
         CHECK(recovered.timing.interpolationMode == 2);
 
@@ -1081,16 +1100,28 @@ void testAdaptiveVelocityAndTimingProfiles() {
         CHECK(stay19.timing.profile == md::TimingProfile::Fidelity1019);
         CHECK(stay19.timing.interpolationMode == 5);
 
-        // Explicit 1.0.20 profile selection in INI.
+        // Explicit 1.0.20 / 1.0.21 profile selection & friendly aliases in INI.
         for (auto pair : {std::pair<const wchar_t*, md::TimingProfile>{L"Fidelity1020", md::TimingProfile::Fidelity1020},
+                          {L"Balanced", md::TimingProfile::Fidelity1020},
                           {L"Fidelity1020Land", md::TimingProfile::Fidelity1020Land},
                           {L"Fidelity1020Dwell", md::TimingProfile::Fidelity1020Dwell},
-                          {L"Fidelity1020Retrace", md::TimingProfile::Fidelity1020Retrace}}) {
+                          {L"Fidelity1020Retrace", md::TimingProfile::Fidelity1020Retrace},
+                          {L"Fast", md::TimingProfile::Fidelity1020Retrace},
+                          {L"HighQuality", md::TimingProfile::Reference1014},
+                          {L"Fidelity1021", md::TimingProfile::Fidelity1021}}) {
+            WritePrivateProfileStringW(L"Timing", L"Version", L"21", cfgPath.c_str());
+            WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"", cfgPath.c_str());
             WritePrivateProfileStringW(L"Timing", L"Profile", pair.first, cfgPath.c_str());
-            md::AppConfig loaded20 = md::loadConfig();
-            CHECK(loaded20.timing.profile == pair.second);
-            CHECK(loaded20.timing.interpolationMode == 6);
+            md::AppConfig loaded21 = md::loadConfig();
+            CHECK(loaded21.timing.profile == pair.second);
         }
+
+        // Fresh install (no config.ini) must default cleanly to Balanced (Fidelity1020, accepted 1.0.20 Combined).
+        DeleteFileW(cfgPath.c_str());
+        md::AppConfig freshCfg = md::loadConfig();
+        CHECK(freshCfg.timing.profile == md::TimingProfile::Fidelity1020);
+        CHECK(freshCfg.timing.interpolationMode == 6);
+        CHECK(freshCfg.timing.glyphSet == md::GlyphSet::Targeted1019);
 
         if (hadBackup) {
             HANDLE h = CreateFileW(cfgPath.c_str(), GENERIC_WRITE, 0, nullptr,
@@ -1154,6 +1185,7 @@ void testEndpointFidelityDiagnostics() {
     const auto pDwell = md::makeTimingPreset(md::TimingProfile::Fidelity1020Dwell);
     const auto pRetrace = md::makeTimingPreset(md::TimingProfile::Fidelity1020Retrace);
     const auto p20 = md::makeTimingPreset(md::TimingProfile::Fidelity1020);
+    const auto p21 = md::makeTimingPreset(md::TimingProfile::Fidelity1021);
 
     const int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
     const int vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
@@ -1262,52 +1294,67 @@ void testEndpointFidelityDiagnostics() {
         verifyStrokeEndpointsAndRetrace(diagPlan, pDwell, false);
         verifyStrokeEndpointsAndRetrace(diagPlan, pRetrace, len >= 18.0);
         verifyStrokeEndpointsAndRetrace(diagPlan, p20, len >= 18.0);
+        verifyStrokeEndpointsAndRetrace(diagPlan, p21, len >= 14.0);
 
         const auto estShortCheck = md::estimateExecution(diagPlan, p20);
+        const auto estShortCheck21 = md::estimateExecution(diagPlan, p21);
         if (len <= 12.0) {
             CHECK(estShortCheck.cruiseInkPx == 0.0); // never force 12px short strokes into high-speed cruise
+            CHECK(estShortCheck21.cruiseInkPx == 0.0);
         } else if (len >= 54.0) {
             CHECK(estShortCheck.expectedStraightPxPerSec >= 810.0 && estShortCheck.expectedStraightPxPerSec <= 900.0);
+            CHECK(estShortCheck21.expectedStraightPxPerSec >= 810.0 && estShortCheck21.expectedStraightPxPerSec <= 900.0);
         }
     }
 
-    // Verify selective retrace in Fidelity1020 leaves continuous strokes ('C', 'D', 'G', 'O', 'B') untraced
+    // Verify selective retrace in Fidelity1020 & Fidelity1021 leaves continuous strokes ('C', 'D', 'G', 'O', 'B') untraced
     // while cleanly protecting independent stems ('I', 'H', 'K', 'T').
     verifyStrokeEndpointsAndRetrace(md::planDrawing(L"CDGOBL", diagRect, p20.glyphSet), p20, false);
     verifyStrokeEndpointsAndRetrace(md::planDrawing(L"IHKT", diagRect, p20.glyphSet), p20, true);
+    verifyStrokeEndpointsAndRetrace(md::planDrawing(L"CDGOBL", diagRect, p21.glyphSet), p21, false);
+    verifyStrokeEndpointsAndRetrace(md::planDrawing(L"IHKTAEF", diagRect, p21.glyphSet), p21, true);
 
-    // 2. Full 14-phrase 1.0.20 Regression Matrix vs Fidelity1019 (217x218 px, 1080p).
-    const wchar_t* reg14[] = {
-        L"IIII", L"HHHH", L"KKKK", L"TTTT", L"LLLL", L"CCCC", L"OOOO",
-        L"AAAA", L"BBBB", L"BUY BKB", L"I HAVE A BIG DICK", L"DO U GET IT?",
-        L"UNDERSTAND", L"STOP FEEDING MID"
+    // Localized 1.0.21 improvement check:
+    // Upper/lower 'B' bevel segments (13.6..15.0 px) previously slipped past the 13.5px threshold in BBBB/BUY BKB.
+    // Mode 7 (minPrecisionSegPx=20.0) must keep ALL 'B' bevels in full precision so cruiseInkPx drops compared with Mode 6.
+    {
+        const auto planBBBB = md::planDrawing(L"BBBB", diagRect, p21.glyphSet);
+        const auto estB20 = md::estimateExecution(planBBBB, p20);
+        const auto estB21 = md::estimateExecution(planBBBB, p21);
+        CHECK(estB21.cruiseInkPx < estB20.cruiseInkPx);
+        CHECK(estB21.moveDurationMs > estB20.moveDurationMs);
+    }
+
+    // 2. Full 18-phrase 1.0.21 Consolidation Matrix vs Balanced (Fidelity1020) on 217x218 px, 1080p.
+    const wchar_t* reg18[] = {
+        L"IIII", L"HHHH", L"KKKK", L"TTTT", L"LLLL", L"AAAA",
+        L"BBBB", L"DDDD", L"OOOO", L"RRRR", L"SSSS", L"GGGG",
+        L"FEEDER", L"BUY BKB", L"UNDERSTAND", L"STOP FEEDING MID",
+        L"DO U GET IT?", L"I HAVE A BIG DICK"
     };
-    std::printf("\n=== 1.0.20 Endpoint Fidelity Matrix vs Fidelity1019 (217x218 px, 1080p) ===\n");
-    std::printf("Input              | Ref1014 | Fid1019      | LandOnly(+%%)  | Dwell42(+%%)   | Retrace4(+%%)  | Fid1020 (+%%, M+D+T, Str px/s)\n");
-    for (const wchar_t* s : reg14) {
-        md::DrawingPlan plan19 = md::planDrawing(s, diagRect, p19.glyphSet);
-        auto eRef = md::estimateExecution(md::planDrawing(s, diagRect, pRef.glyphSet), pRef);
-        auto e19 = md::estimateExecution(plan19, p19);
-        auto eLand = md::estimateExecution(plan19, pLand);
-        auto eDwell = md::estimateExecution(plan19, pDwell);
-        auto eRetr = md::estimateExecution(plan19, pRetrace);
-        auto e20 = md::estimateExecution(plan19, p20);
+    std::printf("\n=== 1.0.21 Consolidation Matrix vs Balanced (Fidelity1020, 217x218 px 1080p) ===\n");
+    std::printf("Input              | HighQual | Fast(Retr) | Balanced(Fid20, Str) | Exp1021 (+%% vs Bal, M+D+T, ev, Str px/s)\n");
+    for (const wchar_t* s : reg18) {
+        md::DrawingPlan plan20 = md::planDrawing(s, diagRect, p20.glyphSet);
+        auto eHQ = md::estimateExecution(md::planDrawing(s, diagRect, pRef.glyphSet), pRef);
+        auto eFast = md::estimateExecution(plan20, pRetrace);
+        auto eBal = md::estimateExecution(plan20, p20);
+        auto e21 = md::estimateExecution(plan20, p21);
 
-        CHECK(e20.durationMs < eRef.durationMs);
-        CHECK(e20.expectedStraightPxPerSec >= 800.0);
-        CHECK(eLand.expectedStraightPxPerSec >= 800.0);
+        CHECK(e21.durationMs < eHQ.durationMs);
+        CHECK(eBal.expectedStraightPxPerSec >= 800.0);
+        CHECK(e21.expectedStraightPxPerSec >= 800.0);
 
-        auto pctOf19 = [&](double ms) { return (ms - e19.durationMs) * 100.0 / e19.durationMs; };
-        std::printf("%-18ls | %5.2fs | %5.2fs(%3zu) | %4.2fs(+%4.1f%%) | %4.2fs(+%4.1f%%) | %4.2fs(+%4.1f%%) | %4.2fs (+%4.1f%%, %4.2f+%4.2f+%4.2f, %3.0f)\n",
+        const double pctVsBal = (e21.durationMs - eBal.durationMs) * 100.0 / eBal.durationMs;
+        std::printf("%-18ls | %6.2fs | %6.2fs    | %5.2fs (%3.0f px/s)    | %5.2fs (%+5.1f%%, %4.2f+%4.2f+%4.2f, %3zu, %3.0f)\n",
                     s,
-                    eRef.durationMs / 1000.0,
-                    e19.durationMs / 1000.0, e19.inputEvents,
-                    eLand.durationMs / 1000.0, pctOf19(eLand.durationMs),
-                    eDwell.durationMs / 1000.0, pctOf19(eDwell.durationMs),
-                    eRetr.durationMs / 1000.0, pctOf19(eRetr.durationMs),
-                    e20.durationMs / 1000.0, pctOf19(e20.durationMs),
-                    e20.moveDurationMs / 1000.0, e20.dwellDurationMs / 1000.0, e20.transitionDurationMs / 1000.0,
-                    e20.expectedStraightPxPerSec);
+                    eHQ.durationMs / 1000.0,
+                    eFast.durationMs / 1000.0,
+                    eBal.durationMs / 1000.0, eBal.expectedStraightPxPerSec,
+                    e21.durationMs / 1000.0, pctVsBal,
+                    e21.moveDurationMs / 1000.0, e21.dwellDurationMs / 1000.0, e21.transitionDurationMs / 1000.0,
+                    e21.inputEvents,
+                    e21.expectedStraightPxPerSec);
     }
 }
 

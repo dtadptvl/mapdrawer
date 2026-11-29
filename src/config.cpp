@@ -64,7 +64,7 @@ TimingConfig readNumericTimingFields(const std::wstring& path, TimingConfig base
                                                static_cast<int>(base.executionMode), path), 0, 1) == 1)
                              ? ExecutionMode::Legacy109Gtc
                              : ExecutionMode::ScheduleQpc;
-    base.interpolationMode = std::clamp(getIniInt(L"Timing", L"InterpolationMode", base.interpolationMode, path), 0, 6);
+    base.interpolationMode = std::clamp(getIniInt(L"Timing", L"InterpolationMode", base.interpolationMode, path), 0, 7);
     base.glyphSet = (std::clamp(getIniInt(L"Timing", L"GlyphSet", static_cast<int>(base.glyphSet), path), 0, 1) == 1)
                         ? GlyphSet::Targeted1019
                         : GlyphSet::Reference1014;
@@ -87,6 +87,10 @@ TimingConfig readNumericTimingFields(const std::wstring& path, TimingConfig base
     base.endpointStepPx = std::clamp(getIniDouble(L"Timing", L"EndpointStepPx", base.endpointStepPx, path), 1.0, 20.0);
     base.endpointStepMs = std::clamp(getIniInt(L"Timing", L"EndpointStepMs", base.endpointStepMs, path), 1, 50);
     base.precisionZonePx = std::clamp(getIniDouble(L"Timing", L"PrecisionZonePx", base.precisionZonePx, path), 2.0, 30.0);
+    base.cornerCosThreshold = std::clamp(getIniDouble(L"Timing", L"CornerCosThreshold", base.cornerCosThreshold, path), -0.5, 0.7);
+    base.minPrecisionSegPx = std::clamp(getIniDouble(L"Timing", L"MinPrecisionSegPx", base.minPrecisionSegPx, path), 0.0, 40.0);
+    base.shortApproachStepPx = std::clamp(getIniDouble(L"Timing", L"ShortApproachStepPx", base.shortApproachStepPx, path), 1.0, 20.0);
+    base.shortApproachStepMs = std::clamp(getIniInt(L"Timing", L"ShortApproachStepMs", base.shortApproachStepMs, path), 1, 50);
     base.bevelPauseMs = std::clamp(getIniInt(L"Timing", L"BevelPauseMs", base.bevelPauseMs, path), 0, 100);
     base.cornerPauseMs = std::clamp(getIniInt(L"Timing", L"CornerPauseMs", base.cornerPauseMs, path), 0, 100);
     base.reversalPauseMs = std::clamp(getIniInt(L"Timing", L"ReversalPauseMs", base.reversalPauseMs, path), 0, 100);
@@ -126,13 +130,16 @@ const wchar_t* timingProfileKeyName(TimingProfile profile) {
     case TimingProfile::Fidelity1020Land:   return L"Fidelity1020Land";
     case TimingProfile::Fidelity1020Dwell:  return L"Fidelity1020Dwell";
     case TimingProfile::Fidelity1020Retrace:return L"Fidelity1020Retrace";
+    case TimingProfile::Fidelity1021:       return L"Fidelity1021";
     case TimingProfile::Custom:             return L"Custom";
     }
     return L"Reference1014";
 }
 
 TimingProfile parseTimingProfileName(const std::wstring& name) {
-    if (equalsInsensitive(name, L"Reference1014") || equalsInsensitive(name, L"Reference")) {
+    if (equalsInsensitive(name, L"Reference1014") ||
+        equalsInsensitive(name, L"Reference") ||
+        equalsInsensitive(name, L"HighQuality")) {
         return TimingProfile::Reference1014;
     }
     if (equalsInsensitive(name, L"Legacy109Exact") ||
@@ -163,7 +170,7 @@ TimingProfile parseTimingProfileName(const std::wstring& name) {
     if (equalsInsensitive(name, L"Fidelity1019Env")) {
         return TimingProfile::Fidelity1019Env;
     }
-    if (equalsInsensitive(name, L"Fidelity1020")) {
+    if (equalsInsensitive(name, L"Fidelity1020") || equalsInsensitive(name, L"Balanced")) {
         return TimingProfile::Fidelity1020;
     }
     if (equalsInsensitive(name, L"Fidelity1020Land")) {
@@ -172,8 +179,11 @@ TimingProfile parseTimingProfileName(const std::wstring& name) {
     if (equalsInsensitive(name, L"Fidelity1020Dwell")) {
         return TimingProfile::Fidelity1020Dwell;
     }
-    if (equalsInsensitive(name, L"Fidelity1020Retrace")) {
+    if (equalsInsensitive(name, L"Fidelity1020Retrace") || equalsInsensitive(name, L"Fast")) {
         return TimingProfile::Fidelity1020Retrace;
+    }
+    if (equalsInsensitive(name, L"Fidelity1021")) {
+        return TimingProfile::Fidelity1021;
     }
     if (equalsInsensitive(name, L"Custom")) {
         return TimingProfile::Custom;
@@ -309,9 +319,12 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
         profile == TimingProfile::Fidelity1020 ||
         profile == TimingProfile::Fidelity1020Land ||
         profile == TimingProfile::Fidelity1020Dwell ||
-        profile == TimingProfile::Fidelity1020Retrace) {
+        profile == TimingProfile::Fidelity1020Retrace ||
+        profile == TimingProfile::Fidelity1021) {
         cfg = makeVelocityEnvelopePreset(profile, 5.1, 6, false);
-        cfg.interpolationMode = (profile == TimingProfile::Fidelity1019 || profile == TimingProfile::Fidelity1019Env) ? 5 : 6;
+        cfg.interpolationMode = (profile == TimingProfile::Fidelity1019 || profile == TimingProfile::Fidelity1019Env)
+                                    ? 5
+                                    : (profile == TimingProfile::Fidelity1021 ? 7 : 6);
         cfg.glyphSet = (profile == TimingProfile::Fidelity1019Env) ? GlyphSet::Reference1014 : GlyphSet::Targeted1019;
         cfg.nearCornerStepPx = 3.0;
         cfg.bevelStepMs = 9;
@@ -361,6 +374,29 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
             cfg.endRetracePreDwellMs = 20;
             cfg.endRetracePostDwellMs = 12;
             cfg.endRetraceMinSegPx = 18.0;
+            cfg.endRetraceIndependentOnly = true;
+        } else if (profile == TimingProfile::Fidelity1021) {
+            cfg.endLandingZonePx = 14.0;
+            cfg.endCoreZonePx = 7.0;
+            cfg.endApproachStepPx = 3.3;
+            cfg.endApproachStepMs = 10;
+            cfg.endpointStepPx = 2.2;
+            cfg.endpointStepMs = 11;
+            // Localized B/D/R/S/G & short crossbar polish paid for by trimming redundant stationary endpoint dwells.
+            cfg.cornerCosThreshold = 0.48;
+            cfg.minPrecisionSegPx = 20.0;
+            cfg.shortApproachStepPx = 3.2;
+            cfg.shortApproachStepMs = 9;
+            cfg.bevelStepMs = 9;
+            cfg.bevelPauseMs = 17;
+            cfg.cornerPauseMs = 26;
+            cfg.endDwellMs = 30;
+            cfg.endRetracePx = 3.5;
+            cfg.endRetraceStepPx = 1.8;
+            cfg.endRetraceStepMs = 10;
+            cfg.endRetracePreDwellMs = 14;
+            cfg.endRetracePostDwellMs = 8;
+            cfg.endRetraceMinSegPx = 14.0;
             cfg.endRetraceIndependentOnly = true;
         }
         return cfg;
@@ -439,9 +475,18 @@ AppConfig loadConfig() {
         }
     }
 
-    const int timingVersion = getIniInt(L"Timing", L"Version", 1, path);
+    const int timingVersion = getIniInt(L"Timing", L"Version", 0, path);
+    if (timingVersion == 0) {
+        // Fresh installation or missing [Timing] section: initialize to user-validated Balanced (Fidelity1020).
+        applyTimingPreset(cfg.timing, TimingProfile::Fidelity1020);
+        if (cfg.calib.valid) {
+            saveConfig(cfg);
+        }
+        return cfg;
+    }
     if (timingVersion >= 18) {
-        const std::wstring profStr = getIniString(L"Timing", L"Profile", L"Reference1014", path);
+        const wchar_t* defaultName = (timingVersion >= 21) ? L"Fidelity1020" : L"Reference1014";
+        const std::wstring profStr = getIniString(L"Timing", L"Profile", defaultName, path);
         const std::wstring appliedStr = getIniString(L"Timing", L"AppliedProfile", L"", path);
 
         const TimingProfile requested = parseTimingProfileName(profStr);
@@ -534,6 +579,10 @@ bool saveConfig(const AppConfig& cfg) {
     writeIniDouble(L"Timing", L"EndpointStepPx", cfg.timing.endpointStepPx, path);
     writeIniInt(L"Timing", L"EndpointStepMs", cfg.timing.endpointStepMs, path);
     writeIniDouble(L"Timing", L"PrecisionZonePx", cfg.timing.precisionZonePx, path);
+    writeIniDouble(L"Timing", L"CornerCosThreshold", cfg.timing.cornerCosThreshold, path);
+    writeIniDouble(L"Timing", L"MinPrecisionSegPx", cfg.timing.minPrecisionSegPx, path);
+    writeIniDouble(L"Timing", L"ShortApproachStepPx", cfg.timing.shortApproachStepPx, path);
+    writeIniInt(L"Timing", L"ShortApproachStepMs", cfg.timing.shortApproachStepMs, path);
     writeIniInt(L"Timing", L"BevelPauseMs", cfg.timing.bevelPauseMs, path);
     writeIniInt(L"Timing", L"CornerPauseMs", cfg.timing.cornerPauseMs, path);
     writeIniInt(L"Timing", L"ReversalPauseMs", cfg.timing.reversalPauseMs, path);

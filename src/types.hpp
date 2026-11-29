@@ -70,20 +70,21 @@ enum class TimingProfile {
     ExpVel830Safe = 6,  // Historical control 1.0.18: ~830px/s (5.1px/6ms) cruise + 52/42/26ms transitions
     Fidelity1019 = 7,       // 1.0.19 High-Speed Fidelity: short-segment full precision (mode 5) + Targeted1019 glyphs
     Fidelity1019Env = 8,    // 1.0.19 Envelope-only A/B control: mode 5 precision envelope on 1.0.14 glyphs
-    Fidelity1020 = 9,       // 1.0.20 Endpoint Fidelity Combined: 14px landing + 36ms dwell + conditional 3.5px retrace
-    Fidelity1020Land = 10,  // Experimental 1.0.20 control: 15px adaptive endpoint landing zone only
-    Fidelity1020Dwell = 11, // Experimental 1.0.20 control: 42ms extended endpoint dwell only
-    Fidelity1020Retrace = 12,// Experimental 1.0.20 control: 4.0px stroke-aligned endpoint retrace only
-    Custom = 13
+    Fidelity1020 = 9,        // Standard Balanced: verified 1.0.20 Combined (14px land + 36ms dwell + cond 3.5px retrace)
+    Fidelity1020Land = 10,   // Advanced control 1.0.20: 15px adaptive endpoint landing zone only
+    Fidelity1020Dwell = 11,  // Advanced control 1.0.20: 42ms extended endpoint dwell only
+    Fidelity1020Retrace = 12,// Standard Fast: 4.0px stroke-aligned endpoint retrace only (~850 px/s)
+    Fidelity1021 = 13,       // Experimental 1.0.21: Mode 7 localized bevel/corner/spur/crossbar polish + trimmed endpoint dwells
+    Custom = 14
 };
 
 struct TimingConfig {
-    int version = 20;
+    int version = 21;
     ExecutionMode executionMode = ExecutionMode::ScheduleQpc;
     TimingProfile profile = TimingProfile::Reference1014;
     TimingProfile appliedProfile = TimingProfile::Reference1014;
     GlyphSet glyphSet = GlyphSet::Reference1014;
-    int interpolationMode = 2; // 0 = sparse, 1 = vertex-only, 2 = dense (Reference), 3 = 1.0.14 adaptive, 4 = 1.0.18 envelope, 5 = 1.0.19 precision, 6 = 1.0.20 endpoint-hardened
+    int interpolationMode = 2; // 0..6 preserved, 7 = 1.0.21 localized + trimmed endpoint envelope
     bool holdCtrlThroughout = false;
     int initialSettleMs = 70;
     int ctrlSettleMs = 35;
@@ -103,6 +104,10 @@ struct TimingConfig {
     double endpointStepPx = 2.5;     // start takeoff & endpoint landing step
     int endpointStepMs = 10;         // start takeoff & endpoint landing interval in mode 4
     double precisionZonePx = 4.5;    // corner/endpoint core deceleration zone
+    double cornerCosThreshold = 0.35; // sharp corner cosA threshold (< 0.48 catches stretched 'S' bends cleanly in mode 7)
+    double minPrecisionSegPx = 0.0;   // floor for short-segment precision ceiling in mode 7 (0 = dynamic boundary-only)
+    double shortApproachStepPx = 3.8; // interior step on short precision segments in mode 7
+    int shortApproachStepMs = 9;      // interior step interval on short precision segments in mode 7
     int bevelPauseMs = 35;
     int cornerPauseMs = 40;
     int reversalPauseMs = 40;

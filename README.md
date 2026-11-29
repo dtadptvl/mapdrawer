@@ -8,13 +8,16 @@ An ultra-lightweight native C++17 / Win32 utility that converts typed text into 
 - **Focus-Safe Non-Activating Overlays**: Every overlay uses `WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED` so Dota 2 never loses focus, minimizes, or triggers Alt-Tab.
 - **On-Screen Drag Calibration**: Supports both left-sided and right-sided minimaps, persists calibration to `%LOCALAPPDATA%\Dota2MinimapDrawer\config.ini`, and adapts automatically when resolution or window dimensions change.
 - **Real-Time Input Preview**: Intercepts typing cleanly via a temporary `WH_KEYBOARD_LL` hook while open (preventing unintended in-game actions), automatically uppercases Latin letters/digits, and renders the exact stroke geometry used for execution.
-- **Velocity-Aware Stroke Planner & Endpoint Fidelity Engine (`1.0.20`)**:
-  - **Glyph Sets**: Clean `1.0.14` geometric glyph set (`13`-point rounded-bevel `'B'`, separated multi-stroke `E, F, H, K, R, T, Y, 3`, rectangular `O`/`0`, `0.16` seam overlaps on `O, D, Q, 0, 8, B`), plus **`Targeted1019`** (`GlyphSet=1`) adding 2-stroke `'A'`, `0.16` `'P'`/`'R'` seams + `{0.33, 0.48}` `'R'` leg anchor, and a `0.16`-height `'?'` dot while keeping identical scale and word wrapping.
-  - Time-budget & readability-aware layout: preserves `1.0.14` readable proportions (`{68, 60, 54} px` ceilings on 1080p) and smart word wrapping (`UNDERSTAND` -> `UNDER / STAND`, `UNBELIEVABLE` -> `UNBELI / EVABLE`, `FEEDER` intact).
-  - **`InterpolationMode=6` Endpoint-Hardened Velocity Envelope (`1.0.20`)**: Preserves `~843–862 px/s` straight-segment cruise and `1.0.19` short-segment full precision while fixing `shoulderEntryStart` (`clampStep < 2.0`) cruise overshoot and exposing three orthogonal terminal-endpoint improvements: adaptive **Endpoint Landing Zone** (`14–15 px`, `~200–320 px/s` deceleration), extended **Endpoint Dwell** (`36–42 ms`), and **Stroke-Aligned Endpoint Retrace** (`3.5–4.0 px` strictly along existing stroke ink before `LEFTUP`).
-  - **Safe `1.0.14` Default Retained (`Reference1014`)** with existing `Version=18/19` user configs preserved untouched; tray menu & `config.ini` expose **`Reference1014`** (Default), **`Legacy109Exact`**, **`Quality1014`**, **`Fidelity1020`**, **`Fidelity1020Land`**, **`Fidelity1020Dwell`**, **`Fidelity1020Retrace`**, **`Fidelity1019`**, **`Fidelity1019Env`**, **`ExpVel830`**, **`ExpVel830Step8`**, **`ExpVel830Safe`**, and **`ExpFast400`**.
+- **Velocity-Aware Stroke Planner & Consolidated Fidelity Engine (`1.0.21`)**:
+  - **Glyph Sets**: Clean `1.0.14` geometric glyph set (`13`-point rounded-bevel `'B'`, separated multi-stroke `E, F, H, K, R, T, Y, 3`, rectangular `O`/`0`, `0.16` seam overlaps on `O, D, Q, 0, 8, B`), plus **`Targeted1019`** (`GlyphSet=1`) adding 2-stroke `'A'`, `0.16` `'P'`/`'R'` seams + `{0.33, 0.48}` `'R'` leg anchor, and a `0.16`-height `'?'` dot while keeping identical proportions and smart word wrapping (`UNDERSTAND` -> `UNDER / STAND`, `FEEDER` intact).
+  - **Consolidated Standard & Experimental Profiles**:
+    - **Balanced (`Fidelity1020`, default for new configs)**: User-validated `1.0.20` Combined engine (`~849–862 px/s` cruise, short-segment precision, `14 px` endpoint landing zone, `36 ms` dwell, conditional `3.5 px` stroke-aligned retrace on 2-vertex stems).
+    - **High Quality (`Reference1014`)**: Conservative `3.0 px / 10 ms` baseline for maximum reliability.
+    - **Fast (`Fidelity1020Retrace`)**: Faster stroke-aligned `4.0 px` endpoint retrace option (`~850 px/s`).
+    - **Experimental `1.0.21` (`Fidelity1021`, `InterpolationMode=7`)**: Keeps `~850 px/s` straight speed while eliminating the `13.5 px` `'B'`/`'D'`/`'G'` bevel cruise cliff (`MinPrecisionSegPx=20.0`), fixing `'S'` stretched-corner classification (`CornerCosThreshold=0.48`), protecting compact `>= 14 px` `'E'`/`'F'` crossbars, and trimming redundant stationary endpoint dwells (`30 ms` / `14+8 ms`).
+    - **Advanced / Diagnostics Submenu**: Preserves all historical and isolated A/B controls (`Fidelity1020Land`, `Fidelity1020Dwell`, `Fidelity1019`, `Fidelity1019Env`, `ExpVel830*`, `Quality1014`, `Legacy109Exact`, `ExpFast400`) without silently overwriting existing user `config.ini` profiles.
   - Cached `DrawingPlan` + `ExecutionEstimate` across caret blinks (`GlyphSet`-aware), estimated duration (`~X.XXs`) & phase/velocity diagnostics, `dwExtraInfo`-tagged `SendInput` compatible with Parsec/DeskIn, original cursor restoration, and instant focus-loss abort.
-  - See [CHANGELOG.md](CHANGELOG.md) for version history (`1.0.9`–`1.0.20`) and root-cause findings.
+  - See [CHANGELOG.md](CHANGELOG.md) for full version history (`1.0.9`–`1.0.21`).
 
 ## Hotkeys & Controls
 
@@ -80,48 +83,31 @@ build\Release\mapdrawer_tests.exe
 
 - `src/font.*`: Geometric glyph vector table (`A-Z`, `0-9`, punctuation) supporting both `GlyphSet::Reference1014` and `GlyphSet::Targeted1019` (2-stroke `'A'` avoiding `180°` crossbar retrace, `0.16` `'P'`/`'R'` seams + `{0.33, 0.48}` `'R'` leg anchor, `0.16`-height `'?'` dot), `13`-point rounded-bevel `'B'`, rectangular `'O'`/`'0'`, and uppercase text normalization.
 - `src/layout.*`: Smart readability-aware word wrapping (`UNDER / STAND`, `UNBELI / EVABLE`, short/medium words intact), piecewise binary-search sizing across the `26.0 px` threshold, bounded vertical scaling (`<= 1.45x`), readable time-budget height ceilings (`{68, 60, 54} px` on 1080p), `GlyphSet` forwarding, near-collinear cleanup, sequential reading order, and bounds clamping.
-- `src/config.*`: INI config persistence (`Version=20`, including `GlyphSet` and `EndLandingZonePx` / `EndCoreZonePx` / `EndApproachStep*` / `EndRetrace*` parameters), keeping `Reference1014` as safe default without silently overwriting existing `Version=18/19` or `Custom` user configs, rescuing broken `1.0.16` defaults cleanly, preserving `[Calibration]`, and resolution adaptation.
+- `src/config.*`: INI config persistence (`Version=21`, friendly aliases `Balanced`/`HighQuality`/`Fast`), initializing fresh installs (`Version=0` / missing `[Timing]`) to validated **`Balanced` (`Fidelity1020`)** while preserving existing `Version=13..20` user configs untouched, rescuing broken `1.0.16` defaults, and persisting resolution-relative `[Calibration]`.
 - `src/dota_window.*`: Foreground `dota2.exe` identification and client-area tracking.
 - `src/hook_input.*`: `dwExtraInfo` self-input tagging (`selfInputExtraInfo`), external/remote-injected hook acceptance, hook-level `ModifierTracker`, and `VK_PACKET`/zero-scancode translation.
-- `src/input_engine.*`: `SendInput` (`MOUSEEVENTF_MOVE_NOCOALESCE`) stroke injector supporting dense QPC (`InterpolationMode=2`), historical `1.0.14` adaptive (`3`), `1.0.18` velocity envelope (`4`), `1.0.19` short-segment precision envelope (`5`), `1.0.20` endpoint-hardened envelope (`6`, landing zone + overshoot fix + stroke-aligned terminal retrace `emitEndpointRetrace`), and restored `1.0.9` `GetTickCount()` (`ExecutionMode::Legacy109Gtc`).
+- `src/input_engine.*`: `SendInput` (`MOUSEEVENTF_MOVE_NOCOALESCE`) stroke injector supporting `Balanced` (`Mode 6`), `Experimental 1.0.21` (`Mode 7`: `CornerCosThreshold=0.48`, `MinPrecisionSegPx=20.0`, `ShortApproachStep*`, trimmed stationary endpoint dwells), historical modes `0–5`, and restored `1.0.9` `GetTickCount()` (`ExecutionMode::Legacy109Gtc`).
 - `src/overlay_windows.*`: Per-pixel alpha GDI+ `UpdateLayeredWindow` overlays with reusable `LayeredSurface` buffers released on hide/destroy, `GlyphSet`-aware cached preview plans across caret blinks, and estimated duration display.
-- `src/app.*`: Tray icon (`TaskbarCreated`-aware) with live **Timing Profile** switcher (`Reference1014`, `Legacy109Exact`, `Quality1014`, `Fidelity1020`, `Fidelity1020Land`, `Fidelity1020Dwell`, `Fidelity1020Retrace`, `Fidelity1019`, `Fidelity1019Env`, `ExpVel830`, `ExpVel830Step8`, `ExpVel830Safe`, `ExpFast400`), `SetWinEventHook` listeners, dynamic `RegisterHotKey` (with `WH_KEYBOARD_LL` hotkey fallback), `dwExtraInfo`-filtered calibration/input hooks, cached plan handoff, and input interception.
+- `src/app.*`: Tray icon (`TaskbarCreated`-aware) with simplified **Timing Profile** switcher (**Balanced**, **High Quality**, **Fast**, **Experimental 1.0.21**, and **Advanced / Diagnostics** submenu), `SetWinEventHook` listeners, dynamic `RegisterHotKey` (with `WH_KEYBOARD_LL` hotkey fallback), `dwExtraInfo`-filtered calibration/input hooks, and input interception.
 
-### Engineering Findings (`1.0.9` / `1.0.14` / `1.0.18` / `1.0.19` / `1.0.20`)
+### Engineering Findings (`1.0.9` / `1.0.20` / `1.0.21`)
 
-1. **`1.0.9` real wall-clock speed (`~320 px/s`)**: Direct measurement of `1.0.9` (`b83824d`) proves its `GetTickCount()` waits quantized onto `15.625 ms` boundaries (`5 px / 15.63 ms = ~320 px/s`, `77.95 ms` transitions, `~15.6 ms` corners), completing `I HAVE A BIG DICK` in `6.48s` rather than its nominal `3.19s`.
-2. **`1.0.18`–`1.0.19` straight speed & short-segment precision**: Restoring `{68, 60, 54} px` layout ceilings and QPC `< 1.35 ms` `YieldProcessor` finish achieved `~830 px/s` straight runs, while `InterpolationMode=5` (`Fidelity1019`) + `Targeted1019` fixed short bevel/hook cruise bugs and `'A'` crossbars.
-3. **`1.0.20` endpoint truncation root cause on independent stems (`I`, `H`, `K`, `T`)**:
-   - Inspection of `emitVelocityEnvelopeSegment()` showed `50, 54, 60 px` vertical stems hit `0 < (shoulderEntryStart - d) < 1.5 px` (`0.2–1.3 px`), skipping deceleration clamping and firing a `5.1 px / 6 ms` (`850 px/s`) cruise hop straight into the last `~3–4 px`.
-   - Unlike continuous `C`, `D`, `G` vertical segments (which pause `24 ms` at an internal corner and hold `LEFTDOWN` for another `100+ ms` along their horizontal leg), independent `I`/`H`/`K`/`T` straight stems covered their final `16 px` in only `~54–56 ms` (`4` moves including `25 ms` `endDwellMs`) right before `LEFTUP` — leaving too little deceleration and dwell before stroke release.
-   - `InterpolationMode=6` (`Fidelity1020`, `Fidelity1020Land`, `Fidelity1020Dwell`, `Fidelity1020Retrace`) eliminates shoulder overshoot and isolates terminal landing deceleration (`~80–95 ms` across final `16 px`), extended `42 ms` endpoint dwell, and backward stroke-aligned retrace (`0` overshoot / `<= 1.05 px` rounding bound along stroke ink) for independent testing.
+1. **`1.0.9` real wall-clock speed (`~320 px/s`)**: `GetTickCount()` quantized consecutive waits onto `15.625 ms` OS ticks (`6.48s` wall time on `I HAVE A BIG DICK` vs nominal `3.19s`).
+2. **`1.0.20` live Dota 2 confirmation**: Among the four endpoint profiles tested interactively by the user (`Fidelity1020` Combined, `Landing Zone Only`, `Dwell Only`, `Retrace Only`), **Combined** produced complete vertical stems and best overall glyph quality, while **Dwell Only** still truncated endpoints — confirming controlled near-endpoint movement (`landing + retrace`) matters more than stationary dwell alone.
+3. **`1.0.21` localized defect root causes**:
+   - `'B'` bowls in `BBBB` (`56.5x68`) and `BUY BKB` (`60x60`) straddled a `13.50 px` `isShortPrecisionSegment` cliff: upper bevels (`12.2–13.3 px`) ran in precision while `13.58–14.96 px` bevels dropped into `850 px/s` cruise (`MinPrecisionSegPx=20.0` eliminates this inconsistency completely).
+   - `'S'`'s `~66°` mid-bends scored `cosA = 0.378–0.402 >= 0.35` on vertically stretched `1080p` phrasing (`UNDERSTAND`, `STOP FEEDING MID`), missing sharp-corner handling (`CornerCosThreshold=0.48` fixes `'S'` without affecting `cosA >= 0.55` octagon bevels).
+   - Compact `E`/`F` crossbars (`17.25 px` in `STOP FEEDING MID`) fell under `EndRetraceMinSegPx=18.0`, addressed by `14.0 px` while trimming redundant stationary dwell where `14 px` landing + retrace movement already operate (`36 -> 30 ms` continuous, `20+12 -> 14+8 ms` retrace).
 
-### Timing Profiles & Live Testing Matrix (`config.ini`)
+### Timing Profiles & Tray Organization (`config.ini`)
 
-Timing settings live under `[Timing]` in `%LOCALAPPDATA%\Dota2MinimapDrawer\config.ini` and can be switched live via the system tray menu without rebuilding:
-
-| Profile | Engine & Parameters | Scientific Role |
-|---|---|---|
-| **`Reference1014`** *(Default)* | `ScheduleQpc`, `InterpolationMode=2` (`3.0 px / 10 ms`), `GlyphSet=0`, `HoldCtrlThroughout=0`, `70/35/35/40/.../45/30 ms` | Empirically verified `1.0.14` safe baseline retained as default |
-| **`Legacy109Exact`** *(Historical Control)* | `Legacy109Gtc` (`GetTickCount()`), exact `1.0.9` step/dwell logic, `5.0 px / 6 ms` nominal (`~320 px/s` actual) | Reproduces exact historical `1.0.9` execution behavior |
-| **`Quality1014`** *(Historical Control)* | `ScheduleQpc`, `InterpolationMode=3` (`CruiseStepPx=7.5`, `45/14/16/18/.../6/22/12 ms`), `GlyphSet=0`, `HoldCtrlThroughout=0` | Exact historical `1.0.14` `AdaptiveFast` preset |
-| **`Fidelity1020`** *(Experimental 1.0.20 Combined)* | `ScheduleQpc`, `InterpolationMode=6`, `GlyphSet=1`, `850 nom -> ~843–862 px/s` cruise, `14 px` terminal landing (`7 px` core @ `2.2 px / 11 ms`), `36 ms` dwell, conditional `3.5 px` retrace (`20 ms` pre + `10 ms` step + `12 ms` post) only on 2-vertex straight strokes `>= 18 px` | Combined `1.0.20` endpoint fidelity candidate (`~+4.8%..+10.1%` vs `Fidelity1019` on phrases) |
-| **`Fidelity1020Land`** *(1.0.20 Control)* | Same `Mode 6` + `15 px` adaptive terminal landing zone (`7.5 px` core @ `2.1 px / 11 ms`, `3.2 px / 10 ms` shoulder), `25 ms` dwell, zero retrace | Isolates extended terminal landing zone independently |
-| **`Fidelity1020Dwell`** *(1.0.20 Control)* | Same `Mode 6` + overshoot fix, `8 px` landing zone, `42 ms` terminal `endDwellMs`, zero retrace | Isolates extended terminal dwell (`> 33 ms`) independently |
-| **`Fidelity1020Retrace`** *(1.0.20 Control)* | Same `Mode 6` + overshoot fix, `8 px` zone, `18 ms` endpoint hold + `4.0 px` backward retrace (`2 x 2.0 px` @ `10 ms`) + `12 ms` post-hold on segments `>= 18 px` | Isolates stroke-aligned terminal retracing independently |
-| **`Fidelity1019`** *(1.0.19 Control)* | `ScheduleQpc`, `InterpolationMode=5`, `GlyphSet=1` (`Targeted1019`), `5.1 px / 6 ms` cruise, short-segment precision, `15/24/28/25 ms` dwells | Unchanged `1.0.19` baseline for live A/B comparison |
-| **`Fidelity1019Env`** *(1.0.19 A/B Control)* | Same `InterpolationMode=5` precision envelope on unchanged `GlyphSet=0` (`1.0.14` glyphs) | Unchanged `1.0.19` envelope-only control |
-| **`ExpVel830`** *(1.0.18 Control)* | `ScheduleQpc`, `InterpolationMode=4`, `5.1 px / 6 ms` cruise, `46/34/20 ms` transitions, `8/18/24/20 ms` dwells | Unchanged `1.0.18` control |
-| **`ExpVel830Step8`** *(1.0.18 Control)* | Same envelope as `ExpVel830` with `6.7 px / 8 ms` cruise (`838 px/s`, `125 Hz`) | Unchanged `1.0.18` 8 ms cadence control |
-| **`ExpVel830Safe`** *(1.0.18 Control)* | Same `5.1 px / 6 ms` envelope with `52/42/26 ms` transitions & `10/22/26/22 ms` dwells | Unchanged `1.0.18` safe-transition control |
-| **`ExpFast400`** *(Fallback Candidate)* | `ScheduleQpc`, `InterpolationMode=2` (`4.0 px / 10 ms`), `48/38/22 ms` transitions | Uniform `400 px/s` dense fallback |
-
-### Suggested Live Dota 2 Validation Protocol
-
-Test in a Demo Hero / Lobby match using identical minimap calibration across the regression inputs (`IIII`, `HHHH`, `KKKK`, `TTTT`, `LLLL`, `CCCC`, `OOOO`, `AAAA`, `BBBB`, `BUY BKB`, `I HAVE A BIG DICK`, `DO U GET IT?`, `UNDERSTAND`, `STOP FEEDING MID`):
-1. Confirm **`1.0.19 Control (Fidelity1019)`** reproduces your baseline stem truncation on `IIII`, `HHHH`, `KKKK`, `I HAVE A BIG DICK`.
-2. Test the three isolated `1.0.20` hypotheses independently (**`Fidelity1020Land`**, **`Fidelity1020Dwell`**, **`Fidelity1020Retrace`**) and then **`Experimental 1.0.20: Endpoint Fidelity Combined (Fidelity1020)`**: verify complete `I`/`H`/`K`/`T` stems, zero `'C'`/`'D'`/`'G'`/`'O'`/`'B'` regression, complete `'A'`/`'B'`, and crisp readable phrases before fade.
-3. Report which mechanism(s) resolve truncation best in Dota 2 before promoting a profile to default.
+| Tray Menu Group | Profile Key | Engine & Parameters | Scientific Role |
+|---|---|---|---|
+| **Standard** *(Default for fresh installs)* | **`Fidelity1020`** (`Balanced`) | `Mode 6`, `GlyphSet=1`, `~850 px/s` cruise, `14 px` landing (`2.2 px / 11 ms` core), `36 ms` dwell, cond. `3.5 px` stem retrace (`20+10+12 ms`) | User-verified `1.0.20` Combined baseline |
+| **Standard** | **`Reference1014`** (`HighQuality`) | `Mode 2` (`3.0 px / 10 ms`), `GlyphSet=0`, `HoldCtrlThroughout=0`, `70/35/35/40/.../45/30 ms` | Conservative `1.0.14` reference fallback |
+| **Standard** | **`Fidelity1020Retrace`** (`Fast`) | `Mode 6`, `GlyphSet=1`, `8 px` landing, `4.0 px` retrace (`18+10+12 ms`) on segments `>= 18 px` | Fastest validated `~850 px/s` endpoint protection |
+| **Experimental** | **`Fidelity1021`** | `Mode 7`, `GlyphSet=1`, `~850 px/s` cruise, `MinPrecisionSegPx=20.0`, `CornerCosThreshold=0.48`, `bevel 3.0px/9ms (17ms)`, `corner 26ms`, `endDwell 30ms`, cond. `3.5 px` retrace (`14+8 ms`, `>= 14 px`) | Candidate localized polish + trimmed endpoint dwells |
+| **Advanced / Diagnostics** | `Fidelity1020Land`, `Fidelity1020Dwell`, `Fidelity1019`, `Fidelity1019Env`, `ExpVel830`, `ExpVel830Step8`, `ExpVel830Safe`, `Quality1014`, `Legacy109Exact`, `ExpFast400` | Preserved verbatim from `1.0.9`–`1.0.20` | Regression testing, A/B controls, INI compatibility |
 
 ## Measured Performance & Verification Scope
 
@@ -129,32 +115,35 @@ Verified offline on Windows x64 Release (`/O1 /Os /GL /MT`, static CRT):
 
 | Metric | Measured Result |
 |---|---|
-| Portable executable size (`MapDrawer.exe` & `build\Release\MapDrawer.exe`) | **403,968 bytes (~394.5 KB)** *(identical SHA-256)* |
+| Deliverable executable (`build\Release\MapDrawer.exe`, attached to `v1.0.21`) | **406,016 bytes (~396.5 KB)**, PE `1.0.21.0`, SHA-256 `778E3475B48A4E45128A526047D111D4A45BF934E43BB0BD622B2AB6213B329B` |
 | Static CRT verification (`dumpbin /dependents`) | Standard Windows DLLs only (`SHELL32`, `gdiplus`, `USER32`, `GDI32`, `WINMM`, `KERNEL32`) |
-| Idle memory & CPU (3s window on `MapDrawer.exe`) | **0.14 MB Working Set / 1.30 MB Private / 0% CPU** |
-| Overlay activation & render latency | **1.05 ms** (hint) / **2.75 ms** (input + preview) |
-| Offline unit, diagnostic & regression tests (`mapdrawer_tests.exe`) | **ALL UNIT TESTS PASSED** *(see scope note below)* |
+| Overlay activation & render latency | **1.05 ms** (hint) / **2.26 ms** (input + preview) |
+| Offline 18-phrase consolidation & diagnostic tests (`mapdrawer_tests.exe`) | **ALL UNIT TESTS PASSED** *(see scope note below)* |
 
-14-phrase schedule & velocity comparison vs **`Fidelity1019`** on the calibrated `217x218 px` (1080p) minimap (`Fidelity1020` reports `% vs Fidelity1019`, `M+D+T`, and straight cruise `px/s`):
+18-phrase schedule & velocity comparison on the calibrated `217x218 px` (1080p) minimap (**Balanced `Fidelity1020`** vs **Experimental `Fidelity1021`**):
 
-| Input | `Ref1014` *(Default)* | **`Fidelity1019`** *(Baseline)* | `LandOnly` *(`+%`)* | `Dwell42` *(`+%`)* | `Retrace4` *(`+%`)* | **`Fidelity1020`** *(`+% vs 1019`, `M+D+T`, `Str px/s`)* |
-|---|---:|---:|---:|---:|---:|---:|
-| `IIII` | `1.74s` | `0.95s` (`86`) | `1.06s` (`+11.8%`) | `1.02s` (`+7.2%`) | `1.01s` (`+6.3%`) | **`1.09s`** (`+14.7%`, `0.52+0.13+0.44`, `862`) |
-| `HHHH` | `4.78s` | `2.70s` (`230`) | `3.04s` (`+12.6%`) | `2.90s` (`+7.6%`) | `2.88s` (`+6.7%`) | **`3.12s`** (`+15.7%`, `1.44+0.38+1.30`, `857`) |
-| `KKKK` | `4.06s` | `2.25s` (`210`) | `2.47s` (`+10.0%`) | `2.37s` (`+5.5%`) | `2.35s` (`+4.8%`) | **`2.54s`** (`+13.2%`, `1.30+0.37+0.87`, `851`) |
-| `TTTT` | `3.06s` | `1.75s` (`146`) | `1.98s` (`+13.0%`) | `1.89s` (`+7.8%`) | `1.87s` (`+6.8%`) | **`2.04s`** (`+16.2%`, `0.91+0.26+0.87`, `854`) |
-| `LLLL` | `2.38s` | `1.31s` (`126`) | `1.43s` (`+9.1%`) | `1.38s` (`+5.2%`) | `1.37s` (`+4.6%`) | **`1.43s`** (`+8.8%`, `0.75+0.24+0.44`, `851`) |
-| `CCCC` | `3.02s` | `1.69s` (`166`) | `1.80s` (`+6.6%`) | `1.75s` (`+4.0%`) | `1.75s` (`+3.6%`) | **`1.80s`** (`+6.9%`, `1.03+0.34+0.44`, `843`) |
-| `OOOO` | `4.34s` | `2.40s` (`246`) | `2.54s` (`+5.7%`) | `2.49s` (`+3.7%`) | `2.48s` (`+3.3%`) | **`2.59s`** (`+7.7%`, `1.62+0.53+0.44`, `849`) |
-| `AAAA` | `3.78s` | `2.33s` (`214`) | `2.48s` (`+6.7%`) | `2.43s` (`+4.3%`) | `2.41s` (`+3.6%`) | **`2.59s`** (`+11.5%`, `1.34+0.38+0.87`, `851`) |
-| `BBBB` | `5.62s` | `3.08s` (`310`) | `3.15s` (`+2.1%`) | `3.16s` (`+2.6%`) | `3.09s` (`+0.4%`) | **`3.23s`** (`+4.8%`, `1.88+0.91+0.44`, `849`) |
-| `BUY BKB` | `6.66s` | `3.73s` (`356`) | `3.96s` (`+6.2%`) | `3.92s` (`+5.0%`) | `3.86s` (`+3.4%`) | **`4.05s`** (`+8.6%`, `2.23+0.95+0.87`, `852`) |
-| `I HAVE A BIG DICK` | `9.96s` | `5.94s` (`524`) | `6.39s` (`+7.7%`) | `6.29s` (`+5.9%`) | `6.22s` (`+4.7%`) | **`6.53s`** (`+10.0%`, `3.23+1.24+2.06`, `858`) |
-| `DO U GET IT?` | `7.29s` | `4.23s` (`379`) | `4.56s` (`+7.8%`) | `4.48s` (`+5.8%`) | `4.41s` (`+4.1%`) | **`4.66s`** (`+10.1%`, `2.33+0.92+1.41`, `849`) |
-| `UNDERSTAND` | `8.97s` | `5.21s` (`486`) | `5.59s` (`+7.4%`) | `5.47s` (`+5.1%`) | `5.43s` (`+4.2%`) | **`5.72s`** (`+9.8%`, `3.09+1.11+1.52`, `850`) |
-| `STOP FEEDING MID` | `10.36s` | `6.25s` (`543`) | `6.68s` (`+6.8%`) | `6.59s` (`+5.4%`) | `6.48s` (`+3.6%`) | **`6.85s`** (`+9.5%`, `3.43+1.47+1.95`, `856`) |
+| Input | `HighQuality` (`Ref1014`) | `Fast` (`Retrace4`) | **`Balanced` (`Fidelity1020`, Str `px/s`)** | **`Exp1021` (`+% vs Bal`, `M+D+T`, `ev`, Str `px/s`)** |
+|---|---:|---:|---:|---|
+| `IIII` | `1.74s` | `1.01s` | `1.09s` (`862`) | **`1.05s`** (`-3.7%`, `0.52+0.09+0.44`, `98`, `862`) |
+| `HHHH` | `4.78s` | `2.88s` | `3.12s` (`857`) | **`3.00s`** (`-3.8%`, `1.44+0.26+1.30`, `266`, `857`) |
+| `KKKK` | `4.06s` | `2.35s` | `2.54s` (`851`) | **`2.49s`** (`-2.2%`, `1.30+0.31+0.87`, `226`, `851`) |
+| `TTTT` | `3.06s` | `1.87s` | `2.04s` (`854`) | **`1.96s`** (`-3.9%`, `0.91+0.18+0.87`, `170`, `854`) |
+| `LLLL` | `2.38s` | `1.37s` | `1.43s` (`851`) | **`1.41s`** (`-1.1%`, `0.75+0.22+0.44`, `130`, `851`) |
+| `AAAA` | `3.78s` | `2.41s` | `2.59s` (`851`) | **`2.53s`** (`-2.5%`, `1.34+0.32+0.87`, `226`, `851`) |
+| `BBBB` | `5.62s` | `3.09s` | `3.23s` (`849`) | **`3.48s`** (`+7.8%`, `2.07+0.98+0.44`, `326`, `850`) |
+| `DDDD` | `4.38s` | `2.39s` | `2.50s` (`859`) | **`2.52s`** (`+1.0%`, `1.48+0.60+0.44`, `246`, `859`) |
+| `OOOO` | `4.34s` | `2.48s` | `2.59s` (`849`) | **`2.59s`** (`+0.3%`, `1.62+0.54+0.44`, `254`, `849`) |
+| `RRRR` | `5.18s` | `3.09s` | `3.26s` (`862`) | **`3.27s`** (`+0.4%`, `1.78+0.62+0.87`, `298`, `862`) |
+| `SSSS` | `3.70s` | `2.25s` | `2.31s` (`835`) | **`2.31s`** (`+0.3%`, `1.34+0.54+0.44`, `214`, `835`) |
+| `GGGG` | `3.98s` | `2.36s` | `2.36s` (`852`) | **`2.41s`** (`+2.4%`, `1.44+0.54+0.44`, `230`, `851`) |
+| `FEEDER` | `5.54s` | `3.51s` | `3.65s` (`852`) | **`3.66s`** (`+0.4%`, `1.77+0.70+1.19`, `300`, `850`) |
+| `BUY BKB` | `6.66s` | `3.86s` | `4.05s` (`852`) | **`4.23s`** (`+4.4%`, `2.39+0.97+0.87`, `385`, `849`) |
+| `UNDERSTAND` | `8.97s` | `5.43s` | `5.72s` (`850`) | **`5.75s`** (`+0.7%`, `3.17+1.07+1.52`, `516`, `850`) |
+| `STOP FEEDING MID` | `10.36s` | `6.48s` | `6.85s` (`856`) | **`6.97s`** (`+1.7%`, `3.61+1.41+1.95`, `586`, `854`) |
+| `DO U GET IT?` | `7.29s` | `4.41s` | `4.66s` (`849`) | **`4.68s`** (`+0.6%`, `2.41+0.86+1.41`, `407`, `850`) |
+| `I HAVE A BIG DICK` | `9.96s` | `6.22s` | `6.53s` (`858`) | **`6.50s`** (`-0.6%`, `3.29+1.14+2.06`, `563`, `857`) |
 
-> **Verification scope note**: Offline Release compilation (`/W4 /WX`), `mapdrawer_tests.exe` unit/INI/endpoint-pattern (`12–68 px` V/H/Diag/L/repeated) & 14-phrase schedule diagnostics, `dumpbin /dependents` static CRT check, SHA-256 verification of both root `MapDrawer.exe` and `build\Release\MapDrawer.exe` (`403,968` bytes, `1.0.20.0`), and 3-second idle RAM/CPU measurement were directly verified in this session. Because automated shell sessions run on a non-interactive desktop without an attached Dota 2 or Parsec/DeskIn session, `testSimulatedCanvasExecution` was skipped cleanly, and **live in-game Dota 2 endpoint registration, visual quality on `I`/`H`/`K`/`T`, fade behavior, and Parsec/DeskIn interaction remain unverified here** until tested interactively by the user. `Reference1014` therefore remains the safe default.
+> **Verification scope note**: Offline Release compilation (`/W4 /WX`), `mapdrawer_tests.exe` 18-phrase consolidation/endpoint/INI/overlay diagnostics (`ALL UNIT TESTS PASSED`), `dumpbin /dependents` static CRT check, and `build\Release\MapDrawer.exe` PE/SHA-256 verification (`406,016` bytes, `1.0.21.0`) were directly observed in this session. Note that a live `MapDrawer.exe` (`PID 33720`, `1.0.20`) held both the single-instance mutex and a Windows file lock preventing `build.bat` from overwriting the root `MapDrawer.exe` (`6D81F541...`) or launching a standalone `1.0.21` idle-CPU process check, so **live idle CPU/RAM of `1.0.21`**, **live Dota 2 validation of `Experimental 1.0.21` (`B`/`D`/`R`/`S`/`G`/trimmed endpoint dwells)**, and **interactive Parsec/DeskIn runtime checks remain unverified here** — hence **`Balanced`** retains the user-verified `Fidelity1020` profile unchanged and `1.0.21` optimizations are exposed experimentally.
 
 ## Display Mode Compatibility & Limitations
 

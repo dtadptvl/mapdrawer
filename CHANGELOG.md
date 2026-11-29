@@ -2,6 +2,18 @@
 
 All notable releases and engineering iterations for **MapDrawer** use semantic versioning (`1.0.x`).
 
+## 1.0.21 — Fidelity Consolidation & Final Optimization (`Balanced` = `Fidelity1020`, `Mode 7` Experimental Polish)
+- **Empirical `1.0.20` Findings Consolidated**:
+  - Live Dota 2 testing confirmed **`Fidelity1020` (Combined)** achieved the best overall glyph quality, complete vertical stems, and highest consistency across repeated strokes (`Retrace > Dwell > Landing ≈ Combined` in speed, with only minor perceived difference), while **Dwell Only** failed (`persistent endpoint truncation`).
+  - Fresh installs and configurations without `[Timing]` now start cleanly on **`Balanced` (`Fidelity1020`)** — preserving unchanged `1.0.20` Combined behavior without overwriting existing user selections (`Reference1014`, `ExpVel830`, `Fidelity1019`, `Custom`, etc.).
+- **Tray Menu Profile Consolidation**:
+  - **Primary Menu**: Simplified to **Balanced (`Fidelity1020`)**, **High Quality (`Reference1014`)**, **Fast (`Fidelity1020Retrace`)**, and **`Experimental 1.0.21` (`Fidelity1021`)**.
+  - **Advanced / Diagnostics Submenu**: Preserves all historical and isolated A/B controls (`Fidelity1020Land`, `Fidelity1020Dwell`, `Fidelity1019`, `Fidelity1019Env`, `ExpVel830`, `ExpVel830Step8`, `ExpVel830Safe`, `Quality1014`, `Legacy109Exact`, `ExpFast400`) without cluttering regular use.
+- **`Experimental 1.0.21` (`InterpolationMode=7`) Localized Quality & Overhead Refinements**:
+  - **Root Cause of `'B'` Bowl Inconsistency**: In `1.0.20` (`BBBB` `56.5x68`, `BUY BKB` `60x60`), `bevel-to-bevel` segments had `totalBoundary + 6.0 = 13.50 px` — so upper bevels (`12.2–13.3 px`) ran in precision while `13.58–14.96 px` bevels (`lower bowl` / `upper chamfer`) crossed the cliff into `850 px/s` cruise. Setting `MinPrecisionSegPx=20.0` + `ShortApproachStepPx=3.2` + `BevelPauseMs=17` keeps ALL `'B'` bevels, `'D'` chamfers, and `'G'` inward spurs consistently out of high-speed cruise.
+  - **Root Cause of `'S'` Stretched Corner Clipping**: On aspect-stretched phrases (`UNDERSTAND` `44.5x60`, `STOP FEEDING MID` `34.5x50`), `'S'`'s `~66°` mid-bends yielded `cosA = 0.378–0.402 >= 0.35`, dropping out of sharp-corner deceleration. Raising `CornerCosThreshold` to `0.48` (with `CornerPauseMs=26`) protects `'S'`, `'D'`, `'R'`, and `'G'` corners without slowing gentle `~45°` (`cosA >= 0.55`) octagon bevels.
+  - **Short Independent Crossbars & Endpoint Dwell Trimming**: Lowered `EndRetraceMinSegPx` (`18.0 -> 14.0 px`) so compact `E`/`F` crossbars (`17.25 px` in `STOP FEEDING MID`) retain selective retrace, and trimmed redundant stationary holds already covered by `14 px` landing + retrace movement (`EndDwellMs` `36 -> 30 ms`, `EndRetracePreDwellMs` `20 -> 14 ms`, `EndRetracePostDwellMs` `12 -> 8 ms`) — making `IIII`/`HHHH`/`KKKK`/`TTTT`/`AAAA`/`I HAVE A BIG DICK` equal or `-0.6%..-3.9%` faster than `Balanced` while investing cleanly into `'B'`/`'D'`/`'G'`/`'S'` (`835–862 px/s` straight speed preserved).
+
 ## 1.0.20 — Stroke Endpoint Fidelity (`InterpolationMode=6` + Controlled Experimental Matrix)
 - **Root Causes Diagnosed in `1.0.19` Endpoint Truncation (`I`, `H` stems, `K` stem, `T` vs `C`, `D`, `G`)**:
   - **Exit-Shoulder Overshoot (`clampStep < 1.5`)**: On `50 px`, `54 px`, and `60 px` vertical stems (`STOP FEEDING MID`, `I HAVE A BIG DICK`, `BUY BKB`, `UNDERSTAND`), `emitVelocityEnvelopeSegment` rejected clamping `shoulderEntryStart - d` whenever `0 < clampStep < 1.5` (`0.2–1.3 px`), executing an `850 px/s` (`5.1 px / 6 ms`) cruise hop deep past the `8 px` exit shoulder down to `~3–4 px` before the terminal endpoint.
