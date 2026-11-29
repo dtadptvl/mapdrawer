@@ -465,7 +465,9 @@ double computeTimeAwareMaxScaleY(size_t lineCount, double usableH) {
 
 } // namespace
 
-DrawingPlan planDrawing(const std::wstring& rawText, const ScreenRect& targetRect) {
+DrawingPlan planDrawing(const std::wstring& rawText,
+                        const ScreenRect& targetRect,
+                        GlyphSet glyphSet) {
     DrawingPlan plan;
     plan.targetRect = targetRect;
 
@@ -585,7 +587,7 @@ DrawingPlan planDrawing(const std::wstring& rawText, const ScreenRect& targetRec
                 prevGlyph = false;
                 continue;
             }
-            const GlyphDef* g = getGlyph(ch);
+            const GlyphDef* g = getGlyph(ch, glyphSet);
             if (!g) {
                 continue;
             }

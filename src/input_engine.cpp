@@ -399,8 +399,8 @@ void classifyEnvelopeBoundary(bool isStrokeEndpoint,
     outStepMs = std::max(1, timing.moveStepMs);
 }
 
-// 1.0.18 asymmetric continuous velocity envelope: brief vertex takeoff, ~830 px/s interior cruise,
-// proportional approach deceleration shoulder, and zero wait-skipping on short segments.
+// 1.0.18/1.0.19 continuous velocity envelope: brief vertex takeoff, ~830 px/s interior cruise,
+// proportional approach deceleration shoulder, and optional short-segment full precision (mode 5).
 template <typename OnMove, typename OnWait>
 bool emitVelocityEnvelopeSegment(const Stroke& stroke,
                                  size_t vi,
@@ -410,6 +410,7 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
                                  double y1,
                                  double segLen,
                                  const TimingConfig& timing,
+                                 bool fullPrecisionShortSegments,
                                  int& lastSentX,
                                  int& lastSentY,
                                  OnMove& onMove,
@@ -426,26 +427,38 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
         vi + 1 >= stroke.size(), (vi + 1 >= stroke.size()) ? 1.0 : vertexTurnCosine(stroke, vi), true,
         timing, exitCorePx, exitShoulderPx, exitStepPx, exitStepMs);
 
+    const double cruisePx = std::max(1.0, timing.cruiseStepPx);
+    const int cruiseMs = std::max(1, timing.moveStepMs);
+    const double approachPx = std::max(1.0, timing.approachStepPx);
+    const int approachMs = std::max(1, timing.approachStepMs);
+
     const double totalBoundary = entryShoulderPx + exitShoulderPx;
-    if (totalBoundary > segLen * 0.65 && totalBoundary > 1e-6) {
+    const bool isShortPrecisionSegment =
+        fullPrecisionShortSegments &&
+        (segLen <= totalBoundary + std::max(cruisePx, 6.0));
+    if (isShortPrecisionSegment) {
+        // Keep short bevel/chamfer/hook segments completely out of high-speed cruise.
+        if (totalBoundary > segLen && totalBoundary > 1e-6) {
+            const double scale = segLen / totalBoundary;
+            entryShoulderPx *= scale;
+            exitCorePx *= scale;
+            exitShoulderPx *= scale;
+        }
+    } else if (totalBoundary > segLen * 0.65 && totalBoundary > 1e-6) {
         const double scale = (segLen * 0.65) / totalBoundary;
         entryShoulderPx *= scale;
         exitCorePx *= scale;
         exitShoulderPx *= scale;
     }
 
-    const double cruisePx = std::max(1.0, timing.cruiseStepPx);
-    const int cruiseMs = std::max(1, timing.moveStepMs);
-    const double approachPx = std::max(1.0, timing.approachStepPx);
-    const int approachMs = std::max(1, timing.approachStepMs);
     const double shoulderEntryStart = std::max(0.0, segLen - exitShoulderPx);
 
     double d = 0.0;
     while (d < segLen - 1e-6) {
         const double rem = segLen - d;
-        double stepPx = cruisePx;
-        int stepMs = cruiseMs;
-        bool isCruiseStep = true;
+        double stepPx = isShortPrecisionSegment ? approachPx : cruisePx;
+        int stepMs = isShortPrecisionSegment ? approachMs : cruiseMs;
+        bool isCruiseStep = !isShortPrecisionSegment;
 
         if (entryShoulderPx > 0.0 && d < entryShoulderPx) {
             isCruiseStep = false;
@@ -465,7 +478,10 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
                 stepPx = approachPx;
                 stepMs = approachMs;
             }
-        } else if (exitShoulderPx > 0.0 && d < shoulderEntryStart && d + stepPx > shoulderEntryStart) {
+        } else if (!isShortPrecisionSegment &&
+                   exitShoulderPx > 0.0 &&
+                   d < shoulderEntryStart &&
+                   d + stepPx > shoulderEntryStart) {
             const double clampStep = shoulderEntryStart - d;
             if (clampStep >= 1.5) {
                 stepPx = clampStep;
@@ -598,9 +614,11 @@ bool runSchedule(const DrawingPlan& plan,
                 continue;
             }
 
-            if (timing.interpolationMode == 4) {
+            if (timing.interpolationMode == 4 || timing.interpolationMode == 5) {
+                const bool fullPrecisionShort = (timing.interpolationMode == 5);
                 if (!emitVelocityEnvelopeSegment(stroke, vi, x0, y0, x1, y1, segLen,
-                                                 timing, lastSentX, lastSentY, onMove, onWait)) {
+                                                 timing, fullPrecisionShort,
+                                                 lastSentX, lastSentY, onMove, onWait)) {
                     return false;
                 }
             } else if (timing.interpolationMode == 3) {
@@ -869,7 +887,9 @@ ExecutionEstimate estimateExecution(const DrawingPlan& plan, const TimingConfig&
         });
 
     const double stepPxNom = (timing.executionMode != ExecutionMode::Legacy109Gtc &&
-                              (timing.interpolationMode == 3 || timing.interpolationMode == 4))
+                              (timing.interpolationMode == 3 ||
+                               timing.interpolationMode == 4 ||
+                               timing.interpolationMode == 5))
                                  ? timing.cruiseStepPx
                                  : timing.moveStepPx;
     if (timing.moveStepMs > 0) {

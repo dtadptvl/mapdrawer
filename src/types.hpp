@@ -55,23 +55,31 @@ enum class ExecutionMode {
     Legacy109Gtc = 1   // Exact historical 1.0.9 GetTickCount() scheduler and step/dwell logic
 };
 
+enum class GlyphSet {
+    Reference1014 = 0, // Historical 1.0.14 glyph paths (including 1-stroke 'A')
+    Targeted1019 = 1   // 1.0.19 targeted fidelity paths (2-stroke 'A', stronger 'P'/'R'/'?')
+};
+
 enum class TimingProfile {
     Reference1014 = 0,  // Default: verified 1.0.13/1.0.14 acceptable-quality 3px/10ms reference baseline
     Legacy109Exact = 1, // Historical control: exact 1.0.9 GetTickCount 5px/6ms execution implementation
     Quality1014 = 2,    // Historical control: exact 1.0.14 AdaptiveFast (7.5px cruise, mode 3)
     ExpFast400 = 3,     // Reliable uniform dense candidate: 4px/10ms (400px/s) + lean 48/38/22ms transitions
-    ExpVel830 = 4,      // Experimental 1.0.18: ~830px/s (5.1px/6ms) cruise + asymmetric decel + 46/34/20ms trans
-    ExpVel830Step8 = 5, // Experimental 1.0.18: ~830px/s (6.7px/8ms, 125Hz) cruise + asymmetric decel
-    ExpVel830Safe = 6,  // Experimental 1.0.18: ~830px/s (5.1px/6ms) cruise + conservative 52/42/26ms trans
-    Custom = 7
+    ExpVel830 = 4,      // Historical control 1.0.18: ~830px/s (5.1px/6ms) cruise + asymmetric decel
+    ExpVel830Step8 = 5, // Historical control 1.0.18: ~830px/s (6.7px/8ms, 125Hz) cruise + asymmetric decel
+    ExpVel830Safe = 6,  // Historical control 1.0.18: ~830px/s (5.1px/6ms) cruise + 52/42/26ms transitions
+    Fidelity1019 = 7,   // 1.0.19 High-Speed Fidelity: short-segment full precision (mode 5) + Targeted1019 glyphs
+    Fidelity1019Env = 8,// 1.0.19 Envelope-only A/B control: mode 5 precision envelope on 1.0.14 glyphs
+    Custom = 9
 };
 
 struct TimingConfig {
-    int version = 18;
+    int version = 19;
     ExecutionMode executionMode = ExecutionMode::ScheduleQpc;
     TimingProfile profile = TimingProfile::Reference1014;
     TimingProfile appliedProfile = TimingProfile::Reference1014;
-    int interpolationMode = 2; // 0 = sparse, 1 = vertex-only, 2 = dense (Reference), 3 = 1.0.14 adaptive, 4 = 1.0.18 envelope
+    GlyphSet glyphSet = GlyphSet::Reference1014;
+    int interpolationMode = 2; // 0 = sparse, 1 = vertex-only, 2 = dense (Reference), 3 = 1.0.14 adaptive, 4 = 1.0.18 envelope, 5 = 1.0.19 precision envelope
     bool holdCtrlThroughout = false;
     int initialSettleMs = 70;
     int ctrlSettleMs = 35;

@@ -10,6 +10,8 @@ namespace md {
 // orders strokes in top-to-bottom left-to-right reading order per word and glyph, and
 // clamps all vertices strictly inside `targetRect`. Both preview rendering and live
 // input execution consume the resulting DrawingPlan.
-DrawingPlan planDrawing(const std::wstring& rawText, const ScreenRect& targetRect);
+DrawingPlan planDrawing(const std::wstring& rawText,
+                        const ScreenRect& targetRect,
+                        GlyphSet glyphSet = GlyphSet::Reference1014);
 
 } // namespace md

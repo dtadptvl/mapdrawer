@@ -245,6 +245,26 @@ const std::array<GlyphDef, 63> kGlyphs = {{
     }},
 }};
 
+const std::array<GlyphDef, 4> kTargeted1019Glyphs = {{
+    // 2-stroke 'A' eliminates the 180-degree right-leg retrace that dropped crossbars at high speed.
+    {'A', 0.72, {
+        {{0.00, 1.00}, {0.36, 0.00}, {0.72, 1.00}},
+        {{0.13, 0.62}, {0.59, 0.62}}
+    }},
+    {'P', 0.66, {
+        {{0.00, 1.00}, {0.00, 0.00}, {0.66, 0.00}, {0.66, 0.48}, {0.00, 0.48}, {0.00, 0.32}}
+    }},
+    {'R', 0.68, {
+        {{0.00, 1.00}, {0.00, 0.00}, {0.64, 0.00}, {0.64, 0.48}, {0.00, 0.48}, {0.00, 0.32}},
+        {{0.33, 0.48}, {0.68, 1.00}}
+    }},
+    {'?', 0.66, {
+        {{0.00, 0.18}, {0.18, 0.00}, {0.50, 0.00}, {0.66, 0.16},
+         {0.66, 0.36}, {0.34, 0.54}, {0.34, 0.72}},
+        {{0.34, 0.84}, {0.34, 1.00}}
+    }},
+}};
+
 char toAsciiUpper(wchar_t ch) {
     if (ch >= L'a' && ch <= L'z') {
         return static_cast<char>(ch - L'a' + L'A');
@@ -257,10 +277,17 @@ char toAsciiUpper(wchar_t ch) {
 
 } // namespace
 
-const GlyphDef* getGlyph(wchar_t ch) {
+const GlyphDef* getGlyph(wchar_t ch, GlyphSet glyphSet) {
     char c = toAsciiUpper(ch);
     if (c == 0) {
         return nullptr;
+    }
+    if (glyphSet == GlyphSet::Targeted1019) {
+        for (const auto& g : kTargeted1019Glyphs) {
+            if (g.ch == c) {
+                return &g;
+            }
+        }
     }
     for (const auto& g : kGlyphs) {
         if (g.ch == c) {

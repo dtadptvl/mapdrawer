@@ -42,6 +42,27 @@ constexpr UINT MENU_PROFILE_EXP_VEL_830 = 1013;
 constexpr UINT MENU_PROFILE_EXP_VEL_830_STEP8 = 1014;
 constexpr UINT MENU_PROFILE_EXP_VEL_830_SAFE = 1015;
 constexpr UINT MENU_PROFILE_EXP_FAST_400 = 1016;
+constexpr UINT MENU_PROFILE_FIDELITY_1019 = 1017;
+constexpr UINT MENU_PROFILE_FIDELITY_1019_ENV = 1018;
+
+struct ProfileMenuEntry {
+    UINT id;
+    TimingProfile profile;
+    const wchar_t* label;
+    bool separatorAfter;
+};
+
+constexpr ProfileMenuEntry kProfileMenuEntries[] = {
+    {MENU_PROFILE_REFERENCE_1014, TimingProfile::Reference1014, L"1.0.14 Reference (Safe Default, 3px/10ms)", false},
+    {MENU_PROFILE_LEGACY_109_EXACT, TimingProfile::Legacy109Exact, L"1.0.9 Historical Control (Exact GTC 5px/6ms Engine)", false},
+    {MENU_PROFILE_QUALITY_1014, TimingProfile::Quality1014, L"1.0.14 Historical Adaptive Fast (7.5px Cruise)", true},
+    {MENU_PROFILE_FIDELITY_1019, TimingProfile::Fidelity1019, L"Experimental 1.0.19: 830px/s Fidelity (Precision + 2-Stroke A)", false},
+    {MENU_PROFILE_FIDELITY_1019_ENV, TimingProfile::Fidelity1019Env, L"Experimental 1.0.19: 830px/s Envelope Only (1.0.14 Glyphs)", true},
+    {MENU_PROFILE_EXP_VEL_830, TimingProfile::ExpVel830, L"1.0.18 Control: 830px/s Adaptive (5.1px/6ms, 100ms Trans)", false},
+    {MENU_PROFILE_EXP_VEL_830_STEP8, TimingProfile::ExpVel830Step8, L"1.0.18 Control: 830px/s Step-8ms (6.7px/8ms, 125Hz)", false},
+    {MENU_PROFILE_EXP_VEL_830_SAFE, TimingProfile::ExpVel830Safe, L"1.0.18 Control: 830px/s + Extra-Safe 120ms Trans", false},
+    {MENU_PROFILE_EXP_FAST_400, TimingProfile::ExpFast400, L"Fallback Candidate: 400px/s Dense (4px/10ms)", false},
+};
 
 bool isModifierKey(DWORD vk) {
     return vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL ||
@@ -220,18 +241,13 @@ void Application::showTrayContextMenu() {
 
     HMENU profileMenu = CreatePopupMenu();
     if (profileMenu) {
-        auto addProfileItem = [&](UINT id, const wchar_t* label, TimingProfile prof) {
-            UINT flags = MF_STRING | ((m_cfg.timing.profile == prof) ? MF_CHECKED : 0);
-            AppendMenuW(profileMenu, flags, id, label);
-        };
-        addProfileItem(MENU_PROFILE_REFERENCE_1014, L"1.0.14 Reference (Safe Default, 3px/10ms)", TimingProfile::Reference1014);
-        addProfileItem(MENU_PROFILE_LEGACY_109_EXACT, L"1.0.9 Historical Control (Exact GTC 5px/6ms Engine)", TimingProfile::Legacy109Exact);
-        addProfileItem(MENU_PROFILE_QUALITY_1014, L"1.0.14 Historical Adaptive Fast (7.5px Cruise)", TimingProfile::Quality1014);
-        AppendMenuW(profileMenu, MF_SEPARATOR, 0, nullptr);
-        addProfileItem(MENU_PROFILE_EXP_VEL_830, L"Experimental 1.0.18: 830px/s Adaptive (5.1px/6ms, 100ms Trans)", TimingProfile::ExpVel830);
-        addProfileItem(MENU_PROFILE_EXP_VEL_830_STEP8, L"Experimental 1.0.18: 830px/s Step-8ms (6.7px/8ms, 125Hz)", TimingProfile::ExpVel830Step8);
-        addProfileItem(MENU_PROFILE_EXP_VEL_830_SAFE, L"Experimental 1.0.18: 830px/s + Extra-Safe 120ms Trans", TimingProfile::ExpVel830Safe);
-        addProfileItem(MENU_PROFILE_EXP_FAST_400, L"Fallback Candidate: 400px/s Dense (4px/10ms)", TimingProfile::ExpFast400);
+        for (const auto& entry : kProfileMenuEntries) {
+            UINT flags = MF_STRING | ((m_cfg.timing.profile == entry.profile) ? MF_CHECKED : 0);
+            AppendMenuW(profileMenu, flags, entry.id, entry.label);
+            if (entry.separatorAfter) {
+                AppendMenuW(profileMenu, MF_SEPARATOR, 0, nullptr);
+            }
+        }
         if (m_cfg.timing.profile == TimingProfile::Custom) {
             AppendMenuW(profileMenu, MF_SEPARATOR, 0, nullptr);
             AppendMenuW(profileMenu, MF_STRING | MF_CHECKED | MF_GRAYED, 0, L"Custom (config.ini)");
@@ -258,29 +274,16 @@ void Application::showTrayContextMenu() {
         if (!m_dotaFocused) {
             showStartupHintIfNeeded();
         }
-    } else if (cmd == MENU_PROFILE_REFERENCE_1014) {
-        applyTimingPreset(m_cfg.timing, TimingProfile::Reference1014);
-        saveConfig(m_cfg);
-    } else if (cmd == MENU_PROFILE_LEGACY_109_EXACT) {
-        applyTimingPreset(m_cfg.timing, TimingProfile::Legacy109Exact);
-        saveConfig(m_cfg);
-    } else if (cmd == MENU_PROFILE_QUALITY_1014) {
-        applyTimingPreset(m_cfg.timing, TimingProfile::Quality1014);
-        saveConfig(m_cfg);
-    } else if (cmd == MENU_PROFILE_EXP_VEL_830) {
-        applyTimingPreset(m_cfg.timing, TimingProfile::ExpVel830);
-        saveConfig(m_cfg);
-    } else if (cmd == MENU_PROFILE_EXP_VEL_830_STEP8) {
-        applyTimingPreset(m_cfg.timing, TimingProfile::ExpVel830Step8);
-        saveConfig(m_cfg);
-    } else if (cmd == MENU_PROFILE_EXP_VEL_830_SAFE) {
-        applyTimingPreset(m_cfg.timing, TimingProfile::ExpVel830Safe);
-        saveConfig(m_cfg);
-    } else if (cmd == MENU_PROFILE_EXP_FAST_400) {
-        applyTimingPreset(m_cfg.timing, TimingProfile::ExpFast400);
-        saveConfig(m_cfg);
     } else if (cmd == MENU_EXIT) {
         PostQuitMessage(0);
+    } else {
+        for (const auto& entry : kProfileMenuEntries) {
+            if (cmd == entry.id) {
+                applyTimingPreset(m_cfg.timing, entry.profile);
+                saveConfig(m_cfg);
+                break;
+            }
+        }
     }
 }
 
@@ -539,7 +542,7 @@ void Application::closeInputDialog(bool submit) {
                 !previewPlan.strokes.empty()) {
                 executeDrawAsync(std::move(previewPlan));
             } else {
-                executeDrawAsync(planDrawing(textToDraw, calRect));
+                executeDrawAsync(planDrawing(textToDraw, calRect, m_cfg.timing.glyphSet));
             }
             return;
         }

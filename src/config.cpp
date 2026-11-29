@@ -64,7 +64,10 @@ TimingConfig readNumericTimingFields(const std::wstring& path, TimingConfig base
                                                static_cast<int>(base.executionMode), path), 0, 1) == 1)
                              ? ExecutionMode::Legacy109Gtc
                              : ExecutionMode::ScheduleQpc;
-    base.interpolationMode = std::clamp(getIniInt(L"Timing", L"InterpolationMode", base.interpolationMode, path), 0, 4);
+    base.interpolationMode = std::clamp(getIniInt(L"Timing", L"InterpolationMode", base.interpolationMode, path), 0, 5);
+    base.glyphSet = (std::clamp(getIniInt(L"Timing", L"GlyphSet", static_cast<int>(base.glyphSet), path), 0, 1) == 1)
+                        ? GlyphSet::Targeted1019
+                        : GlyphSet::Reference1014;
     base.holdCtrlThroughout = (getIniInt(L"Timing", L"HoldCtrlThroughout", base.holdCtrlThroughout ? 1 : 0, path) != 0);
     base.initialSettleMs = std::clamp(getIniInt(L"Timing", L"InitialSettleMs", base.initialSettleMs, path), 5, 300);
     base.ctrlSettleMs = std::clamp(getIniInt(L"Timing", L"CtrlSettleMs", base.ctrlSettleMs, path), 1, 150);
@@ -99,14 +102,16 @@ TimingConfig readNumericTimingFields(const std::wstring& path, TimingConfig base
 
 const wchar_t* timingProfileKeyName(TimingProfile profile) {
     switch (profile) {
-    case TimingProfile::Reference1014:  return L"Reference1014";
-    case TimingProfile::Legacy109Exact: return L"Legacy109Exact";
-    case TimingProfile::Quality1014:    return L"Quality1014";
-    case TimingProfile::ExpFast400:     return L"ExpFast400";
-    case TimingProfile::ExpVel830:      return L"ExpVel830";
-    case TimingProfile::ExpVel830Step8: return L"ExpVel830Step8";
-    case TimingProfile::ExpVel830Safe:  return L"ExpVel830Safe";
-    case TimingProfile::Custom:         return L"Custom";
+    case TimingProfile::Reference1014:   return L"Reference1014";
+    case TimingProfile::Legacy109Exact:  return L"Legacy109Exact";
+    case TimingProfile::Quality1014:     return L"Quality1014";
+    case TimingProfile::ExpFast400:      return L"ExpFast400";
+    case TimingProfile::ExpVel830:       return L"ExpVel830";
+    case TimingProfile::ExpVel830Step8:  return L"ExpVel830Step8";
+    case TimingProfile::ExpVel830Safe:   return L"ExpVel830Safe";
+    case TimingProfile::Fidelity1019:    return L"Fidelity1019";
+    case TimingProfile::Fidelity1019Env: return L"Fidelity1019Env";
+    case TimingProfile::Custom:          return L"Custom";
     }
     return L"Reference1014";
 }
@@ -136,6 +141,12 @@ TimingProfile parseTimingProfileName(const std::wstring& name) {
     }
     if (equalsInsensitive(name, L"ExpVel830Safe")) {
         return TimingProfile::ExpVel830Safe;
+    }
+    if (equalsInsensitive(name, L"Fidelity1019")) {
+        return TimingProfile::Fidelity1019;
+    }
+    if (equalsInsensitive(name, L"Fidelity1019Env")) {
+        return TimingProfile::Fidelity1019Env;
     }
     if (equalsInsensitive(name, L"Custom")) {
         return TimingProfile::Custom;
@@ -264,6 +275,29 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
 
     if (profile == TimingProfile::ExpVel830Safe) {
         return makeVelocityEnvelopePreset(TimingProfile::ExpVel830Safe, 5.1, 6, true);
+    }
+
+    if (profile == TimingProfile::Fidelity1019 || profile == TimingProfile::Fidelity1019Env) {
+        cfg = makeVelocityEnvelopePreset(profile, 5.1, 6, false);
+        cfg.interpolationMode = 5; // 1.0.19 short-segment full precision envelope
+        cfg.glyphSet = (profile == TimingProfile::Fidelity1019) ? GlyphSet::Targeted1019 : GlyphSet::Reference1014;
+        cfg.nearCornerStepPx = 3.0;
+        cfg.bevelStepMs = 9;
+        cfg.reversalStepPx = 2.0;
+        cfg.reversalStepMs = 12;
+        cfg.precisionZonePx = 4.5;
+        cfg.initialSettleMs = 52;
+        cfg.releaseGapMs = 11;
+        cfg.postReleaseSettleMs = 38;
+        cfg.prePressSettleMs = 22;
+        cfg.ctrlSettleMs = 15;
+        cfg.postPressSettleMs = 22;
+        cfg.bevelPauseMs = 15;
+        cfg.cornerPauseMs = 24;
+        cfg.reversalPauseMs = 28;
+        cfg.endDwellMs = 25;
+        cfg.finalSettleMs = 14;
+        return cfg;
     }
 
     // Quality1014: exact historical 1.0.14 AdaptiveFast control.
@@ -413,6 +447,7 @@ bool saveConfig(const AppConfig& cfg) {
     WritePrivateProfileStringW(L"Timing", L"Profile", timingProfileKeyName(cfg.timing.profile), path.c_str());
     WritePrivateProfileStringW(L"Timing", L"AppliedProfile", timingProfileKeyName(cfg.timing.appliedProfile), path.c_str());
     writeIniInt(L"Timing", L"ExecutionMode", static_cast<int>(cfg.timing.executionMode), path);
+    writeIniInt(L"Timing", L"GlyphSet", static_cast<int>(cfg.timing.glyphSet), path);
     writeIniInt(L"Timing", L"InterpolationMode", cfg.timing.interpolationMode, path);
     writeIniInt(L"Timing", L"HoldCtrlThroughout", cfg.timing.holdCtrlThroughout ? 1 : 0, path);
     writeIniInt(L"Timing", L"InitialSettleMs", cfg.timing.initialSettleMs, path);

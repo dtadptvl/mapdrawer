@@ -271,6 +271,18 @@ void testLayoutAndGeometry() {
     renderPlanToPng(md::planDrawing(L"CAN WE HAVE A COFFEE", md::ScreenRect{15, 846, 235, 1065}), L"CAN WE HAVE A COFFEE", pathBuf);
     swprintf_s(pathBuf, L"%s\\preview_charset.png", outDir);
     renderPlanToPng(md::planDrawing(L"ABCDEFG HIJKLMN OPQRSTU VWXYZ 0123456789", md::ScreenRect{0, 0, 320, 320}), L"CHARSET", pathBuf);
+    swprintf_s(pathBuf, L"%s\\preview_aaaa_1019.png", outDir);
+    renderPlanToPng(md::planDrawing(L"AAAA", md::ScreenRect{15, 847, 232, 1065}, md::GlyphSet::Targeted1019), L"1.0.19 AAAA", pathBuf);
+    swprintf_s(pathBuf, L"%s\\preview_prq_1019.png", outDir);
+    renderPlanToPng(md::planDrawing(L"P R ?", md::ScreenRect{15, 847, 232, 1065}, md::GlyphSet::Targeted1019), L"1.0.19 P R ?", pathBuf);
+    swprintf_s(pathBuf, L"%s\\preview_bkb_1019.png", outDir);
+    renderPlanToPng(md::planDrawing(L"BUY BKB", md::ScreenRect{15, 847, 232, 1065}, md::GlyphSet::Targeted1019), L"1.0.19 BUY BKB", pathBuf);
+    swprintf_s(pathBuf, L"%s\\preview_doget_1019.png", outDir);
+    renderPlanToPng(md::planDrawing(L"DO U GET IT?", md::ScreenRect{15, 847, 232, 1065}, md::GlyphSet::Targeted1019), L"1.0.19 DO U GET IT?", pathBuf);
+    swprintf_s(pathBuf, L"%s\\preview_big_sentence_1019.png", outDir);
+    renderPlanToPng(md::planDrawing(L"I HAVE A BIG DICK", md::ScreenRect{15, 847, 232, 1065}, md::GlyphSet::Targeted1019), L"1.0.19 I HAVE A BIG DICK", pathBuf);
+    swprintf_s(pathBuf, L"%s\\preview_understand_1019.png", outDir);
+    renderPlanToPng(md::planDrawing(L"UNDERSTAND", md::ScreenRect{15, 847, 232, 1065}, md::GlyphSet::Targeted1019), L"1.0.19 UNDERSTAND", pathBuf);
 
     // Verify smart readability-aware word wrapping:
     // Short/medium words remain intact; excessively narrow words wrap into balanced readable lines.
@@ -457,6 +469,13 @@ void testConfigPersistenceAndOverlays() {
     CHECK(inputOv.planComputeCountForTest() == computesAfterOpen + 1);
     CHECK(inputOv.cachedPlan().lines.size() == 2);
 
+    // Switching to Fidelity1019 must pass Targeted1019 glyph set through to preview & execution plan.
+    inputOv.showForMinimap(md::ScreenRect{15, 816, 275, 1072},
+                           md::ScreenRect{0, 0, 1920, 1080},
+                           L"AA",
+                           md::makeTimingPreset(md::TimingProfile::Fidelity1019));
+    CHECK(inputOv.cachedPlan().strokes.size() == 4); // two 2-stroke 'A's
+
     confirmOv.showAboveMinimap(md::ScreenRect{15, 816, 275, 1072},
                                md::ScreenRect{0, 0, 1920, 1080});
     CHECK(confirmOv.isVisible());
@@ -550,58 +569,69 @@ void testSimulatedCanvasExecution() {
         if (pos != std::wstring::npos) exeName = exeName.substr(pos + 1);
         md::setTargetProcessNameForTest(exeName.c_str());
 
-        POINT origCursor{550, 550};
-        SetCursorPos(origCursor.x, origCursor.y);
+        auto runCanvasCheck = [&](const wchar_t* label, const md::DrawingPlan& plan, const md::TimingConfig& timing) {
+            g_log.ctrlDown = false;
+            g_log.mouseDown = false;
+            g_log.capturedStrokes.clear();
+            g_log.currentStroke.clear();
+
+            POINT origCursor{550, 550};
+            SetCursorPos(origCursor.x, origCursor.y);
+            std::atomic<bool> abortFlag{false};
+
+            md::DrawStats stats{};
+            HANDLE threadDone = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+            DWORD tid = 0;
+            struct ThreadArg {
+                const md::DrawingPlan* plan;
+                const md::TimingConfig* timing;
+                std::atomic<bool>* abortFlag;
+                md::DrawStats* stats;
+                HANDLE done;
+            } arg{&plan, &timing, &abortFlag, &stats, threadDone};
+
+            HANDLE hThread = CreateThread(nullptr, 0, [](LPVOID p) -> DWORD {
+                auto* a = static_cast<ThreadArg*>(p);
+                *a->stats = md::executeDrawingPlan(*a->plan, *a->timing, *a->abortFlag);
+                SetEvent(a->done);
+                return 0;
+            }, &arg, 0, &tid);
+
+            while (MsgWaitForMultipleObjects(1, &threadDone, FALSE, 15000, QS_ALLINPUT) == WAIT_OBJECT_0 + 1) {
+                while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+                    TranslateMessage(&m);
+                    DispatchMessageW(&m);
+                }
+            }
+            WaitForSingleObject(hThread, INFINITE);
+            CloseHandle(hThread);
+            CloseHandle(threadDone);
+
+            POINT afterCursor{};
+            GetCursorPos(&afterCursor);
+            const auto est = md::estimateExecution(plan, timing);
+
+            std::printf("Simulated Win32 Canvas execution for \"%ls\":\n", label);
+            std::printf("  completed=%d strokesDrawn=%zu/%zu captured=%zu elapsed=%.1fms (est=%.1fms) events=%zu failed=%zu\n",
+                        stats.completed ? 1 : 0, stats.strokesDrawn, plan.strokes.size(),
+                        g_log.capturedStrokes.size(), stats.elapsedMs, est.durationMs,
+                        stats.inputEventsSent, stats.failedInputEvents);
+
+            CHECK(stats.completed);
+            CHECK(!stats.inputSendFailed);
+            CHECK(stats.failedInputEvents == 0);
+            CHECK(stats.strokesDrawn == plan.strokes.size());
+            CHECK(g_log.capturedStrokes.size() == plan.strokes.size());
+            CHECK(std::abs(afterCursor.x - origCursor.x) <= 1);
+            CHECK(std::abs(afterCursor.y - origCursor.y) <= 1);
+            CHECK((GetAsyncKeyState(VK_CONTROL) & 0x8000) == 0);
+            CHECK((GetAsyncKeyState(VK_LBUTTON) & 0x8000) == 0);
+        };
 
         md::ScreenRect box{120, 120, 380, 380};
-        md::DrawingPlan plan = md::planDrawing(L"STOP FEEDING MID", box);
-        std::atomic<bool> abortFlag{false};
-
-        // Run message pump on main thread while executeDrawingPlan runs on worker thread
-        md::DrawStats stats{};
-        HANDLE threadDone = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        DWORD tid = 0;
-        struct ThreadArg {
-            const md::DrawingPlan* plan;
-            std::atomic<bool>* abortFlag;
-            md::DrawStats* stats;
-            HANDLE done;
-        } arg{&plan, &abortFlag, &stats, threadDone};
-
-        HANDLE hThread = CreateThread(nullptr, 0, [](LPVOID p) -> DWORD {
-            auto* a = static_cast<ThreadArg*>(p);
-            *a->stats = md::executeDrawingPlan(*a->plan, md::TimingConfig{}, *a->abortFlag);
-            SetEvent(a->done);
-            return 0;
-        }, &arg, 0, &tid);
-
-        while (MsgWaitForMultipleObjects(1, &threadDone, FALSE, 10000, QS_ALLINPUT) == WAIT_OBJECT_0 + 1) {
-            while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
-                TranslateMessage(&m);
-                DispatchMessageW(&m);
-            }
-        }
-        WaitForSingleObject(hThread, INFINITE);
-        CloseHandle(hThread);
-        CloseHandle(threadDone);
-
-        POINT afterCursor{};
-        GetCursorPos(&afterCursor);
-
-        std::printf("Simulated Win32 Canvas execution for \"STOP FEEDING MID\":\n");
-        std::printf("  completed=%d strokesDrawn=%zu/%zu captured=%zu elapsed=%.1fms events=%zu failed=%zu\n",
-                    stats.completed ? 1 : 0, stats.strokesDrawn, plan.strokes.size(),
-                    g_log.capturedStrokes.size(), stats.elapsedMs, stats.inputEventsSent, stats.failedInputEvents);
-
-        CHECK(stats.completed);
-        CHECK(!stats.inputSendFailed);
-        CHECK(stats.failedInputEvents == 0);
-        CHECK(stats.strokesDrawn == plan.strokes.size());
-        CHECK(g_log.capturedStrokes.size() == plan.strokes.size());
-        CHECK(std::abs(afterCursor.x - origCursor.x) <= 1);
-        CHECK(std::abs(afterCursor.y - origCursor.y) <= 1);
-        CHECK((GetAsyncKeyState(VK_CONTROL) & 0x8000) == 0);
-        CHECK((GetAsyncKeyState(VK_LBUTTON) & 0x8000) == 0);
+        runCanvasCheck(L"STOP FEEDING MID (Ref1014)", md::planDrawing(L"STOP FEEDING MID", box), md::TimingConfig{});
+        const md::TimingConfig fidCfg = md::makeTimingPreset(md::TimingProfile::Fidelity1019);
+        runCanvasCheck(L"A BARK? (Fidelity1019)", md::planDrawing(L"A BARK?", box, fidCfg.glyphSet), fidCfg);
 
         md::setTargetProcessNameForTest(nullptr);
     } else {
@@ -755,12 +785,13 @@ void testRemoteAndInjectedInputHandling() {
 }
 
 void testAdaptiveVelocityAndTimingProfiles() {
-    // 1. Verify safe 1.0.14 Reference default, historical controls (1.0.9 & 1.0.14),
-    // and 1.0.18 variable-speed (~830 px/s) + 400 px/s fallback profiles.
+    // 1. Verify safe 1.0.14 Reference default, historical controls (1.0.9, 1.0.14, 1.0.18),
+    // and 1.0.19 High-Speed Fidelity profiles.
     const md::TimingConfig defCfg;
-    CHECK(defCfg.version == 18);
+    CHECK(defCfg.version == 19);
     CHECK(defCfg.profile == md::TimingProfile::Reference1014);
     CHECK(defCfg.executionMode == md::ExecutionMode::ScheduleQpc);
+    CHECK(defCfg.glyphSet == md::GlyphSet::Reference1014);
     CHECK(defCfg.interpolationMode == 2);
     CHECK(!defCfg.holdCtrlThroughout);
     CHECK(defCfg.moveStepMs == 10);
@@ -787,10 +818,12 @@ void testAdaptiveVelocityAndTimingProfiles() {
 
     const md::TimingConfig vel830Prof = md::makeTimingPreset(md::TimingProfile::ExpVel830);
     CHECK(vel830Prof.executionMode == md::ExecutionMode::ScheduleQpc);
+    CHECK(vel830Prof.glyphSet == md::GlyphSet::Reference1014);
     CHECK(vel830Prof.interpolationMode == 4);
     CHECK(!vel830Prof.holdCtrlThroughout);
     CHECK(std::abs(vel830Prof.cruiseStepPx - 5.1) < 1e-6);
     CHECK(vel830Prof.moveStepMs == 6);
+    CHECK(vel830Prof.bevelPauseMs == 8);
     CHECK(vel830Prof.releaseGapMs + vel830Prof.postReleaseSettleMs >= 46);
     CHECK(vel830Prof.prePressSettleMs + vel830Prof.ctrlSettleMs >= 34);
 
@@ -804,7 +837,26 @@ void testAdaptiveVelocityAndTimingProfiles() {
     CHECK(vel830SafeProf.releaseGapMs + vel830SafeProf.postReleaseSettleMs >= 52);
     CHECK(vel830SafeProf.prePressSettleMs + vel830SafeProf.ctrlSettleMs >= 42);
 
-    // 2. Verify velocity envelope behavior, straight-segment speed metrics, and zero wait-skipping on short edges.
+    const md::TimingConfig fid1019Prof = md::makeTimingPreset(md::TimingProfile::Fidelity1019);
+    CHECK(fid1019Prof.executionMode == md::ExecutionMode::ScheduleQpc);
+    CHECK(fid1019Prof.glyphSet == md::GlyphSet::Targeted1019);
+    CHECK(fid1019Prof.interpolationMode == 5);
+    CHECK(!fid1019Prof.holdCtrlThroughout);
+    CHECK(std::abs(fid1019Prof.cruiseStepPx - 5.1) < 1e-6);
+    CHECK(fid1019Prof.moveStepMs == 6);
+    CHECK(std::abs(fid1019Prof.nearCornerStepPx - 3.0) < 1e-6);
+    CHECK(fid1019Prof.bevelStepMs == 9);
+    CHECK(fid1019Prof.bevelPauseMs == 15);
+    CHECK(fid1019Prof.cornerPauseMs == 24);
+    CHECK(fid1019Prof.endDwellMs == 25);
+    CHECK(fid1019Prof.releaseGapMs + fid1019Prof.postReleaseSettleMs >= 49);
+    CHECK(fid1019Prof.prePressSettleMs + fid1019Prof.ctrlSettleMs >= 37);
+
+    const md::TimingConfig fid1019EnvProf = md::makeTimingPreset(md::TimingProfile::Fidelity1019Env);
+    CHECK(fid1019EnvProf.interpolationMode == 5);
+    CHECK(fid1019EnvProf.glyphSet == md::GlyphSet::Reference1014);
+
+    // 2. Verify velocity envelope behavior, straight-segment speed metrics, and 1.0.19 short-segment precision.
     {
         md::DrawingPlan longPlan;
         longPlan.targetRect = md::ScreenRect{0, 0, 300, 300};
@@ -813,7 +865,8 @@ void testAdaptiveVelocityAndTimingProfiles() {
         };
         longPlan.totalInkPx = 200.0;
 
-        for (const auto& prof : {defCfg, leg109Prof, qualProf, fast400Prof, vel830Prof, vel830Step8Prof, vel830SafeProf}) {
+        for (const auto& prof : {defCfg, leg109Prof, qualProf, fast400Prof, vel830Prof,
+                                 vel830Step8Prof, vel830SafeProf, fid1019Prof, fid1019EnvProf}) {
             const auto est = md::estimateExecution(longPlan, prof);
             const auto ins = md::collectDrawingInputsForTest(longPlan, prof, POINT{10, 10}, false);
             CHECK(est.inputEvents == ins.size());
@@ -826,25 +879,45 @@ void testAdaptiveVelocityAndTimingProfiles() {
         const auto est830 = md::estimateExecution(longPlan, vel830Prof);
         const auto est830Safe = md::estimateExecution(longPlan, vel830SafeProf);
         const auto estLeg109 = md::estimateExecution(longPlan, leg109Prof);
+        const auto estFid19 = md::estimateExecution(longPlan, fid1019Prof);
 
         CHECK(est830.durationMs < est830Safe.durationMs);
         CHECK(est830.durationMs < est400.durationMs);
         CHECK(est400.durationMs < estRef.durationMs);
+        CHECK(estFid19.durationMs < est400.durationMs);
+        CHECK(estFid19.durationMs < estRef.durationMs);
         CHECK(est830.expectedStraightPxPerSec >= 780.0 && est830.expectedStraightPxPerSec <= 920.0);
+        CHECK(estFid19.expectedStraightPxPerSec >= 780.0 && estFid19.expectedStraightPxPerSec <= 920.0);
         CHECK(est830.averageDrawPxPerSec < est830.expectedStraightPxPerSec);
         CHECK(est830.cruiseInkPx < longPlan.totalInkPx); // vertices & ends decelerate cleanly
         CHECK(estLeg109.durationMs > estLeg109.nominalDurationMs);
 
-        // Short 6 px segment: mode 4 must emit >= 2 steps with nonzero wait before arrival dwell
-        md::DrawingPlan shortPlan;
-        shortPlan.targetRect = md::ScreenRect{0, 0, 300, 300};
-        shortPlan.strokes = {{{50.0, 50.0}, {56.0, 50.0}}};
-        const auto estShort = md::estimateExecution(shortPlan, vel830Prof);
-        CHECK(estShort.moveEvents >= 3);
-        CHECK(estShort.moveDurationMs > 0.0);
+        // Short 8 px bevel proxy & 8.6 px '?' dot:
+        // Mode 4 (ExpVel830) forced ~35% cruise onto 8 px segments, whereas Mode 5 (Fidelity1019)
+        // must keep short bevel/dot segments completely out of high-speed cruise (cruiseInkPx == 0).
+        md::DrawingPlan bevelPlan;
+        bevelPlan.targetRect = md::ScreenRect{0, 0, 300, 300};
+        bevelPlan.strokes = {
+            {{50.0, 50.0}, {50.0, 42.0}, {58.0, 42.0}}
+        };
+        const auto estBevel830 = md::estimateExecution(bevelPlan, vel830Prof);
+        const auto estBevel19 = md::estimateExecution(bevelPlan, fid1019Prof);
+        CHECK(estBevel830.cruiseInkPx > 0.0);
+        CHECK(estBevel19.cruiseInkPx == 0.0);
+        CHECK(estBevel19.cruiseDurationMs == 0.0);
+        CHECK(estBevel19.moveDurationMs > estBevel830.moveDurationMs);
+        CHECK(estBevel19.dwellDurationMs > estBevel830.dwellDurationMs);
+
+        md::DrawingPlan dotPlan;
+        dotPlan.targetRect = md::ScreenRect{0, 0, 300, 300};
+        dotPlan.strokes = {{{50.0, 50.0}, {50.0, 58.6}}};
+        const auto estDot19 = md::estimateExecution(dotPlan, fid1019Prof);
+        CHECK(estDot19.cruiseInkPx == 0.0);
+        CHECK(estDot19.moveEvents >= 4); // start move + >= 2 precision steps + arrival
+        CHECK(estDot19.moveDurationMs > 0.0);
     }
 
-    // 3. Verify 1.0.14 closed-path seam relocation & rounded-bevel B on O, 0, D, Q, 8, B.
+    // 3. Verify 1.0.14 closed-path baselines AND 1.0.19 Targeted1019 glyph fixes.
     for (wchar_t ch : {L'O', L'0', L'D', L'Q'}) {
         const md::GlyphDef* g = md::getGlyph(ch);
         CHECK(g != nullptr && !g->strokes.empty());
@@ -864,6 +937,25 @@ void testAdaptiveVelocityAndTimingProfiles() {
         CHECK(gB->strokes[0].size() == 13);
         CHECK(gB->strokes[0].front().x == 0.0 && gB->strokes[0].front().y < 0.45);
         CHECK(gB->strokes[0].back().x < 0.45 && std::abs(gB->strokes[0].back().y - 0.48) < 1e-6);
+
+        const md::GlyphDef* gARef = md::getGlyph(L'A', md::GlyphSet::Reference1014);
+        const md::GlyphDef* gA19 = md::getGlyph(L'A', md::GlyphSet::Targeted1019);
+        CHECK(gARef != nullptr && gARef->strokes.size() == 1);
+        CHECK(gA19 != nullptr && gA19->strokes.size() == 2);
+        CHECK(std::abs(gARef->width - gA19->width) < 1e-6);
+        CHECK(gA19->strokes[0].size() == 3); // clean inverted V without 180-deg retrace
+        CHECK(gA19->strokes[1].size() == 2); // independent left-to-right crossbar
+        CHECK(gA19->strokes[1].front().x < 0.14 && gA19->strokes[1].back().x > 0.58);
+
+        const md::GlyphDef* gP19 = md::getGlyph(L'P', md::GlyphSet::Targeted1019);
+        const md::GlyphDef* gR19 = md::getGlyph(L'R', md::GlyphSet::Targeted1019);
+        const md::GlyphDef* gQ19 = md::getGlyph(L'?', md::GlyphSet::Targeted1019);
+        CHECK(gP19 != nullptr && gP19->strokes[0].back().y <= 0.32 + 1e-6);
+        CHECK(gR19 != nullptr && gR19->strokes.size() == 2 &&
+              gR19->strokes[0].back().y <= 0.32 + 1e-6 &&
+              gR19->strokes[1].front().x <= 0.34);
+        CHECK(gQ19 != nullptr && gQ19->strokes.size() == 2 &&
+              (gQ19->strokes[1][1].y - gQ19->strokes[1][0].y) >= 0.159);
     }
 
     // 4. Verify INI handling:
@@ -904,30 +996,55 @@ void testAdaptiveVelocityAndTimingProfiles() {
         WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"Balanced1016", cfgPath.c_str());
         md::AppConfig recovered = md::loadConfig();
         CHECK(recovered.calib.valid);
-        CHECK(recovered.timing.version == 18);
+        CHECK(recovered.timing.version == 19);
         CHECK(recovered.timing.profile == md::TimingProfile::Reference1014);
         CHECK(recovered.timing.interpolationMode == 2);
 
-        // Existing 1.0.17 Reference1014 config -> remains Reference1014 (no silent experimental promotion).
-        WritePrivateProfileStringW(L"Timing", L"Version", L"17", cfgPath.c_str());
+        // Existing 1.0.18 Reference1014 config -> remains Reference1014 without silent promotion.
+        WritePrivateProfileStringW(L"Timing", L"Version", L"18", cfgPath.c_str());
         WritePrivateProfileStringW(L"Timing", L"Profile", L"Reference1014", cfgPath.c_str());
         WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"Reference1014", cfgPath.c_str());
         WritePrivateProfileStringW(L"Timing", L"InterpolationMode", L"2", cfgPath.c_str());
         WritePrivateProfileStringW(L"Timing", L"MoveStepMs", L"10", cfgPath.c_str());
         WritePrivateProfileStringW(L"Timing", L"MoveStepPx", L"3.0", cfgPath.c_str());
+        DeleteFileW(cfgPath.c_str());
+        WritePrivateProfileStringW(L"Calibration", L"Valid", L"1", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Calibration", L"Side", L"0", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Calibration", L"MarginHorizRatio", L"0.013889", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Calibration", L"MarginBottomRatio", L"0.013889", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Calibration", L"WidthRatio", L"0.200926", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Calibration", L"HeightRatio", L"0.201852", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Timing", L"Version", L"18", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Timing", L"Profile", L"Reference1014", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"Reference1014", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Timing", L"InterpolationMode", L"2", cfgPath.c_str());
         md::AppConfig stayRef = md::loadConfig();
         CHECK(stayRef.timing.profile == md::TimingProfile::Reference1014);
+        CHECK(stayRef.timing.glyphSet == md::GlyphSet::Reference1014);
         CHECK(stayRef.timing.interpolationMode == 2);
 
         // Explicit switch to ExpVel830 via Profile= in INI.
-        WritePrivateProfileStringW(L"Timing", L"Version", L"18", cfgPath.c_str());
         WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"Reference1014", cfgPath.c_str());
         WritePrivateProfileStringW(L"Timing", L"Profile", L"ExpVel830", cfgPath.c_str());
         md::AppConfig exp830 = md::loadConfig();
         CHECK(exp830.timing.profile == md::TimingProfile::ExpVel830);
         CHECK(exp830.timing.interpolationMode == 4);
+        CHECK(exp830.timing.glyphSet == md::GlyphSet::Reference1014);
         CHECK(exp830.timing.moveStepMs == 6);
         CHECK(std::abs(exp830.timing.cruiseStepPx - 5.1) < 1e-6);
+
+        // Explicit switch to Fidelity1019 & Fidelity1019Env via Profile= in INI.
+        WritePrivateProfileStringW(L"Timing", L"Profile", L"Fidelity1019", cfgPath.c_str());
+        md::AppConfig fid19Ini = md::loadConfig();
+        CHECK(fid19Ini.timing.profile == md::TimingProfile::Fidelity1019);
+        CHECK(fid19Ini.timing.interpolationMode == 5);
+        CHECK(fid19Ini.timing.glyphSet == md::GlyphSet::Targeted1019);
+
+        WritePrivateProfileStringW(L"Timing", L"Profile", L"Fidelity1019Env", cfgPath.c_str());
+        md::AppConfig fid19EnvIni = md::loadConfig();
+        CHECK(fid19EnvIni.timing.profile == md::TimingProfile::Fidelity1019Env);
+        CHECK(fid19EnvIni.timing.interpolationMode == 5);
+        CHECK(fid19EnvIni.timing.glyphSet == md::GlyphSet::Reference1014);
 
         if (hadBackup) {
             HANDLE h = CreateFileW(cfgPath.c_str(), GENERIC_WRITE, 0, nullptr,
@@ -942,50 +1059,45 @@ void testAdaptiveVelocityAndTimingProfiles() {
         }
     }
 
-    // 5. Compare all 11 regression inputs across historical controls & 1.0.18 profiles on 217x218 px.
+    // 5. Compare all 12 regression inputs across historical controls, 1.0.18, and 1.0.19 profiles on 217x218 px.
     const md::ScreenRect cal217{15, 847, 232, 1065}; // 217x218
     const wchar_t* regInputs[] = {
-        L"IIII", L"LLLL", L"OOOO", L"BBBB", L"GG", L"FEEDER",
+        L"AAAA", L"IIII", L"LLLL", L"OOOO", L"BBBB", L"GG", L"FEEDER",
         L"BUY BKB", L"UNDERSTAND", L"STOP FEEDING MID", L"DO U GET IT?", L"I HAVE A BIG DICK"
     };
-    std::printf("=== 1.0.18 Profile Schedule Diagnostics (217x218 px, Readable 1.0.14 Scale Caps) ===\n");
-    std::printf("Input              | Scale     | Ref1014      | Leg109GTC      | Qual1014    | ExpFast400  | ExpVel830 (M+D+T, ev, Straight / Avg)\n");
+    std::printf("=== 1.0.19 Schedule Diagnostics (217x218 px, Readable 1.0.14 Scale Caps) ===\n");
+    std::printf("Input              | Scale     | Ref1014      | Leg109GTC      | ExpVel830    | Fid1019Env (+%%)   | Fidelity1019 (+%%, M+D+T, ev, Str/Avg px/s)\n");
     for (const wchar_t* s : regInputs) {
-        md::DrawingPlan p = md::planDrawing(s, cal217);
-        auto eRef = md::estimateExecution(p, defCfg);
-        auto eLeg = md::estimateExecution(p, leg109Prof);
-        auto eQual = md::estimateExecution(p, qualProf);
-        auto e400 = md::estimateExecution(p, fast400Prof);
-        auto e830 = md::estimateExecution(p, vel830Prof);
-        auto e830s8 = md::estimateExecution(p, vel830Step8Prof);
-        auto e830safe = md::estimateExecution(p, vel830SafeProf);
+        md::DrawingPlan pRef = md::planDrawing(s, cal217, md::GlyphSet::Reference1014);
+        md::DrawingPlan p19 = md::planDrawing(s, cal217, md::GlyphSet::Targeted1019);
+        CHECK(std::abs(pRef.glyphWidthScalePx - p19.glyphWidthScalePx) < 1e-6);
+        CHECK(std::abs(pRef.glyphHeightPx - p19.glyphHeightPx) < 1e-6);
+        CHECK(pRef.lines == p19.lines);
+
+        auto eRef = md::estimateExecution(pRef, defCfg);
+        auto eLeg = md::estimateExecution(pRef, leg109Prof);
+        auto e400 = md::estimateExecution(pRef, fast400Prof);
+        auto e830 = md::estimateExecution(pRef, vel830Prof);
+        auto eF19Env = md::estimateExecution(pRef, fid1019EnvProf);
+        auto eF19 = md::estimateExecution(p19, fid1019Prof);
         CHECK(e830.durationMs < e400.durationMs);
         CHECK(e400.durationMs < eRef.durationMs);
-        CHECK(e830.expectedStraightPxPerSec >= 740.0);
-        (void)e830s8;
-        (void)e830safe;
-        std::printf("%-18ls | %4.1fx%4.1f | %5.2fs(%3zu) | %4.2f/%4.2fs(%3zu) | %4.2fs(%3zu) | %4.2fs(%3zu) | %4.2fs (%4.2f+%4.2f+%4.2f, %3zu, %3.0f/%3.0f px/s)\n",
-                    s, p.glyphWidthScalePx, p.glyphHeightPx,
+        CHECK(eF19.durationMs < eRef.durationMs);
+        CHECK(eF19Env.durationMs >= e830.durationMs);
+        CHECK(eF19.expectedStraightPxPerSec >= 760.0);
+
+        const double envPct = ((eF19Env.durationMs - e830.durationMs) / e830.durationMs) * 100.0;
+        const double fidPct = ((eF19.durationMs - e830.durationMs) / e830.durationMs) * 100.0;
+        std::printf("%-18ls | %4.1fx%4.1f | %5.2fs(%3zu) | %4.2f/%4.2fs(%3zu) | %4.2fs(%3zu) | %4.2fs (+%4.1f%%) | %4.2fs (+%4.1f%%, %4.2f+%4.2f+%4.2f, %3zu, %3.0f/%3.0f)\n",
+                    s, p19.glyphWidthScalePx, p19.glyphHeightPx,
                     eRef.durationMs / 1000.0, eRef.inputEvents,
                     eLeg.durationMs / 1000.0, eLeg.nominalDurationMs / 1000.0, eLeg.inputEvents,
-                    eQual.durationMs / 1000.0, eQual.inputEvents,
-                    e400.durationMs / 1000.0, e400.inputEvents,
-                    e830.durationMs / 1000.0,
-                    e830.moveDurationMs / 1000.0, e830.dwellDurationMs / 1000.0, e830.transitionDurationMs / 1000.0,
-                    e830.inputEvents,
-                    e830.expectedStraightPxPerSec, e830.averageDrawPxPerSec);
-    }
-
-    std::printf("\n=== 1.0.18 Variants Comparison (ExpVel830 vs Step8 vs SafeTrans) ===\n");
-    for (const wchar_t* s : regInputs) {
-        md::DrawingPlan p = md::planDrawing(s, cal217);
-        auto e830 = md::estimateExecution(p, vel830Prof);
-        auto eS8 = md::estimateExecution(p, vel830Step8Prof);
-        auto eSafe = md::estimateExecution(p, vel830SafeProf);
-        std::printf("%-18ls | ExpVel830: %4.2fs(%3zu ev) | Step8ms: %4.2fs(%3zu ev) | SafeTrans: %4.2fs(%3zu ev)\n",
-                    s, e830.durationMs / 1000.0, e830.inputEvents,
-                    eS8.durationMs / 1000.0, eS8.inputEvents,
-                    eSafe.durationMs / 1000.0, eSafe.inputEvents);
+                    e830.durationMs / 1000.0, e830.inputEvents,
+                    eF19Env.durationMs / 1000.0, envPct,
+                    eF19.durationMs / 1000.0, fidPct,
+                    eF19.moveDurationMs / 1000.0, eF19.dwellDurationMs / 1000.0, eF19.transitionDurationMs / 1000.0,
+                    eF19.inputEvents,
+                    eF19.expectedStraightPxPerSec, eF19.averageDrawPxPerSec);
     }
 }
 
