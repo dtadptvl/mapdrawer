@@ -75,14 +75,17 @@ enum class TimingProfile {
     Fidelity1020Dwell = 11,  // Advanced control 1.0.20: 42ms extended endpoint dwell only
     Fidelity1020Retrace = 12,// Standard Fast: 4.0px stroke-aligned endpoint retrace only (~850 px/s)
     Fidelity1021 = 13,       // Experimental 1.0.21: Mode 7 localized bevel/corner/spur/crossbar polish + trimmed endpoint dwells
-    SamplingRobust = 14,     // Experimental 1.0.22: Mode 8 phase-independent corner/bevel/endpoint sampling protection (~850 px/s)
-    SamplingStrokeRel = 15,  // Experimental 1.0.22: Mode 9 QPC stroke-relative timing (~49.5ms origin at LMB down)
-    SamplingFast = 16,       // Experimental 1.0.23: Mode 10 Sampling-Aware Fast (~1550 px/s cruise + selective/compact protection)
-    Custom = 17
+    SamplingRobust = 14,       // Experimental 1.0.22 / 1.0.24 A: Mode 8 phase-independent corner/bevel/endpoint sampling protection (~850 px/s)
+    SamplingStrokeRel = 15,    // Experimental 1.0.22: Mode 9 QPC stroke-relative timing (~49.5ms origin at LMB down)
+    SamplingFast = 16,         // Legacy 1.0.23: Mode 10 Sampling-Aware Fast (known 1.0.23 live regression)
+    SamplingRobust1100 = 17,   // 1.0.24 A/B B: SamplingRobust + 6.6px/6ms (1100 px/s) cruise only
+    SamplingRobust1300 = 18,   // 1.0.24 A/B C: SamplingRobust + 7.8px/6ms (1300 px/s) cruise only
+    SamplingFastSafeTrans = 19,// 1.0.24 A/B D: 1.0.23 Mode 10 + restored 1.0.22 Robust transitions
+    Custom = 20
 };
 
 struct TimingConfig {
-    int version = 23;
+    int version = 24;
     ExecutionMode executionMode = ExecutionMode::ScheduleQpc;
     TimingProfile profile = TimingProfile::Reference1014;
     TimingProfile appliedProfile = TimingProfile::Reference1014;

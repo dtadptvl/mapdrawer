@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -790,7 +791,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
     // 1. Verify safe 1.0.14 Reference default, historical controls (1.0.9, 1.0.14, 1.0.18),
     // and 1.0.19 High-Speed Fidelity profiles.
     const md::TimingConfig defCfg;
-    CHECK(defCfg.version == 23);
+    CHECK(defCfg.version == 24);
     CHECK(defCfg.profile == md::TimingProfile::Reference1014);
     CHECK(defCfg.executionMode == md::ExecutionMode::ScheduleQpc);
     CHECK(defCfg.glyphSet == md::GlyphSet::Reference1014);
@@ -952,6 +953,42 @@ void testAdaptiveVelocityAndTimingProfiles() {
     CHECK(sampFastProf.releaseGapMs + sampFastProf.postReleaseSettleMs >= 48);
     CHECK(sampFastProf.prePressSettleMs + sampFastProf.ctrlSettleMs >= 17);
 
+    // 1.0.24 controlled A/B Profiles B, C (cruise-only changes from SamplingRobust) & D (Mode 10 + Robust transitions).
+    const md::TimingConfig sampRob1100Prof = md::makeTimingPreset(md::TimingProfile::SamplingRobust1100);
+    CHECK(sampRob1100Prof.interpolationMode == 8);
+    CHECK(std::abs(sampRob1100Prof.cruiseStepPx - 6.6) < 1e-6);
+    CHECK(sampRob1100Prof.moveStepMs == sampRobustProf.moveStepMs);
+    CHECK(std::abs(sampRob1100Prof.minPrecisionSegPx - sampRobustProf.minPrecisionSegPx) < 1e-6);
+    CHECK(std::abs(sampRob1100Prof.endLandingZonePx - sampRobustProf.endLandingZonePx) < 1e-6);
+    CHECK(std::abs(sampRob1100Prof.endCoreZonePx - sampRobustProf.endCoreZonePx) < 1e-6);
+    CHECK(!sampRob1100Prof.selectiveSeamRetrace);
+    CHECK(sampRob1100Prof.initialSettleMs == 52 && sampRob1100Prof.prePressSettleMs == 22);
+    CHECK(sampRob1100Prof.ctrlSettleMs == 15 && sampRob1100Prof.postPressSettleMs == 24);
+    CHECK(sampRob1100Prof.releaseGapMs == 12 && sampRob1100Prof.postReleaseSettleMs == 36 && sampRob1100Prof.finalSettleMs == 14);
+
+    const md::TimingConfig sampRob1300Prof = md::makeTimingPreset(md::TimingProfile::SamplingRobust1300);
+    CHECK(sampRob1300Prof.interpolationMode == 8);
+    CHECK(std::abs(sampRob1300Prof.cruiseStepPx - 7.8) < 1e-6);
+    CHECK(sampRob1300Prof.moveStepMs == sampRobustProf.moveStepMs);
+    CHECK(std::abs(sampRob1300Prof.minPrecisionSegPx - sampRobustProf.minPrecisionSegPx) < 1e-6);
+    CHECK(std::abs(sampRob1300Prof.endLandingZonePx - sampRobustProf.endLandingZonePx) < 1e-6);
+    CHECK(!sampRob1300Prof.selectiveSeamRetrace);
+    CHECK(sampRob1300Prof.initialSettleMs == 52 && sampRob1300Prof.prePressSettleMs == 22 && sampRob1300Prof.ctrlSettleMs == 15);
+
+    const md::TimingConfig sampFastFixProf = md::makeTimingPreset(md::TimingProfile::SamplingFastSafeTrans);
+    CHECK(sampFastFixProf.interpolationMode == 10);
+    CHECK(std::abs(sampFastFixProf.cruiseStepPx - 9.5) < 1e-6);
+    CHECK(std::abs(sampFastFixProf.endLandingZonePx - 7.0) < 1e-6);
+    CHECK(std::abs(sampFastFixProf.endCoreZonePx - 2.8) < 1e-6);
+    CHECK(sampFastFixProf.selectiveSeamRetrace && sampFastFixProf.seamEndDwellMs == 15);
+    CHECK(sampFastFixProf.initialSettleMs == 52);
+    CHECK(sampFastFixProf.prePressSettleMs == 22);
+    CHECK(sampFastFixProf.ctrlSettleMs == 15);
+    CHECK(sampFastFixProf.postPressSettleMs == 24);
+    CHECK(sampFastFixProf.releaseGapMs == 12);
+    CHECK(sampFastFixProf.postReleaseSettleMs == 36);
+    CHECK(sampFastFixProf.finalSettleMs == 14);
+
     // 2. Verify velocity envelope behavior, straight-segment speed metrics, and 1.0.19 short-segment precision.
     {
         md::DrawingPlan longPlan;
@@ -964,7 +1001,8 @@ void testAdaptiveVelocityAndTimingProfiles() {
         for (const auto& prof : {defCfg, leg109Prof, qualProf, fast400Prof, vel830Prof,
                                  vel830Step8Prof, vel830SafeProf, fid1019Prof, fid1019EnvProf,
                                  fid1020Prof, fid1020LandProf, fid1020DwellProf, fid1020RetraceProf,
-                                 fid1021Prof, sampRobustProf, sampStrRelProf, sampFastProf}) {
+                                 fid1021Prof, sampRobustProf, sampRob1100Prof, sampRob1300Prof,
+                                 sampStrRelProf, sampFastProf, sampFastFixProf}) {
             const auto est = md::estimateExecution(longPlan, prof);
             const auto ins = md::collectDrawingInputsForTest(longPlan, prof, POINT{10, 10}, false);
             CHECK(est.inputEvents == ins.size());
@@ -1094,7 +1132,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
         WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"Balanced1016", cfgPath.c_str());
         md::AppConfig recovered = md::loadConfig();
         CHECK(recovered.calib.valid);
-        CHECK(recovered.timing.version == 23);
+        CHECK(recovered.timing.version == 24);
         CHECK(recovered.timing.profile == md::TimingProfile::Reference1014);
         CHECK(recovered.timing.interpolationMode == 2);
 
@@ -1167,15 +1205,29 @@ void testAdaptiveVelocityAndTimingProfiles() {
                           {L"SamplingAwareStrokeRel", md::TimingProfile::SamplingStrokeRel},
                           {L"SamplingFast", md::TimingProfile::SamplingFast},
                           {L"SamplingAwareFast", md::TimingProfile::SamplingFast},
-                          {L"Fast1023", md::TimingProfile::SamplingFast}}) {
-            WritePrivateProfileStringW(L"Timing", L"Version", L"23", cfgPath.c_str());
+                          {L"Fast1023", md::TimingProfile::SamplingFast},
+                          {L"SamplingRobust1100", md::TimingProfile::SamplingRobust1100},
+                          {L"Robust1100", md::TimingProfile::SamplingRobust1100},
+                          {L"SamplingRobust1300", md::TimingProfile::SamplingRobust1300},
+                          {L"Robust1300", md::TimingProfile::SamplingRobust1300},
+                          {L"SamplingFastSafeTrans", md::TimingProfile::SamplingFastSafeTrans},
+                          {L"FastTransFix", md::TimingProfile::SamplingFastSafeTrans}}) {
+            WritePrivateProfileStringW(L"Timing", L"Version", L"24", cfgPath.c_str());
             WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"", cfgPath.c_str());
             WritePrivateProfileStringW(L"Timing", L"Profile", pair.first, cfgPath.c_str());
-            md::AppConfig loaded23 = md::loadConfig();
-            CHECK(loaded23.timing.profile == pair.second);
+            md::AppConfig loaded24 = md::loadConfig();
+            CHECK(loaded24.timing.profile == pair.second);
         }
 
-        // Preserve existing Version=21 Balanced (Fidelity1020) and Version=22 SamplingRobust without silent promotion.
+        // Preserve existing Version=23 Balanced / SamplingFast and Version=22 SamplingRobust without silent promotion.
+        WritePrivateProfileStringW(L"Timing", L"Version", L"23", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Timing", L"Profile", L"Fidelity1020", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"Fidelity1020", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Timing", L"InterpolationMode", L"6", cfgPath.c_str());
+        md::AppConfig preserved23 = md::loadConfig();
+        CHECK(preserved23.timing.profile == md::TimingProfile::Fidelity1020);
+        CHECK(preserved23.timing.interpolationMode == 6);
+
         WritePrivateProfileStringW(L"Timing", L"Version", L"22", cfgPath.c_str());
         WritePrivateProfileStringW(L"Timing", L"Profile", L"SamplingRobust", cfgPath.c_str());
         WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"SamplingRobust", cfgPath.c_str());
@@ -1915,6 +1967,330 @@ void testSamplingFastEngine1023() {
     }
 }
 
+struct SyntheticClientLagConfig {
+    const char* name = "";
+    double cursorCommitDelayMs = 0.0;
+    double ctrlDownDelayMs = 0.0;
+    double ctrlUpDelayMs = 0.0;
+    double leftDownDelayMs = 0.0;
+    double leftUpDelayMs = 0.0;
+    double pollPeriodMs = 0.0;
+};
+
+struct FullStreamMetrics {
+    size_t unintendedConnectorCount = 0;
+    double unintendedConnectorLengthPx = 0.0;
+    double maxOffPathPx = 0.0;
+    size_t missingStarts = 0;
+    size_t missingEndpoints = 0;
+};
+
+double pointToPlanMinDist(md::Vec2 p, const md::DrawingPlan& plan) {
+    double best = 1e9;
+    for (const auto& st : plan.strokes) {
+        best = std::min(best, tracePolyDist(p, st));
+    }
+    return best;
+}
+
+double pointToRenderedMinDist(md::Vec2 p, const std::vector<std::vector<md::Vec2>>& rendered) {
+    double best = 1e9;
+    for (const auto& poly : rendered) {
+        best = std::min(best, tracePolyDist(p, poly));
+    }
+    return best;
+}
+
+// Synthetic full-stream consumer reading unified MOVE + CTRL + LMB events at exact scheduled timestamps
+// without relying on plan.strokes segmentation. Models synthetic delayed state recognition scenarios
+// (not verified Dota 2 internal behavior).
+FullStreamMetrics evaluateFullStreamTransitionRobustness(const md::DrawingPlan& plan,
+                                                         const md::TimingConfig& cfg,
+                                                         const SyntheticClientLagConfig& lag) {
+    struct MoveUpdate { double t = 0.0; size_t seq = 0; md::Vec2 pt; };
+    struct BoolUpdate { double t = 0.0; size_t seq = 0; bool val = false; };
+
+    const auto evs = md::collectScheduledEventsForTest(plan, cfg, POINT{10, 10}, false);
+    std::vector<MoveUpdate> moveUpdates;
+    std::vector<BoolUpdate> ctrlUpdates;
+    std::vector<BoolUpdate> lmbUpdates;
+    size_t seq = 0;
+
+    for (const auto& ev : evs) {
+        if (ev.input.type == INPUT_MOUSE) {
+            const DWORD fl = ev.input.mi.dwFlags;
+            if (fl & MOUSEEVENTF_MOVE) {
+                moveUpdates.push_back({ev.timestampMs + lag.cursorCommitDelayMs, seq++,
+                                       {static_cast<double>(ev.px), static_cast<double>(ev.py)}});
+            }
+            if (fl & MOUSEEVENTF_LEFTDOWN) {
+                lmbUpdates.push_back({ev.timestampMs + lag.leftDownDelayMs, seq++, true});
+            }
+            if (fl & MOUSEEVENTF_LEFTUP) {
+                lmbUpdates.push_back({ev.timestampMs + lag.leftUpDelayMs, seq++, false});
+            }
+        } else if (ev.input.type == INPUT_KEYBOARD && ev.input.ki.wVk == VK_CONTROL) {
+            const bool isUp = (ev.input.ki.dwFlags & KEYEVENTF_KEYUP) != 0;
+            ctrlUpdates.push_back({ev.timestampMs + (isUp ? lag.ctrlUpDelayMs : lag.ctrlDownDelayMs), seq++, !isUp});
+        }
+    }
+
+    auto cmpMove = [](const MoveUpdate& a, const MoveUpdate& b) {
+        return (a.t != b.t) ? (a.t < b.t) : (a.seq < b.seq);
+    };
+    auto cmpBool = [](const BoolUpdate& a, const BoolUpdate& b) {
+        return (a.t != b.t) ? (a.t < b.t) : (a.seq < b.seq);
+    };
+    std::sort(moveUpdates.begin(), moveUpdates.end(), cmpMove);
+    std::sort(ctrlUpdates.begin(), ctrlUpdates.end(), cmpBool);
+    std::sort(lmbUpdates.begin(), lmbUpdates.end(), cmpBool);
+
+    double maxT = 0.0;
+    for (const auto& u : moveUpdates) maxT = std::max(maxT, u.t);
+    for (const auto& u : ctrlUpdates) maxT = std::max(maxT, u.t);
+    for (const auto& u : lmbUpdates) maxT = std::max(maxT, u.t);
+
+    std::vector<double> uniqueEventTimes;
+    const int nPh = (lag.pollPeriodMs > 0.0) ? 10 : 1;
+    if (lag.pollPeriodMs <= 0.0) {
+        uniqueEventTimes.reserve(moveUpdates.size() + ctrlUpdates.size() + lmbUpdates.size());
+        for (const auto& u : moveUpdates) uniqueEventTimes.push_back(u.t);
+        for (const auto& u : ctrlUpdates) uniqueEventTimes.push_back(u.t);
+        for (const auto& u : lmbUpdates) uniqueEventTimes.push_back(u.t);
+        std::sort(uniqueEventTimes.begin(), uniqueEventTimes.end());
+        uniqueEventTimes.erase(std::unique(uniqueEventTimes.begin(), uniqueEventTimes.end(),
+                                           [](double a, double b) { return std::abs(a - b) < 1e-9; }),
+                               uniqueEventTimes.end());
+    }
+
+    FullStreamMetrics worstOut;
+    for (int pi = 0; pi < nPh; ++pi) {
+        std::vector<std::vector<md::Vec2>> rendered;
+        std::vector<md::Vec2> activePoly;
+        md::Vec2 curPos{10.0, 10.0};
+        bool curCtrl = false;
+        bool curLmb = false;
+        bool wasDrawing = false;
+        size_t mi = 0, ci = 0, li = 0;
+
+        auto advanceStateTo = [&](double t) {
+            while (mi < moveUpdates.size() && moveUpdates[mi].t <= t + 1e-9) curPos = moveUpdates[mi++].pt;
+            while (ci < ctrlUpdates.size() && ctrlUpdates[ci].t <= t + 1e-9) curCtrl = ctrlUpdates[ci++].val;
+            while (li < lmbUpdates.size() && lmbUpdates[li].t <= t + 1e-9) curLmb = lmbUpdates[li++].val;
+        };
+
+        auto recordSample = [&]() {
+            const bool drawing = (curCtrl && curLmb);
+            if (drawing && !wasDrawing) {
+                activePoly.clear();
+                activePoly.push_back(curPos);
+            } else if (drawing) {
+                appendTraceSample(activePoly, curPos);
+            } else if (wasDrawing) {
+                if (!activePoly.empty()) rendered.push_back(std::move(activePoly));
+                activePoly.clear();
+            }
+            wasDrawing = drawing;
+        };
+
+        if (lag.pollPeriodMs <= 0.0) {
+            for (double t : uniqueEventTimes) {
+                advanceStateTo(t);
+                recordSample();
+            }
+        } else {
+            const double ph = (static_cast<double>(pi) / static_cast<double>(nPh)) * lag.pollPeriodMs;
+            for (double t = ph; t <= maxT + lag.pollPeriodMs; t += lag.pollPeriodMs) {
+                advanceStateTo(t);
+                recordSample();
+            }
+        }
+        if (wasDrawing && !activePoly.empty()) {
+            rendered.push_back(std::move(activePoly));
+        }
+
+        FullStreamMetrics phaseRes;
+        for (const auto& poly : rendered) {
+            for (const auto& pt : poly) {
+                phaseRes.maxOffPathPx = std::max(phaseRes.maxOffPathPx, pointToPlanMinDist(pt, plan));
+            }
+            for (size_t i = 1; i < poly.size(); ++i) {
+                const double segLen = traceDist(poly[i - 1], poly[i]);
+                if (segLen < 0.5) continue;
+                double segDev = 0.0;
+                for (double f : {0.25, 0.5, 0.75}) {
+                    const md::Vec2 sample{poly[i - 1].x + (poly[i].x - poly[i - 1].x) * f,
+                                          poly[i - 1].y + (poly[i].y - poly[i - 1].y) * f};
+                    segDev = std::max(segDev, pointToPlanMinDist(sample, plan));
+                }
+                phaseRes.maxOffPathPx = std::max(phaseRes.maxOffPathPx, segDev);
+                if (segDev > 4.0) {
+                    ++phaseRes.unintendedConnectorCount;
+                    phaseRes.unintendedConnectorLengthPx += segLen;
+                }
+            }
+        }
+        for (const auto& intendedStroke : plan.strokes) {
+            if (intendedStroke.size() < 2) continue;
+            if (pointToRenderedMinDist(intendedStroke.front(), rendered) > 3.5) {
+                ++phaseRes.missingStarts;
+            }
+            if (pointToRenderedMinDist(intendedStroke.back(), rendered) > 3.5) {
+                ++phaseRes.missingEndpoints;
+            }
+        }
+
+        worstOut.unintendedConnectorCount += phaseRes.unintendedConnectorCount;
+        worstOut.unintendedConnectorLengthPx += phaseRes.unintendedConnectorLengthPx;
+        worstOut.maxOffPathPx = std::max(worstOut.maxOffPathPx, phaseRes.maxOffPathPx);
+        worstOut.missingStarts += phaseRes.missingStarts;
+        worstOut.missingEndpoints += phaseRes.missingEndpoints;
+    }
+    return worstOut;
+}
+
+void testFullStreamTransitionAndAbComparison1024() {
+    const md::ScreenRect rect217{25, 838, 242, 1056};
+    const md::TimingConfig pA = md::makeTimingPreset(md::TimingProfile::SamplingRobust);
+    const md::TimingConfig pB = md::makeTimingPreset(md::TimingProfile::SamplingRobust1100);
+    const md::TimingConfig pC = md::makeTimingPreset(md::TimingProfile::SamplingRobust1300);
+    const md::TimingConfig pD = md::makeTimingPreset(md::TimingProfile::SamplingFastSafeTrans);
+    const md::TimingConfig p1023Reg = md::makeTimingPreset(md::TimingProfile::SamplingFast);
+
+    const wchar_t* bench10[] = {
+        L"IIII", L"HHHH", L"KKKK", L"LLLL", L"AAAA",
+        L"BBBB", L"BUY BKB", L"UNDERSTAND", L"STOP FEEDING MID", L"I HAVE A BIG DICK"
+    };
+
+    // Audit check (Section 3): verify Robust, Robust 1100, and Robust 1300 keep identical transition durations
+    // and strictly monotonic cruise velocity while faster cruise speeds reduce duration vs Robust Control.
+    for (const wchar_t* s : bench10) {
+        const auto plan = md::planDrawing(s, rect217, pA.glyphSet);
+        const auto eA = md::estimateExecution(plan, pA);
+        const auto eB = md::estimateExecution(plan, pB);
+        const auto eC = md::estimateExecution(plan, pC);
+        CHECK(std::abs(eA.transitionDurationMs - eB.transitionDurationMs) < 1e-6);
+        CHECK(std::abs(eA.transitionDurationMs - eC.transitionDurationMs) < 1e-6);
+        CHECK(eB.durationMs < eA.durationMs);
+        CHECK(eC.durationMs < eA.durationMs);
+        CHECK(eB.expectedStraightPxPerSec > eA.expectedStraightPxPerSec);
+        CHECK(eC.expectedStraightPxPerSec > eB.expectedStraightPxPerSec);
+        if (std::wcscmp(s, L"I HAVE A BIG DICK") == 0) {
+            CHECK(eC.durationMs < eB.durationMs);
+        }
+    }
+
+    struct ProfileEntry {
+        const char* name;
+        md::TimingConfig cfg;
+    };
+    const ProfileEntry entries[] = {
+        {"A:Rob850", pA},
+        {"B:Rob1100", pB},
+        {"C:Rob1300", pC},
+        {"D:FastFix", pD},
+        {"1.0.23Reg", p1023Reg},
+    };
+
+    // Synthetic delayed state recognition scenarios (NOT verified Dota 2 behavior).
+    const SyntheticClientLagConfig synNominal{
+        "Synthetic Nominal (0ms lag, full stream)", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    };
+    const SyntheticClientLagConfig synDelayedState{
+        "Synthetic Delayed Move+Ctrl (MoveLag=24ms, CtrlDownLag=12ms, LmbUpLag=8ms)",
+        24.0, 12.0, 4.0, 0.0, 8.0, 0.0
+    };
+    const SyntheticClientLagConfig synPolledAsync{
+        "Synthetic Polled 33.3ms x10 phases (MoveLag=20ms, CtrlDownLag=10ms, LmbUpLag=6ms)",
+        20.0, 10.0, 4.0, 0.0, 6.0, 1000.0 / 30.0
+    };
+
+    std::printf("\n=== 1.0.24 Controlled A/B Duration Table (217x218 px, 1080p) ===\n");
+    std::printf("Input              | A:Rob850 | B:Rob1100 | C:Rob1300 | D:FastFix | 1.0.23Reg(KnownIssue)\n");
+    for (const wchar_t* s : bench10) {
+        const auto plan = md::planDrawing(s, rect217, pA.glyphSet);
+        const auto eA = md::estimateExecution(plan, pA);
+        const auto eB = md::estimateExecution(plan, pB);
+        const auto eC = md::estimateExecution(plan, pC);
+        const auto eD = md::estimateExecution(plan, pD);
+        const auto eR = md::estimateExecution(plan, p1023Reg);
+        std::printf("%-18ls |  %5.2fs  |   %5.2fs  |   %5.2fs  |   %5.2fs  |   %5.2fs\n",
+                    s,
+                    eA.durationMs / 1000.0,
+                    eB.durationMs / 1000.0,
+                    eC.durationMs / 1000.0,
+                    eD.durationMs / 1000.0,
+                    eR.durationMs / 1000.0);
+    }
+
+    std::printf("\n=== 1.0.24 Summary & Synthetic Full-Stream Connector Robustness ===\n");
+    std::printf("Profile     | DICK(s) | StrPx/s | Trans(s) | G33 Cr%%/ExpEnd%% | S49 Cr%%/ExpEnd%% | SynDelay Conn(len,MaxDev,MisSt,MisEnd) | SynPoll Conn(MaxDev)\n");
+    for (const auto& pe : entries) {
+        const auto dickPlan = md::planDrawing(L"I HAVE A BIG DICK", rect217, pe.cfg.glyphSet);
+        const auto eDick = md::estimateExecution(dickPlan, pe.cfg);
+
+        std::vector<StrokeTrace> traces;
+        FullStreamMetrics mNom, mDelay, mPoll;
+        for (const wchar_t* s : bench10) {
+            const auto plan = md::planDrawing(s, rect217, pe.cfg.glyphSet);
+            double dummyGap = 1e9;
+            for (auto& st : extractStrokeTraces(plan, pe.cfg, dummyGap)) traces.push_back(std::move(st));
+
+            const auto rNom = evaluateFullStreamTransitionRobustness(plan, pe.cfg, synNominal);
+            const auto rDel = evaluateFullStreamTransitionRobustness(plan, pe.cfg, synDelayedState);
+            const auto rPol = evaluateFullStreamTransitionRobustness(plan, pe.cfg, synPolledAsync);
+            mNom.unintendedConnectorCount += rNom.unintendedConnectorCount;
+            mNom.maxOffPathPx = std::max(mNom.maxOffPathPx, rNom.maxOffPathPx);
+            mNom.missingStarts += rNom.missingStarts;
+            mNom.missingEndpoints += rNom.missingEndpoints;
+
+            mDelay.unintendedConnectorCount += rDel.unintendedConnectorCount;
+            mDelay.unintendedConnectorLengthPx += rDel.unintendedConnectorLengthPx;
+            mDelay.maxOffPathPx = std::max(mDelay.maxOffPathPx, rDel.maxOffPathPx);
+            mDelay.missingStarts += rDel.missingStarts;
+            mDelay.missingEndpoints += rDel.missingEndpoints;
+
+            mPoll.unintendedConnectorCount += rPol.unintendedConnectorCount;
+            mPoll.unintendedConnectorLengthPx += rPol.unintendedConnectorLengthPx;
+            mPoll.maxOffPathPx = std::max(mPoll.maxOffPathPx, rPol.maxOffPathPx);
+        }
+
+        const auto g33All = evaluateHypothesis(traces, TestHypothesis::Global33);
+        const auto g33Exp = evaluateHypothesis(traces, TestHypothesis::Global33, true);
+        const auto s49All = evaluateHypothesis(traces, TestHypothesis::Stroke495);
+        const auto s49Exp = evaluateHypothesis(traces, TestHypothesis::Stroke495, true);
+
+        std::printf("%-11s | %6.2fs |  %5.0f  |  %5.2fs  |   %5.1f%% / %5.1f%% |   %5.1f%% / %5.1f%% | %4zu (%6.1fpx, %5.1fpx, %2zu, %2zu)         | %4zu (%5.1fpx)\n",
+                    pe.name,
+                    eDick.durationMs / 1000.0,
+                    eDick.expectedStraightPxPerSec,
+                    eDick.transitionDurationMs / 1000.0,
+                    g33All.corner25Pct, g33Exp.end25Pct,
+                    s49All.corner25Pct, s49Exp.end25Pct,
+                    mDelay.unintendedConnectorCount, mDelay.unintendedConnectorLengthPx,
+                    mDelay.maxOffPathPx, mDelay.missingStarts, mDelay.missingEndpoints,
+                    mPoll.unintendedConnectorCount, mPoll.maxOffPathPx);
+
+        CHECK(mNom.unintendedConnectorCount == 0);
+        CHECK(mNom.missingStarts == 0);
+        CHECK(mNom.missingEndpoints == 0);
+        if (std::strcmp(pe.name, "1.0.23Reg") != 0) {
+            // Profiles A, B, C, and D restore full 37ms Move->LMB settling + 48ms isolation -> zero synthetic delayed connectors.
+            CHECK(mDelay.unintendedConnectorCount == 0);
+            CHECK(mDelay.maxOffPathPx <= 1.5);
+            CHECK(mDelay.missingStarts == 0);
+            CHECK(mDelay.missingEndpoints == 0);
+            CHECK(mPoll.unintendedConnectorCount == 0);
+            CHECK(g33Exp.end25Pct >= 99.5);
+            CHECK(s49Exp.end25Pct >= 99.5);
+        } else {
+            // Verify the synthetic delayed-state test reproduces the suspected 1.0.23 connector regression without stroke-oracle masking.
+            CHECK(mDelay.unintendedConnectorCount > 0);
+            CHECK(mDelay.maxOffPathPx > 10.0);
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1933,6 +2309,7 @@ int main() {
     testEndpointFidelityDiagnostics();
     testSamplingAwareEngine1022();
     testSamplingFastEngine1023();
+    testFullStreamTransitionAndAbComparison1024();
 
     Gdiplus::GdiplusShutdown(token);
 

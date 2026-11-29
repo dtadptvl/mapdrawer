@@ -52,6 +52,9 @@ constexpr UINT MENU_PROFILE_FIDELITY_1021 = 1023;
 constexpr UINT MENU_PROFILE_SAMPLING_ROBUST = 1024;
 constexpr UINT MENU_PROFILE_SAMPLING_STROKE_REL = 1025;
 constexpr UINT MENU_PROFILE_SAMPLING_FAST = 1026;
+constexpr UINT MENU_PROFILE_SAMPLING_ROBUST_1100 = 1027;
+constexpr UINT MENU_PROFILE_SAMPLING_ROBUST_1300 = 1028;
+constexpr UINT MENU_PROFILE_SAMPLING_FAST_SAFE_TRANS = 1029;
 
 struct ProfileMenuEntry {
     UINT id;
@@ -60,19 +63,22 @@ struct ProfileMenuEntry {
     bool separatorAfter;
 };
 
-// Primary Standard + Experimental menu kept clean and focused for regular play.
+// Primary Standard + 1.0.24 controlled A/B test profiles kept clean and accessible in the tray menu.
 constexpr ProfileMenuEntry kStandardProfileMenuEntries[] = {
-    {MENU_PROFILE_FIDELITY_1020, TimingProfile::Fidelity1020, L"Balanced (Recommended: 1.0.20 Combined, ~850 px/s)", false},
+    {MENU_PROFILE_FIDELITY_1020, TimingProfile::Fidelity1020, L"Balanced (Default: 1.0.20 Combined, ~850 px/s)", false},
     {MENU_PROFILE_REFERENCE_1014, TimingProfile::Reference1014, L"High Quality (Safe 1.0.14 Reference, 300 px/s)", false},
     {MENU_PROFILE_FIDELITY_1020_RETRACE, TimingProfile::Fidelity1020Retrace, L"Fast (1.0.20 Endpoint Retrace, ~850 px/s)", true},
-    {MENU_PROFILE_SAMPLING_FAST, TimingProfile::SamplingFast, L"Experimental 1.0.23: Sampling-Aware Fast (~1550 px/s)", false},
-    {MENU_PROFILE_SAMPLING_ROBUST, TimingProfile::SamplingRobust, L"Experimental 1.0.22: Sampling-Aware Robust (~850 px/s)", false},
-    {MENU_PROFILE_SAMPLING_STROKE_REL, TimingProfile::SamplingStrokeRel, L"Experimental 1.0.22: Sampling-Aware Stroke-Relative (49.5ms)", true},
+    {MENU_PROFILE_SAMPLING_ROBUST, TimingProfile::SamplingRobust, L"1.0.24 A/B A: Sampling Robust Control (~850 px/s)", false},
+    {MENU_PROFILE_SAMPLING_ROBUST_1100, TimingProfile::SamplingRobust1100, L"1.0.24 A/B B: Sampling Robust 1100 (6.6px/6ms)", false},
+    {MENU_PROFILE_SAMPLING_ROBUST_1300, TimingProfile::SamplingRobust1300, L"1.0.24 A/B C: Sampling Robust 1300 (7.8px/6ms)", false},
+    {MENU_PROFILE_SAMPLING_FAST_SAFE_TRANS, TimingProfile::SamplingFastSafeTrans, L"1.0.24 A/B D: Fast + Robust Transitions (~1583 px/s)", true},
+    {MENU_PROFILE_SAMPLING_STROKE_REL, TimingProfile::SamplingStrokeRel, L"Experimental 1.0.22: Sampling-Aware Stroke-Relative (49.5ms)", false},
     {MENU_PROFILE_FIDELITY_1021, TimingProfile::Fidelity1021, L"Experimental 1.0.21: Refined Fidelity (~850 px/s)", false},
 };
 
-// Preserved historical and isolated A/B profiles under Advanced / Diagnostics.
+// Preserved historical and isolated A/B controls (including 1.0.23 regression baseline) under Advanced / Diagnostics.
 constexpr ProfileMenuEntry kAdvancedProfileMenuEntries[] = {
+    {MENU_PROFILE_SAMPLING_FAST, TimingProfile::SamplingFast, L"1.0.23 Control: Sampling-Aware Fast (Known Live Regression)", true},
     {MENU_PROFILE_FIDELITY_1020_LAND, TimingProfile::Fidelity1020Land, L"1.0.20 Control: Landing Zone Only (15px, 25ms)", false},
     {MENU_PROFILE_FIDELITY_1020_DWELL, TimingProfile::Fidelity1020Dwell, L"1.0.20 Control: Dwell Only (42ms)", true},
     {MENU_PROFILE_FIDELITY_1019, TimingProfile::Fidelity1019, L"1.0.19 Control: Short-Seg Precision (Fidelity1019)", false},

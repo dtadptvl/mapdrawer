@@ -141,10 +141,13 @@ const wchar_t* timingProfileKeyName(TimingProfile profile) {
     case TimingProfile::Fidelity1020Dwell:  return L"Fidelity1020Dwell";
     case TimingProfile::Fidelity1020Retrace:return L"Fidelity1020Retrace";
     case TimingProfile::Fidelity1021:       return L"Fidelity1021";
-    case TimingProfile::SamplingRobust:     return L"SamplingRobust";
-    case TimingProfile::SamplingStrokeRel:  return L"SamplingStrokeRel";
-    case TimingProfile::SamplingFast:       return L"SamplingFast";
-    case TimingProfile::Custom:             return L"Custom";
+    case TimingProfile::SamplingRobust:       return L"SamplingRobust";
+    case TimingProfile::SamplingStrokeRel:    return L"SamplingStrokeRel";
+    case TimingProfile::SamplingFast:         return L"SamplingFast";
+    case TimingProfile::SamplingRobust1100:   return L"SamplingRobust1100";
+    case TimingProfile::SamplingRobust1300:   return L"SamplingRobust1300";
+    case TimingProfile::SamplingFastSafeTrans:return L"SamplingFastSafeTrans";
+    case TimingProfile::Custom:               return L"Custom";
     }
     return L"Reference1014";
 }
@@ -213,6 +216,19 @@ TimingProfile parseTimingProfileName(const std::wstring& name) {
         equalsInsensitive(name, L"SamplingAwareFast") ||
         equalsInsensitive(name, L"Fast1023")) {
         return TimingProfile::SamplingFast;
+    }
+    if (equalsInsensitive(name, L"SamplingRobust1100") ||
+        equalsInsensitive(name, L"Robust1100")) {
+        return TimingProfile::SamplingRobust1100;
+    }
+    if (equalsInsensitive(name, L"SamplingRobust1300") ||
+        equalsInsensitive(name, L"Robust1300")) {
+        return TimingProfile::SamplingRobust1300;
+    }
+    if (equalsInsensitive(name, L"SamplingFastSafeTrans") ||
+        equalsInsensitive(name, L"FastTransFix") ||
+        equalsInsensitive(name, L"SamplingFastTransFix")) {
+        return TimingProfile::SamplingFastSafeTrans;
     }
     if (equalsInsensitive(name, L"Custom")) {
         return TimingProfile::Custom;
@@ -351,19 +367,31 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
         profile == TimingProfile::Fidelity1020Retrace ||
         profile == TimingProfile::Fidelity1021 ||
         profile == TimingProfile::SamplingRobust ||
+        profile == TimingProfile::SamplingRobust1100 ||
+        profile == TimingProfile::SamplingRobust1300 ||
         profile == TimingProfile::SamplingStrokeRel ||
-        profile == TimingProfile::SamplingFast) {
-        const bool isFast1023 = (profile == TimingProfile::SamplingFast);
-        cfg = makeVelocityEnvelopePreset(profile, isFast1023 ? 9.5 : 5.1, 6, false);
+        profile == TimingProfile::SamplingFast ||
+        profile == TimingProfile::SamplingFastSafeTrans) {
+        const bool isRobustFamily = (profile == TimingProfile::SamplingRobust ||
+                                     profile == TimingProfile::SamplingRobust1100 ||
+                                     profile == TimingProfile::SamplingRobust1300);
+        const bool isFastEngine = (profile == TimingProfile::SamplingFast ||
+                                   profile == TimingProfile::SamplingFastSafeTrans);
+        const double cruiseStep = isFastEngine
+                                      ? 9.5
+                                      : (profile == TimingProfile::SamplingRobust1100
+                                             ? 6.6
+                                             : (profile == TimingProfile::SamplingRobust1300 ? 7.8 : 5.1));
+        cfg = makeVelocityEnvelopePreset(profile, cruiseStep, 6, false);
         cfg.interpolationMode = (profile == TimingProfile::Fidelity1019 || profile == TimingProfile::Fidelity1019Env)
                                     ? 5
                                     : (profile == TimingProfile::Fidelity1021
                                            ? 7
-                                           : (profile == TimingProfile::SamplingRobust
+                                           : (isRobustFamily
                                                   ? 8
                                                   : (profile == TimingProfile::SamplingStrokeRel
                                                          ? 9
-                                                         : (profile == TimingProfile::SamplingFast ? 10 : 6))));
+                                                         : (isFastEngine ? 10 : 6))));
         cfg.glyphSet = (profile == TimingProfile::Fidelity1019Env) ? GlyphSet::Reference1014 : GlyphSet::Targeted1019;
         cfg.nearCornerStepPx = 3.0;
         cfg.bevelStepMs = 9;
@@ -437,7 +465,7 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
             cfg.endRetracePostDwellMs = 8;
             cfg.endRetraceMinSegPx = 14.0;
             cfg.endRetraceIndependentOnly = true;
-        } else if (profile == TimingProfile::SamplingRobust ||
+        } else if (isRobustFamily ||
                    profile == TimingProfile::SamplingStrokeRel) {
             cfg.cornerCosThreshold = 0.48;
             cfg.minPrecisionSegPx = 21.0;
@@ -464,7 +492,7 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
             cfg.endDwellMs = 32;
             cfg.strokePeriodMs = 49.5;
             cfg.strokePhaseMarginMs = 6.5;
-            if (profile == TimingProfile::SamplingRobust) {
+            if (isRobustFamily) {
                 cfg.postPressSettleMs = 24;
                 cfg.vertexPreSplitMs = 13;
                 cfg.cornerBudgetMs = 45;
@@ -474,7 +502,7 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
                 cfg.postPressSettleMs = 21;
                 cfg.vertexPreSplitMs = 10;
             }
-        } else if (profile == TimingProfile::SamplingFast) {
+        } else if (isFastEngine) {
             cfg.cornerCosThreshold = 0.48;
             cfg.minPrecisionSegPx = 18.0;
             cfg.approachStepPx = 5.5;
@@ -517,6 +545,16 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
             cfg.cornerPauseMs = 20;
             cfg.reversalPauseMs = 24;
             cfg.endDwellMs = 28;
+            if (profile == TimingProfile::SamplingFastSafeTrans) {
+                // 1.0.24 Profile D: keep exact 1.0.23 Mode 10 drawing engine and restore 1.0.22 Robust transitions.
+                cfg.initialSettleMs = 52;
+                cfg.releaseGapMs = 12;
+                cfg.postReleaseSettleMs = 36;
+                cfg.prePressSettleMs = 22;
+                cfg.ctrlSettleMs = 15;
+                cfg.postPressSettleMs = 24;
+                cfg.finalSettleMs = 14;
+            }
         }
         return cfg;
     }

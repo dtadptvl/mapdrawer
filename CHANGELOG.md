@@ -2,7 +2,21 @@
 
 All notable releases and engineering iterations for **MapDrawer** use semantic versioning (`1.0.x`).
 
-## 1.0.23 — Sampling-Aware Fast (`SamplingFast` / `Mode 10`, `Balanced` Preserved)
+## 1.0.24 — Live Regression Diagnosis & Controlled A/B Recovery Profiles (`Balanced` Default Preserved)
+- **Live `1.0.23 SamplingFast` Regression Root-Cause Analysis**:
+  - Live Dota 2 testing of `1.0.23 SamplingFast` revealed severe unintended diagonal connectors across strokes/lines, distorted `H`, `A`, `B`, `G`, `K` glyphs, and missing corners despite passing offline tests.
+  - Code audit identified two interacting gaps: (1) shortening move-to-`LEFTDOWN` settling from `37 ms` (`PrePress=22 + Ctrl=15`) to `17 ms` (`9 + 8`), `InitialSettleMs` from `52 -> 36`, and `FinalSettleMs` from `14 -> 8`, alongside simultaneous velocity (`850 -> 1583 px/s`), landing-zone (`14 -> 7 px`), and seam-skipping changes; and (2) a testing blind spot in `extractStrokeTraces()` / `evaluateHypothesis()`, which segmented strokes directly by `LEFTDOWN`/`LEFTUP` without tracking cursor movement between strokes or delayed Ctrl/cursor state recognition.
+- **Four Controlled A/B Test Profiles + Preserved `1.0.23` Control (`Balanced` Default Unchanged)**:
+  - **Profile A — `SamplingRobust` (`Experimental 1.0.22` Control, `Mode 8`)**: Unchanged live-validated `850 px/s` baseline (`52/22/15/24/12/36/14 ms` transitions, `14 px` landing, `MinPrecisionSegPx=21`).
+  - **Profile B — `SamplingRobust1100` (`Mode 8`)**: Derived directly from `SamplingRobust` changing **only** `CruiseStepPx: 5.1 -> 6.6 px` (`1,100 px/s` nominal); `I HAVE A BIG DICK`: `6.80s` (`1,102 px/s` effective cruise), `2.08s` transitions.
+  - **Profile C — `SamplingRobust1300` (`Mode 8`)**: Derived directly from `SamplingRobust` changing **only** `CruiseStepPx: 5.1 -> 7.8 px` (`1,300 px` nominal); `I HAVE A BIG DICK`: `6.68s` (`1,292 px` effective cruise), `2.08s` transitions. (Verified short-segment precision classification matches `SamplingRobust`, with a `20 ms` clamp quantization nuance on short-stemmed `STOP FEEDING MID`: `7.18s` vs `7.20s`.)
+  - **Profile D — `SamplingFastSafeTrans` (`FastTransFix`, `Mode 10`)**: Exact `1.0.23` `Mode 10` drawing/seam/landing engine (`9.5 px / 6 ms`) with **all 7 transition timings restored to `1.0.22 SamplingRobust`** (`52/22/15/24/12/36/14 ms`); `I HAVE A BIG DICK`: `5.88s` (`1,567 px/s` cruise), `2.08s` transitions.
+  - **Preserved `1.0.23` `SamplingFast`**: Moved to `Advanced / Diagnostics` and explicitly labeled as having a known live rendering regression for controlled comparison.
+- **Full-Stream Transition & Connector Robustness Test (`unit_tests.cpp`)**:
+  - Added `evaluateFullStreamTransitionRobustness()` consuming unified chronological `MOUSEEVENTF_MOVE`, `LEFTDOWN`/`LEFTUP`, and `VK_CONTROL` down/up events (including inter-stroke cursor travel) under synthetic delayed-state scenarios (*not* claimed as verified Dota 2 client behavior).
+  - Under synthetic delayed cursor/Ctrl commit (`MoveLag=24 ms`, `CtrlDownLag=12 ms`, `LmbUpLag=8 ms`), `1.0.23 SamplingFast` produced `72` unintended connectors (`4,002.7 px` total, `17.9 px` max off-path) and `32` polled connectors (`15.0 px` max off-path), whereas **Profiles A, B, C, and D all achieved `0` connectors, `0.7 px` max off-path (`1.5–1.7 px` polled), `0` missing starts, and `0` missing endpoints**.
+
+## 1.0.23 — Sampling-Aware Fast (`SamplingFast` / `Mode 10`, Known Live Regression)
 - **Root-Cause Profiling of `1.0.22 Sampling Robust` (`I HAVE A BIG DICK`: `7.07s` / `1,582 px` / `19` strokes / `48` segments)**:
   - Straight cruise consumed only `15%` (`1052 ms` at `856 px/s` nominal); `85%` of execution time came from deceleration shoulders (`decelMove = 1694 ms`), short-segment precision crawls (`607 ms` across `15/48` segments), stacked `preSplit + dwells` (`1635 ms`), and inter-stroke transitions (`2079 ms`).
 - **One New Experimental Profile: `Experimental 1.0.23: Sampling-Aware Fast` (`SamplingFast`, `InterpolationMode=10`)**:
