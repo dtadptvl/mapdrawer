@@ -47,3 +47,8 @@ if(MSVC)
     target_compile_options(mapdrawer_tests PRIVATE /W4 /WX /utf-8 /EHsc)
 endif()
 add_test(NAME unit_tests COMMAND mapdrawer_tests)
+
+option(BUILD_SAMPLING_LAB "Build standalone MapDrawerSamplingLab research executable and tests" ON)
+if(BUILD_SAMPLING_LAB)
+    add_subdirectory(research/sampling_lab)
+endif()
