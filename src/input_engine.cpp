@@ -399,10 +399,40 @@ void classifyEnvelopeBoundary(bool isStrokeEndpoint,
     outStepMs = std::max(1, timing.moveStepMs);
 }
 
-// 1.0.18/1.0.19/1.0.20 continuous velocity envelope: brief vertex takeoff, ~830 px/s interior cruise,
-// proportional corner/end deceleration shoulders, optional short-segment full precision (mode 5/6),
-// and dedicated terminal endpoint landing zone + overshoot fix (mode 6).
-template <typename OnMove, typename OnWait>
+double nextStrokeTickWaitMs(double nowMs, double strokeDownMs, double periodMs) {
+    const double t = std::max(1.0, periodMs);
+    const double elapsed = std::max(0.0, nowMs - strokeDownMs);
+    const double nextTick = (std::floor(elapsed / t) + 1.0) * t;
+    return nextTick - elapsed;
+}
+
+int computePreArrivalSplitMs(const TimingConfig& timing,
+                             bool isTerminalEndpoint,
+                             double exitTurnCos,
+                             double nowMs,
+                             double strokeDownMs) {
+    if (timing.interpolationMode < 8) {
+        return 0;
+    }
+    const int base = std::max(0, timing.vertexPreSplitMs);
+    if (timing.interpolationMode == 9) {
+        // Skip pre-arrival delay when an estimated stroke-relative tick is <= 6ms away so arrival lands right before the sample.
+        if (nextStrokeTickWaitMs(nowMs, strokeDownMs, timing.strokePeriodMs) <= 6.0) {
+            return 0;
+        }
+        if (isTerminalEndpoint) return base;
+        return (exitTurnCos < timing.cornerCosThreshold) ? base : std::max(0, base - 4);
+    }
+    if (isTerminalEndpoint) {
+        return base + 2;
+    }
+    return (exitTurnCos < timing.cornerCosThreshold) ? base : std::max(0, base - 5);
+}
+
+// 1.0.18..1.0.22 continuous velocity envelope: brief vertex takeoff, ~830-855 px/s interior cruise,
+// proportional corner/end deceleration shoulders, optional short-segment full precision (mode 5+),
+// dedicated terminal endpoint landing zone (mode 6+), and sampling-aware split/budget protection (mode 8/9).
+template <typename OnMove, typename OnWait, typename OnNowMs>
 bool emitVelocityEnvelopeSegment(const Stroke& stroke,
                                  size_t vi,
                                  double x0,
@@ -413,11 +443,18 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
                                  const TimingConfig& timing,
                                  bool fullPrecisionShortSegments,
                                  bool endpointHardened,
+                                 double strokeDownMs,
                                  int& lastSentX,
                                  int& lastSentY,
                                  OnMove& onMove,
-                                 OnWait& onWait) {
+                                 OnWait& onWait,
+                                 OnNowMs& onNowMs,
+                                 double& outApproachNearMs) {
+    outApproachNearMs = 0.0;
     const bool isTerminalEndpoint = (vi + 1 >= stroke.size());
+    const bool isSamplingAware = (timing.interpolationMode >= 8);
+    const double exitTurnCos = isTerminalEndpoint ? 1.0 : vertexTurnCosine(stroke, vi);
+
     double entryCorePx = 0.0, entryShoulderPx = 0.0, entryStepPx = 2.5;
     int entryStepMs = 10;
     double exitCorePx = 0.0, exitShoulderPx = 0.0, exitStepPx = 2.5;
@@ -426,8 +463,12 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
     classifyEnvelopeBoundary(
         vi == 1, (vi == 1) ? 1.0 : vertexTurnCosine(stroke, vi - 1), false,
         timing, entryCorePx, entryShoulderPx, entryStepPx, entryStepMs);
+    if (isSamplingAware && vi == 1) {
+        entryCorePx = 3.5;
+        entryShoulderPx = 4.0;
+    }
     classifyEnvelopeBoundary(
-        isTerminalEndpoint, isTerminalEndpoint ? 1.0 : vertexTurnCosine(stroke, vi), true,
+        isTerminalEndpoint, exitTurnCos, true,
         timing, exitCorePx, exitShoulderPx, exitStepPx, exitStepMs);
 
     const double cruisePx = std::max(1.0, timing.cruiseStepPx);
@@ -473,6 +514,7 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
     }
     const double shoulderEntryStart = std::max(0.0, segLen - exitShoulderPx);
 
+    double nearVertexEnterMs = -1.0;
     double d = 0.0;
     while (d < segLen - 1e-6) {
         const double rem = segLen - d;
@@ -522,7 +564,18 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
                 nextD = d + stepPx;
             }
         }
+
+        if (isSamplingAware && nextD >= segLen - 1e-6 && rem >= 0.8 && (isTerminalEndpoint || exitTurnCos < 0.90)) {
+            const int preMs = computePreArrivalSplitMs(timing, isTerminalEndpoint, exitTurnCos, onNowMs(), strokeDownMs);
+            if (preMs > 0) {
+                if (!onWait(preMs, WaitPhase::Dwell, 0.0)) return false;
+            }
+        }
+
         d = nextD;
+        if (isSamplingAware && nearVertexEnterMs < 0.0 && (segLen - d) <= 2.3) {
+            nearVertexEnterMs = onNowMs();
+        }
 
         const double t = d / segLen;
         const int px = static_cast<int>(std::lround(x0 + (x1 - x0) * t));
@@ -538,6 +591,9 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
                 if (!onWait(stepMs, ph, hopPx)) return false;
             }
         }
+    }
+    if (isSamplingAware && nearVertexEnterMs >= 0.0) {
+        outApproachNearMs = std::max(0.0, onNowMs() - nearVertexEnterMs);
     }
     return true;
 }
@@ -563,11 +619,13 @@ bool emitEndpointRetrace(double x0,
                          double y1,
                          double segLen,
                          const TimingConfig& timing,
+                         int preDwellMs,
+                         int postDwellMs,
                          int& lastSentX,
                          int& lastSentY,
                          OnMove& onMove,
                          OnWait& onWait) {
-    if (!onWait(timing.endRetracePreDwellMs, WaitPhase::Dwell, 0.0)) return false;
+    if (!onWait(preDwellMs, WaitPhase::Dwell, 0.0)) return false;
 
     const double maxSafeRetrace = std::min(timing.endRetracePx, segLen * 0.35);
     const double stepPx = std::max(1.0, timing.endRetraceStepPx);
@@ -587,7 +645,7 @@ bool emitEndpointRetrace(double x0,
             }
         }
     }
-    return onWait(timing.endRetracePostDwellMs, WaitPhase::Dwell, 0.0);
+    return onWait(postDwellMs, WaitPhase::Dwell, 0.0);
 }
 
 int classifyVertexDwellMs(const Stroke& stroke, size_t vi,
@@ -610,7 +668,7 @@ int classifyVertexDwellMs(const Stroke& stroke, size_t vi,
         return timing.reversalPauseMs; // direction reversal (~>138 deg / 180 deg)
     }
     if (cosA < timing.cornerCosThreshold) {
-        return timing.cornerPauseMs;   // sharp corner (~61-138 deg in mode 7, ~70-138 deg in <=6)
+        return timing.cornerPauseMs;   // sharp corner (~61-138 deg in mode 7+, ~70-138 deg in <=6)
     }
     if (cosA < 0.90) {
         return timing.bevelPauseMs;    // polygon bevel (~25-70 deg)
@@ -618,15 +676,83 @@ int classifyVertexDwellMs(const Stroke& stroke, size_t vi,
     return std::min(4, timing.bevelPauseMs); // nearly collinear continuation
 }
 
+template <typename OnMove, typename OnWait, typename OnNowMs>
+bool finishSamplingAwareBoundary(const Stroke& stroke,
+                                 size_t vi,
+                                 double x0,
+                                 double y0,
+                                 double x1,
+                                 double y1,
+                                 double segLen,
+                                 const TimingConfig& timing,
+                                 double strokeDownMs,
+                                 double approachNearMs,
+                                 int& lastSentX,
+                                 int& lastSentY,
+                                 OnMove& onMove,
+                                 OnWait& onWait,
+                                 OnNowMs& onNowMs) {
+    const bool isTerm = (vi + 1 >= stroke.size());
+    const double exitCos = isTerm ? 1.0 : vertexTurnCosine(stroke, vi);
+    const int nearInt = static_cast<int>(std::floor(std::max(0.0, approachNearMs)));
+    const bool allowRetrace = (timing.endRetracePx > 0.0) &&
+                              (segLen >= timing.endRetraceMinSegPx) &&
+                              (!timing.endRetraceIndependentOnly || stroke.size() == 2);
+
+    if (timing.interpolationMode == 8) {
+        if (isTerm) {
+            const int remBudget = std::max(16, timing.endBudgetMs - nearInt);
+            if (allowRetrace) {
+                const int preD = std::clamp(remBudget - 12, 18, 30);
+                const int postD = std::max(11, timing.endBudgetMs - nearInt - preD);
+                return emitEndpointRetrace(x0, y0, x1, y1, segLen, timing, preD, postD, lastSentX, lastSentY, onMove, onWait);
+            }
+            return onWait(std::max(28, remBudget), WaitPhase::Dwell, 0.0);
+        }
+        if (exitCos >= 0.90) {
+            return onWait(std::min(4, timing.bevelPauseMs), WaitPhase::Dwell, 0.0);
+        }
+        const int targetTotal = (exitCos < -0.75)
+                                    ? (timing.cornerBudgetMs + 4)
+                                    : (exitCos < timing.cornerCosThreshold ? timing.cornerBudgetMs : timing.bevelBudgetMs);
+        const int dwell = std::clamp(targetTotal - nearInt - 5, 13, 40);
+        return onWait(dwell, WaitPhase::Dwell, 0.0);
+    }
+
+    // Mode 9: QPC/virtual stroke-relative timing origin anchored at LEFTDOWN.
+    const double nowMs = onNowMs();
+    const double period = std::max(1.0, timing.strokePeriodMs);
+    const double remToTick = nextStrokeTickWaitMs(nowMs, strokeDownMs, period);
+    const int tickTargetMs = static_cast<int>(std::ceil(remToTick + timing.strokePhaseMarginMs));
+
+    if (isTerm) {
+        const int holdToTick = std::clamp(tickTargetMs, 20, 52);
+        if (allowRetrace) {
+            const int preD = std::clamp(holdToTick, 18, 42);
+            const int postD = std::max(12, 38 - preD);
+            return emitEndpointRetrace(x0, y0, x1, y1, segLen, timing, preD, postD, lastSentX, lastSentY, onMove, onWait);
+        }
+        return onWait(std::max(holdToTick, std::max(30, timing.endDwellMs)), WaitPhase::Dwell, 0.0);
+    }
+
+    if (exitCos >= 0.90) {
+        return onWait(std::min(4, timing.bevelPauseMs), WaitPhase::Dwell, 0.0);
+    }
+    const int minDw = (exitCos < timing.cornerCosThreshold) ? 14 : 9;
+    const int maxDw = (exitCos < -0.75) ? 45 : (exitCos < timing.cornerCosThreshold ? 42 : 36);
+    return onWait(std::clamp(tickTargetMs, minDw, maxDw), WaitPhase::Dwell, 0.0);
+}
+
 // Drives both live execution and exact duration/event estimation for QPC schedules.
-template <typename OnInitialClean, typename OnMove, typename OnKey, typename OnMouse, typename OnWait>
+template <typename OnInitialClean, typename OnMove, typename OnKey, typename OnMouse, typename OnWait, typename OnNowMs>
 bool runSchedule(const DrawingPlan& plan,
                  const TimingConfig& timing,
                  OnInitialClean&& onInitialClean,
                  OnMove&& onMove,
                  OnKey&& onKey,
                  OnMouse&& onMouse,
-                 OnWait&& onWait) {
+                 OnWait&& onWait,
+                 OnNowMs&& onNowMs) {
     if (!onInitialClean()) return false;
 
     const Vec2& firstPt = plan.strokes[0][0];
@@ -660,6 +786,7 @@ bool runSchedule(const DrawingPlan& plan,
         }
 
         if (!onMouse(MOUSEEVENTF_LEFTDOWN)) return false;
+        const double strokeDownMs = onNowMs();
         if (!onWait(timing.postPressSettleMs, WaitPhase::Transition, 0.0)) return false;
 
         int lastSentX = sx;
@@ -675,12 +802,14 @@ bool runSchedule(const DrawingPlan& plan,
                 continue;
             }
 
-            if (timing.interpolationMode >= 4 && timing.interpolationMode <= 7) {
+            double approachNearMs = 0.0;
+            if (timing.interpolationMode >= 4 && timing.interpolationMode <= 9) {
                 const bool fullPrecisionShort = (timing.interpolationMode >= 5);
                 const bool endpointHardened = (timing.interpolationMode >= 6);
                 if (!emitVelocityEnvelopeSegment(stroke, vi, x0, y0, x1, y1, segLen,
                                                  timing, fullPrecisionShort, endpointHardened,
-                                                 lastSentX, lastSentY, onMove, onWait)) {
+                                                 strokeDownMs, lastSentX, lastSentY,
+                                                 onMove, onWait, onNowMs, approachNearMs)) {
                     return false;
                 }
             } else if (timing.interpolationMode == 3) {
@@ -707,12 +836,20 @@ bool runSchedule(const DrawingPlan& plan,
                 }
             }
 
-            if (vi + 1 >= stroke.size() &&
-                timing.interpolationMode >= 6 &&
-                timing.endRetracePx > 0.0 &&
-                segLen >= timing.endRetraceMinSegPx &&
-                (!timing.endRetraceIndependentOnly || stroke.size() == 2)) {
-                if (!emitEndpointRetrace(x0, y0, x1, y1, segLen, timing, lastSentX, lastSentY, onMove, onWait)) {
+            if (timing.interpolationMode >= 8) {
+                if (!finishSamplingAwareBoundary(stroke, vi, x0, y0, x1, y1, segLen, timing,
+                                                 strokeDownMs, approachNearMs, lastSentX, lastSentY,
+                                                 onMove, onWait, onNowMs)) {
+                    return false;
+                }
+            } else if (vi + 1 >= stroke.size() &&
+                       timing.interpolationMode >= 6 &&
+                       timing.endRetracePx > 0.0 &&
+                       segLen >= timing.endRetraceMinSegPx &&
+                       (!timing.endRetraceIndependentOnly || stroke.size() == 2)) {
+                if (!emitEndpointRetrace(x0, y0, x1, y1, segLen, timing,
+                                         timing.endRetracePreDwellMs, timing.endRetracePostDwellMs,
+                                         lastSentX, lastSentY, onMove, onWait)) {
                     return false;
                 }
             } else {
@@ -850,20 +987,40 @@ bool runLegacy109Schedule(const DrawingPlan& plan,
     return true;
 }
 
-template <typename OnInitialClean, typename OnMove, typename OnKey, typename OnMouse, typename OnWait>
+template <typename OnInitialClean, typename OnMove, typename OnKey, typename OnMouse, typename OnWait, typename OnNowMs>
 bool runSelectedSchedule(const DrawingPlan& plan,
                          const TimingConfig& timing,
                          OnInitialClean&& onInitialClean,
                          OnMove&& onMove,
                          OnKey&& onKey,
                          OnMouse&& onMouse,
-                         OnWait&& onWait) {
+                         OnWait&& onWait,
+                         OnNowMs&& onNowMs) {
     if (timing.executionMode == ExecutionMode::Legacy109Gtc) {
         return runLegacy109Schedule(plan, timing,
                                     onInitialClean, onMove, onKey, onMouse, onWait);
     }
     return runSchedule(plan, timing,
-                       onInitialClean, onMove, onKey, onMouse, onWait);
+                       onInitialClean, onMove, onKey, onMouse, onWait, onNowMs);
+}
+
+double advanceVirtualClockMs(int ms, bool gtcQuantized, double& virtualTickClockMs) {
+    const double nom = static_cast<double>(ms);
+    if (!gtcQuantized) {
+        return nom;
+    }
+    constexpr double kOsTickMs = 15.625;
+    if (ms <= 4) {
+        virtualTickClockMs += nom;
+        return nom;
+    }
+    // Model GetTickCount() phase lock across consecutive >=5ms waits (15.625ms OS tick).
+    const double startTick = std::floor(virtualTickClockMs / kOsTickMs + 1e-9);
+    const double ticksNeeded = std::ceil(nom / kOsTickMs);
+    const double nextClock = (startTick + ticksNeeded) * kOsTickMs;
+    const double eff = std::max(nom, nextClock - virtualTickClockMs);
+    virtualTickClockMs = nextClock;
+    return eff;
 }
 
 } // namespace
@@ -895,8 +1052,8 @@ ExecutionEstimate estimateExecution(const DrawingPlan& plan, const TimingConfig&
         return est;
     }
 
-    constexpr double kOsTickMs = 15.625;
     double virtualTickClockMs = 0.0;
+    double virtualClockMs = 0.0;
     const bool gtcQuantized = (timing.executionMode == ExecutionMode::Legacy109Gtc);
 
     runSelectedSchedule(
@@ -926,23 +1083,9 @@ ExecutionEstimate estimateExecution(const DrawingPlan& plan, const TimingConfig&
             if (ms <= 0) {
                 return true;
             }
-            const double nom = static_cast<double>(ms);
-            est.nominalDurationMs += nom;
-
-            double eff = nom;
-            if (gtcQuantized) {
-                if (ms <= 4) {
-                    eff = nom;
-                    virtualTickClockMs += eff;
-                } else {
-                    // Model GetTickCount() phase lock across consecutive >=5ms waits (15.625ms OS tick).
-                    const double startTick = std::floor(virtualTickClockMs / kOsTickMs + 1e-9);
-                    const double ticksNeeded = std::ceil(nom / kOsTickMs);
-                    const double nextClock = (startTick + ticksNeeded) * kOsTickMs;
-                    eff = std::max(nom, nextClock - virtualTickClockMs);
-                    virtualTickClockMs = nextClock;
-                }
-            }
+            est.nominalDurationMs += static_cast<double>(ms);
+            const double eff = advanceVirtualClockMs(ms, gtcQuantized, virtualTickClockMs);
+            virtualClockMs += eff;
             est.durationMs += eff;
             if (phase == WaitPhase::CruiseMove) {
                 est.moveDurationMs += eff;
@@ -956,10 +1099,13 @@ ExecutionEstimate estimateExecution(const DrawingPlan& plan, const TimingConfig&
                 est.transitionDurationMs += eff;
             }
             return true;
+        },
+        [&]() {
+            return virtualClockMs;
         });
 
     const double stepPxNom = (timing.executionMode != ExecutionMode::Legacy109Gtc &&
-                              (timing.interpolationMode >= 3 && timing.interpolationMode <= 7))
+                              (timing.interpolationMode >= 3 && timing.interpolationMode <= 9))
                                  ? timing.cruiseStepPx
                                  : timing.moveStepPx;
     if (timing.moveStepMs > 0) {
@@ -1076,6 +1222,12 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
                 stats.transitionElapsedMs += waitedMs;
             }
             return checkFocus();
+        },
+        [&]() -> double {
+            LARGE_INTEGER now{};
+            QueryPerformanceCounter(&now);
+            return static_cast<double>(now.QuadPart - tStart.QuadPart) * 1000.0 /
+                   static_cast<double>(freq.QuadPart);
         });
 
     if (!ok) {
@@ -1107,46 +1259,70 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
     return stats;
 }
 
-std::vector<INPUT> collectDrawingInputsForTest(const DrawingPlan& plan,
-                                               const TimingConfig& timing,
-                                               POINT restoreCursorPt,
-                                               bool includeCleanup) {
-    std::vector<INPUT> out;
+std::vector<ScheduledInputEvent> collectScheduledEventsForTest(const DrawingPlan& plan,
+                                                               const TimingConfig& timing,
+                                                               POINT restoreCursorPt,
+                                                               bool includeCleanup) {
+    std::vector<ScheduledInputEvent> out;
     if (plan.strokes.empty() || !plan.targetRect.isValid(36)) {
         return out;
     }
 
+    double virtualTickClockMs = 0.0;
+    double simClockMs = 0.0;
+    const bool gtcQuantized = (timing.executionMode == ExecutionMode::Legacy109Gtc);
+
     runSelectedSchedule(
         plan, timing,
         [&]() {
-            out.push_back(makeTaggedMouseInput(MOUSEEVENTF_LEFTUP));
-            out.push_back(makeTaggedKeyInput(VK_CONTROL, true));
+            out.push_back({simClockMs, makeTaggedMouseInput(MOUSEEVENTF_LEFTUP), 0, 0});
+            out.push_back({simClockMs, makeTaggedKeyInput(VK_CONTROL, true), 0, 0});
             return true;
         },
         [&](int px, int py) {
             int32_t ax = 0, ay = 0;
             screenPixelToVirtualAbsolute(px, py, ax, ay);
-            out.push_back(makeTaggedMouseInput(
+            out.push_back({simClockMs, makeTaggedMouseInput(
                 MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_MOVE_NOCOALESCE,
-                ax, ay));
+                ax, ay), px, py});
             return true;
         },
         [&](WORD vk, bool keyUp) {
-            out.push_back(makeTaggedKeyInput(vk, keyUp));
+            out.push_back({simClockMs, makeTaggedKeyInput(vk, keyUp), 0, 0});
             return true;
         },
         [&](DWORD flags) {
-            out.push_back(makeTaggedMouseInput(flags));
+            out.push_back({simClockMs, makeTaggedMouseInput(flags), 0, 0});
             return true;
         },
-        [&](int, WaitPhase, double) {
+        [&](int ms, WaitPhase, double) {
+            if (ms <= 0) {
+                return true;
+            }
+            simClockMs += advanceVirtualClockMs(ms, gtcQuantized, virtualTickClockMs);
             return true;
+        },
+        [&]() {
+            return simClockMs;
         });
 
     if (includeCleanup) {
-        out.push_back(makeTaggedMouseInput(MOUSEEVENTF_LEFTUP));
-        out.push_back(makeTaggedKeyInput(VK_CONTROL, true));
-        out.push_back(buildCursorRestoreInput(restoreCursorPt));
+        out.push_back({simClockMs, makeTaggedMouseInput(MOUSEEVENTF_LEFTUP), 0, 0});
+        out.push_back({simClockMs, makeTaggedKeyInput(VK_CONTROL, true), 0, 0});
+        out.push_back({simClockMs, buildCursorRestoreInput(restoreCursorPt), restoreCursorPt.x, restoreCursorPt.y});
+    }
+    return out;
+}
+
+std::vector<INPUT> collectDrawingInputsForTest(const DrawingPlan& plan,
+                                               const TimingConfig& timing,
+                                               POINT restoreCursorPt,
+                                               bool includeCleanup) {
+    const auto trace = collectScheduledEventsForTest(plan, timing, restoreCursorPt, includeCleanup);
+    std::vector<INPUT> out;
+    out.reserve(trace.size());
+    for (const auto& ev : trace) {
+        out.push_back(ev.input);
     }
     return out;
 }

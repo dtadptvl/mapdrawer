@@ -75,16 +75,18 @@ enum class TimingProfile {
     Fidelity1020Dwell = 11,  // Advanced control 1.0.20: 42ms extended endpoint dwell only
     Fidelity1020Retrace = 12,// Standard Fast: 4.0px stroke-aligned endpoint retrace only (~850 px/s)
     Fidelity1021 = 13,       // Experimental 1.0.21: Mode 7 localized bevel/corner/spur/crossbar polish + trimmed endpoint dwells
-    Custom = 14
+    SamplingRobust = 14,     // Experimental 1.0.22: Mode 8 phase-independent corner/bevel/endpoint sampling protection (~850 px/s)
+    SamplingStrokeRel = 15,  // Experimental 1.0.22: Mode 9 QPC stroke-relative timing (~49.5ms origin at LMB down)
+    Custom = 16
 };
 
 struct TimingConfig {
-    int version = 21;
+    int version = 22;
     ExecutionMode executionMode = ExecutionMode::ScheduleQpc;
     TimingProfile profile = TimingProfile::Reference1014;
     TimingProfile appliedProfile = TimingProfile::Reference1014;
     GlyphSet glyphSet = GlyphSet::Reference1014;
-    int interpolationMode = 2; // 0..6 preserved, 7 = 1.0.21 localized + trimmed endpoint envelope
+    int interpolationMode = 2; // 0..7 preserved; 8 = SamplingRobust, 9 = SamplingStrokeRel
     bool holdCtrlThroughout = false;
     int initialSettleMs = 70;
     int ctrlSettleMs = 35;
@@ -123,6 +125,12 @@ struct TimingConfig {
     int endRetracePostDwellMs = 12;    // stationary hold after retrace before LEFTUP
     double endRetraceMinSegPx = 18.0;  // minimum terminal segment length eligible for retrace
     bool endRetraceIndependentOnly = false; // restrict retrace to 2-vertex straight strokes
+    int vertexPreSplitMs = 0;          // pre-arrival pause (ms) just before final <=2.3px landing step (mode 8/9)
+    int cornerBudgetMs = 45;           // target near-vertex residence budget for sharp corners (mode 8; +4 reversal)
+    int bevelBudgetMs = 29;            // target near-vertex residence budget for polygon bevels (mode 8)
+    int endBudgetMs = 50;              // target terminal endpoint residence budget (mode 8)
+    double strokePeriodMs = 49.5;      // candidate stroke-relative sampling period anchored at LEFTDOWN (mode 9)
+    double strokePhaseMarginMs = 6.5;  // timing margin past stroke-relative sample boundary (mode 9)
     int releaseGapMs = 15;
     int postReleaseSettleMs = 45;
     int finalSettleMs = 30;

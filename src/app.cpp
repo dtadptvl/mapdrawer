@@ -49,6 +49,8 @@ constexpr UINT MENU_PROFILE_FIDELITY_1020_LAND = 1020;
 constexpr UINT MENU_PROFILE_FIDELITY_1020_DWELL = 1021;
 constexpr UINT MENU_PROFILE_FIDELITY_1020_RETRACE = 1022;
 constexpr UINT MENU_PROFILE_FIDELITY_1021 = 1023;
+constexpr UINT MENU_PROFILE_SAMPLING_ROBUST = 1024;
+constexpr UINT MENU_PROFILE_SAMPLING_STROKE_REL = 1025;
 
 struct ProfileMenuEntry {
     UINT id;
@@ -62,6 +64,8 @@ constexpr ProfileMenuEntry kStandardProfileMenuEntries[] = {
     {MENU_PROFILE_FIDELITY_1020, TimingProfile::Fidelity1020, L"Balanced (Recommended: 1.0.20 Combined, ~850 px/s)", false},
     {MENU_PROFILE_REFERENCE_1014, TimingProfile::Reference1014, L"High Quality (Safe 1.0.14 Reference, 300 px/s)", false},
     {MENU_PROFILE_FIDELITY_1020_RETRACE, TimingProfile::Fidelity1020Retrace, L"Fast (1.0.20 Endpoint Retrace, ~850 px/s)", true},
+    {MENU_PROFILE_SAMPLING_ROBUST, TimingProfile::SamplingRobust, L"Experimental 1.0.22: Sampling-Aware Robust (~850 px/s)", false},
+    {MENU_PROFILE_SAMPLING_STROKE_REL, TimingProfile::SamplingStrokeRel, L"Experimental 1.0.22: Sampling-Aware Stroke-Relative (49.5ms)", true},
     {MENU_PROFILE_FIDELITY_1021, TimingProfile::Fidelity1021, L"Experimental 1.0.21: Refined Fidelity (~850 px/s)", false},
 };
 

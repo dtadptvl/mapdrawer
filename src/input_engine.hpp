@@ -61,6 +61,19 @@ std::vector<INPUT> collectDrawingInputsForTest(const DrawingPlan& plan,
                                                POINT restoreCursorPt,
                                                bool includeCleanup = true);
 
+struct ScheduledInputEvent {
+    double timestampMs = 0.0;
+    INPUT input{};
+    int px = 0;
+    int py = 0;
+};
+
+// Same deterministic schedule trace with simulated QPC/GTC timestamps for offline sampling evaluation.
+std::vector<ScheduledInputEvent> collectScheduledEventsForTest(const DrawingPlan& plan,
+                                                               const TimingConfig& timing,
+                                                               POINT restoreCursorPt,
+                                                               bool includeCleanup = true);
+
 // Helper exposed for coordinate round-trip testing.
 void screenPixelToVirtualAbsolute(int px, int py, int32_t& outAx, int32_t& outAy);
 
