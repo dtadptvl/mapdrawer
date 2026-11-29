@@ -12,16 +12,15 @@ Use **`MapDrawerSamplingLab.exe`**, not the production tray utility, to run a sa
 - **Focus-Safe Non-Activating Overlays**: Every overlay uses `WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED` so Dota 2 never loses focus, minimizes, or triggers Alt-Tab.
 - **On-Screen Drag Calibration**: Supports both left-sided and right-sided minimaps, persists calibration to `%LOCALAPPDATA%\Dota2MinimapDrawer\config.ini`, and adapts automatically when resolution or window dimensions change.
 - **Real-Time Input Preview**: Intercepts typing cleanly via a temporary `WH_KEYBOARD_LL` hook while open (preventing unintended in-game actions), automatically uppercases Latin letters/digits, and renders the exact stroke geometry used for execution.
-- **Velocity-Aware & Sampling-Aware Engine (`1.0.25`)**:
+- **Geometry-Aware, Velocity-Aware & Sampling-Aware Engine (`1.0.26`)**:
   - **Glyph Sets**: Clean `1.0.14` geometric glyph set (`13`-point rounded-bevel `'B'`, separated multi-stroke `E, F, H, K, R, T, Y, 3`, rectangular `O`/`0`, `0.16` seam overlaps on `O, D, Q, 0, 8, B`), plus **`Targeted1019`** (`GlyphSet=1`) adding 2-stroke `'A'`, `0.16` `'P'`/`'R'` seams + `{0.33, 0.48}` `'R'` leg anchor, and a `0.16`-height `'?'` dot while keeping identical proportions and smart word wrapping (`UNDERSTAND` -> `UNDER / STAND`, `FEEDER` intact).
-  - **Primary Profiles (`1.0.25`)**:
-    - **Balanced (`SamplingFastSafeTrans`, default for new configs)**: Live-validated `1.0.24 Profile D` (`Mode 10`, `9.5 px / 6 ms` cruise = `1,583 px/s` nominal, `MinPrecisionSegPx=18`, `EndLandingZonePx=7 / 2.8 px`, `PreSplit=10ms` @ `1.6 px` anchor, `CornerBudget=51`, `BevelBudget=38`, `EndBudget=56`, selective seam opt, `2.0 px` retrace `>= 4.5 px`) paired with full validated `1.0.22` transitions (`52/22/15/24/12/36/14 ms` — `48 ms` stroke isolation + `37 ms` `Move -> LEFTDOWN` settling).
+  - **Primary Profiles (`1.0.26`)**:
+    - **Balanced (`SamplingFast1800`, default for new configs)**: User-validated `1.0.25 Fast 1800` (`Mode 10`, `10.8 px / 6 ms` cruise = `1,800 px/s` nominal, `MinPrecisionSegPx=18`, `EndLandingZonePx=7 / 2.8 px`, `PreSplit=10 ms` @ `1.6 px`, `CornerBudget=51`, `BevelBudget=38`, `EndBudget=56`, selective seam opt, `2.0 px` retrace `>= 4.5 px`) paired with full validated `1.0.22` transitions (`52/22/15/24/12/36/14 ms`).
     - **High Quality (`Reference1014`)**: Conservative `3.0 px / 10 ms` baseline (`1.0.14` glyphs) for maximum reliability.
-    - **Experimental `1.0.25`: Fast 1800 (`SamplingFast1800`)**: Derived strictly from `Balanced` changing only `CruiseStepPx = 10.8` (`1,800 px/s` nominal); identical transitions and vertex/endpoint/seam protection.
-    - **Experimental `1.0.25`: Fast 2000 (`SamplingFast2000`)**: Derived strictly from `Balanced` changing only `CruiseStepPx = 12.0` (`2,000 px/s` nominal); identical transitions and vertex/endpoint/seam protection.
-    - **Advanced / Diagnostics Submenu**: Preserves the previous `1.0.20` **`Balanced` legacy fallback** (`Fidelity1020`), `Fidelity1020Retrace`, `1.0.24` A/B controls (`SamplingRobust`, `SamplingRobust1100`, `SamplingRobust1300`), `SamplingStrokeRel`, **`SamplingFast` (`1.0.23`, clearly marked as having a known live rendering regression)**, `Fidelity1021`, and `1.0.9–1.0.20` historical profiles cleanly for backward compatibility.
+    - **Experimental `1.0.26`: Geometry-Aware (`SamplingGeometry`)**: `Mode 11` engine that replaces off-vertex `preSplit` stalls with exact-coordinate vertex holds (`34–40+ ms` exact corners, `35–39 ms` exposed crossbars/tips), distinguishes `P`/`R`/`O`/`D` loop closures (`32–35 ms` exact) from `B`'s redundant interior crossbar stub (`14 ms`), decouples pure geometric leg tiers (`<= 19 px` @ `800 px/s`, compact `S`/`P`/`G` multi-bend chains @ `1,300 px/s`, open straight runs @ `2,000 px/s`) from `CruiseStepPx`, and retains validated `52/22/15/24/12/36/14 ms` transitions — matching or beating `Fast 2000` speed while improving `S`, `E`, `G`, `P`, `B`, `D`, `R`, `O` offline corner and closure fidelity.
+    - **Advanced / Diagnostics Submenu**: Preserves `1.0.25 Balanced` legacy fallback (`SamplingFastSafeTrans`), `1.0.25 Fast 2000` (`SamplingFast2000`), `1.0.20 Balanced` (`Fidelity1020`), `Fidelity1020Retrace`, `1.0.24` A/B controls (`SamplingRobust`, `SamplingRobust1100`, `SamplingRobust1300`), `SamplingStrokeRel`, **`SamplingFast` (`1.0.23`, clearly marked as having a known live rendering regression)**, `Fidelity1021`, and `1.0.9–1.0.20` historical profiles cleanly for backward compatibility.
   - Cached `DrawingPlan` + `ExecutionEstimate` across caret blinks (`GlyphSet`-aware), estimated duration (`~X.XXs`) & phase/velocity diagnostics, `dwExtraInfo`-tagged `SendInput` compatible with Parsec/DeskIn, original cursor restoration, and instant focus-loss abort.
-  - See [CHANGELOG.md](CHANGELOG.md) for full version history (`1.0.9`–`1.0.25`).
+  - See [CHANGELOG.md](CHANGELOG.md) for full version history (`1.0.9`–`1.0.26`).
 
 ## Hotkeys & Controls
 
@@ -87,34 +86,35 @@ build\Release\mapdrawer_tests.exe
 
 - `src/font.*`: Geometric glyph vector table (`A-Z`, `0-9`, punctuation) supporting both `GlyphSet::Reference1014` and `GlyphSet::Targeted1019` (2-stroke `'A'` avoiding `180°` crossbar retrace, `0.16` `'P'`/`'R'` seams + `{0.33, 0.48}` `'R'` leg anchor, `0.16`-height `'?'` dot), `13`-point rounded-bevel `'B'`, rectangular `'O'`/`'0'`, and uppercase text normalization.
 - `src/layout.*`: Smart readability-aware word wrapping (`UNDER / STAND`, `UNBELI / EVABLE`, short/medium words intact), piecewise binary-search sizing across the `26.0 px` threshold, bounded vertical scaling (`<= 1.45x`), readable time-budget height ceilings (`{68, 60, 54} px` on 1080p), `GlyphSet` forwarding, near-collinear cleanup, sequential reading order, and bounds clamping.
-- `src/config.*`: INI config persistence (`Version=25`, aliases `Balanced`/`SamplingFastSafeTrans`, `Fast1800`, `Fast2000`, `Balanced1020`, `HighQuality`), initializing fresh installs (`Version=0` / missing `[Timing]`) to validated **`Balanced` (`SamplingFastSafeTrans`)**, while preserving existing `Version=13..24` user selections (including `Fidelity1020` and legacy `Version<=24` `Profile=Balanced`) untouched and rescuing broken `1.0.16` defaults.
+- `src/config.*`: INI config persistence (`Version=26`, aliases `Balanced`/`SamplingFast1800`/`Fast1800`, `SamplingGeometry`/`GeometryAware`/`Geom1026`, `Balanced1025`, `Fast2000`, `Balanced1020`, `HighQuality`), initializing fresh installs (`Version=0` / missing `[Timing]`) to validated **`Balanced` (`SamplingFast1800`)**, while preserving existing `Version=13..25` user selections (including `SamplingFastSafeTrans`, `Fidelity1020`, and version-specific `Profile=Balanced`) untouched and rescuing broken `1.0.16` defaults.
 - `src/dota_window.*`: Foreground `dota2.exe` identification and client-area tracking.
 - `src/hook_input.*`: `dwExtraInfo` self-input tagging (`selfInputExtraInfo`), external/remote-injected hook acceptance, hook-level `ModifierTracker`, and `VK_PACKET`/zero-scancode translation.
-- `src/input_engine.*`: `SendInput` (`MOUSEEVENTF_MOVE_NOCOALESCE`) stroke injector supporting `Balanced` (`SamplingFastSafeTrans`), **`Experimental 1.0.25 Fast 1800 / Fast 2000`** (`Mode 10` at `9.5 / 10.8 / 12.0 px` per `6 ms`), legacy `1.0.20 Balanced` (`Mode 6`), `Mode 7–9` controls, `1.0.23 SamplingFast`, historical modes `0–5`, and `1.0.9` `GetTickCount()` (`ExecutionMode::Legacy109Gtc`).
+- `src/input_engine.*`: `SendInput` (`MOUSEEVENTF_MOVE_NOCOALESCE`) stroke injector supporting `Balanced` (`SamplingFast1800`, `Mode 10`), **`Experimental 1.0.26: Geometry-Aware`** (`SamplingGeometry`, `Mode 11`), `1.0.25 Balanced` (`SamplingFastSafeTrans`), `Fast 2000`, `Mode 6–9` controls, `1.0.23 SamplingFast`, historical modes `0–5`, and `1.0.9` `GetTickCount()` (`ExecutionMode::Legacy109Gtc`).
 - `src/overlay_windows.*`: Per-pixel alpha GDI+ `UpdateLayeredWindow` overlays with reusable `LayeredSurface` buffers released on hide/destroy, `GlyphSet`-aware cached preview plans across caret blinks, and estimated duration display.
-- `src/app.*`: Tray icon (`TaskbarCreated`-aware) with focused primary **Timing Profile** menu (**Balanced**, **High Quality**, **Experimental 1.0.25: Fast 1800**, **Experimental 1.0.25: Fast 2000**) plus **Advanced / Diagnostics** (`1.0.20` fallbacks, `1.0.24 A/B`, `Stroke-Relative`, `1.0.21`, `1.0.23 Control` marked as known regression, and `1.0.9–1.0.20` controls), `SetWinEventHook` listeners, `RegisterHotKey` + `WH_KEYBOARD_LL` hotkey fallback, and input interception.
+- `src/app.*`: Tray icon (`TaskbarCreated`-aware) with focused primary **Timing Profile** menu (**Balanced**, **High Quality**, **Experimental 1.0.26: Geometry-Aware**) plus **Advanced / Diagnostics** (`1.0.25` controls, `1.0.20` fallbacks, `1.0.24 A/B`, `Stroke-Relative`, `1.0.21`, `1.0.23 Control` marked as known regression, and `1.0.9–1.0.20` controls), `SetWinEventHook` listeners, `RegisterHotKey` + `WH_KEYBOARD_LL` hotkey fallback, and input interception.
 
-### Engineering Findings (`1.0.9` / `1.0.20` – `1.0.25` & Sampling Lab `v0.3.1`)
+### Engineering Findings (`1.0.9` / `1.0.20` – `1.0.26` & Sampling Lab `v0.3.1`)
 
 1. **`1.0.9` real wall-clock speed (`~320 px/s`)**: `GetTickCount()` quantized consecutive waits onto `15.625 ms` OS ticks (`6.48s` wall time on `I HAVE A BIG DICK` vs nominal `3.19s`).
 2. **`1.0.20` live Dota 2 confirmation**: **Combined** landing+retrace produced complete stems and best glyph quality, while **Dwell Only** truncated endpoints.
 3. **`1.0.21` localized defect root causes**: Fixed the `13.50 px` `'B'`/`'D'`/`'G'` bevel cruise cliff (`MinPrecisionSegPx=20.0`), `'S'` stretched mid-bends (`CornerCosThreshold=0.48`), and compact `>= 14 px` `E`/`F` crossbars.
 4. **`1.0.22` Sampling Lab `v0.3.1` insights (`40/40` usable zigzag trials)**:
    - Zigzag completeness rose steeply between `<= 45 ms` and `>= 50–60 ms` while minimap ink survived past `6500 ms` and faded by `8000 ms`.
-5. **`1.0.23` -> `1.0.24` Live A/B Diagnosis & `1.0.25` Consolidation**:
-   - Live Dota 2 testing confirmed all four `1.0.24` profiles (`A`, `B: 1100`, `C: 1300`, `D: Fast + Robust Transitions`) rendered cleanly, proving restored transitions (`52/22/15/24/12/36/14 ms` — `48 ms` stroke isolation + `37 ms` `Move -> LEFTDOWN`) eliminated the `1.0.23` diagonal connectors without altering Mode 10 geometry. **Profile D (`SamplingFastSafeTrans`)** is now the default **`Balanced`** profile.
-   - **Mode 10 `shortCeilingPx` Audit (`768p / 1080p / 1440p`)**: Increasing cruise step alters `totalBoundary + max(cruisePx, 3.0)` inside `emitVelocityEnvelopeSegment()`: raising `9.5 -> 12.0 px` flips 1 segment in `FEEDER` at `1080p` (`2.2 + 4.5 + 12.0 = 18.7 > 18.0`, short count `5 -> 6`), while leaving all 13 other phrases unchanged across all three resolutions.
-   - **Diminishing-Returns Limit at `1,800–2,000 px/s`**: On `I HAVE A BIG DICK` (`5.88s`), transitions (`2.08s`, `35.4%`) and dwells + deceleration (`~3.07s`, `52.1%`) dominate; straight cruise is only `~0.73s` (`12.5%`). Hence `Fast 1800` (`5.81s`, `-70 ms`) and `Fast 2000` (`5.75s`, `-130 ms`) offer modest speedups rather than reaching `~5.0s` without sacrificing transition safety or corner quality.
+5. **`1.0.23` -> `1.0.25` Live A/B Diagnosis & Consolidation**:
+   - Live Dota 2 testing confirmed restored `1.0.22` transitions (`52/22/15/24/12/36/14 ms`) eliminated the `1.0.23` diagonal connectors, and **`Fast 1800` (`SamplingFast1800`)** satisfied user live speed/quality expectations to become **`1.0.26 Balanced`**.
+6. **`1.0.26` Geometry-Aware Diagnosis (`S`, `E`, `G`, `P` Defects under `Fast 1800`)**:
+   - **Off-vertex `preSplit` theft**: Mode `10` stalled `18–20 ms` at `1.6 px` before vertices and credited it to corner/end budgets, leaving only `20–30 ms` on exact corner pixels (`15 ms` on seams, `26 ms` on exposed tips). Shifting wait time directly onto exact coordinates raises exact corner holds to `34–40+ ms` (`G38` worst-case dev on `E`: `1.4 -> 0.0 px`, `S`: `1.7 -> 0.5 px`, `G`: `1.6 -> 0.4 px`).
+   - **Bowl closures vs. redundant interior seams**: `P`/`R` `8/7 px` closures (`j=0`) need direct closure protection (`15 -> 35 ms` exact) unlike `B`'s redundant `5.5 px` interior crossbar overrun (`j=1`, kept compact at `14 ms` after holding `B` junctions `>= 34 ms`).
+   - **Decoupled geometric classification**: Replacing `totalBoundary + max(cruisePx, 3.0)` with pure geometric leg/turn tiers eliminates `CruiseStepPx` side effects while targeting precision (`<= 19 px` @ `800 px/s`, dense chains @ `1,300 px/s`) strictly where geometry demands it.
 
 ### Timing Profiles & Tray Organization (`config.ini`)
 
 | Tray Menu Group | Profile Key | Engine & Parameters | Role |
 |---|---|---|---|
-| **Primary** *(Default for fresh installs)* | **`Balanced`** (`SamplingFastSafeTrans`) | `Mode 10`, `9.5 px / 6 ms` (`1,583 px/s` nom.), `MinPrecisionSegPx=18`, `EndLanding=7 / 2.8 px`, seam opt, `52/22/15/24/12/36/14 ms` trans | User-validated `1.0.24 Profile D` baseline |
+| **Primary** *(Default for fresh installs)* | **`Balanced`** (`SamplingFast1800`) | `Mode 10`, `10.8 px / 6 ms` (`1,800 px/s` nom.), `MinPrecisionSegPx=18`, `EndLanding=7 / 2.8 px`, seam opt, `52/22/15/24/12/36/14 ms` trans | User-validated `1.0.25 Fast 1800` baseline |
 | **Primary** | **`HighQuality`** (`Reference1014`) | `Mode 2` (`3.0 px / 10 ms`), `GlyphSet=0`, `HoldCtrlThroughout=0`, conservative dwells | Conservative `1.0.14` reference fallback |
-| **Primary** | **`SamplingFast1800`** (`Fast1800`) | Identical to `1.0.25 Balanced` except **`CruiseStepPx=10.8`** (`1,800 px/s` nominal) | Experimental cruise speed increase |
-| **Primary** | **`SamplingFast2000`** (`Fast2000`) | Identical to `1.0.25 Balanced` except **`CruiseStepPx=12.0`** (`2,000 px/s` nominal) | Experimental cruise speed increase |
-| **Advanced / Diagnostics** | `Fidelity1020`, `Fidelity1020Retrace`, `SamplingRobust`, `SamplingRobust1100`, `SamplingRobust1300`, `SamplingStrokeRel`, `SamplingFast` *(Known `1.0.23` regression)*, `Fidelity1021`, `Fidelity1020Land/Dwell`, `Fidelity1019*`, `ExpVel830*`, `Quality1014`, `Legacy109Exact`, `ExpFast400` | Preserved verbatim with original keys (`Balanced1020` alias for legacy `1.0.20`) | Backward compatibility & historical A/B controls |
+| **Primary** | **`SamplingGeometry`** (`GeometryAware`) | `Mode 11`, `12.0 px / 6 ms` (`2,000 px/s` open straight cruise), decoupled geometric tiers (`800 / 1,300 px/s`), `VertexPreSplitMs=0`, exact vertex & loop-closure holds, `52/22/15/24/12/36/14 ms` trans | Experimental `1.0.26` geometry-aware fidelity & speed |
+| **Advanced / Diagnostics** | `SamplingFastSafeTrans` *(1.0.25 Bal)*, `SamplingFast2000`, `Fidelity1020`, `Fidelity1020Retrace`, `SamplingRobust*`, `SamplingStrokeRel`, `SamplingFast` *(Known `1.0.23` regression)*, `Fidelity1021`, `Fidelity1019*`, `ExpVel830*`, `Quality1014`, `Legacy109Exact`, `ExpFast400` | Preserved verbatim with original keys (`Balanced1025`, `Balanced1020` aliases) | Backward compatibility & historical A/B controls |
 
 ## Measured Performance & Verification Scope
 
@@ -122,40 +122,42 @@ Verified offline on Windows x64 Release (`/O1 /Os /GL /MT`, static CRT):
 
 | Metric | Measured Result |
 |---|---|
-| Deliverable executable (`MapDrawer.exe`, matching `build\Release\MapDrawer.exe`) | **419,840 bytes (~410.0 KB)**, PE `1.0.25.0`, SHA-256 `4780AB8DCBF39DCC34BA7641027A65D223E9F74132D9995B825EC2020D97BC1A` |
+| Deliverable executable (`MapDrawer.exe`, matching `build\Release\MapDrawer.exe`) | **424,960 bytes (~415.0 KB)**, PE `1.0.26.0`, SHA-256 `106C7EE11129336C5EB1FB76AF36462D4B81E47D7A405C9C9578D8636B9D4375` |
 | Static CRT verification (`dumpbin /dependents`) | Standard Windows DLLs only (`SHELL32.dll`, `gdiplus.dll`, `USER32.dll`, `GDI32.dll`, `WINMM.dll`, `KERNEL32.dll`) |
-| Standalone idle footprint (3s sample) | **0.0312s CPU**, **1.32 MB** private memory (**0.14 MB** working set) |
-| Overlay activation & render latency | **1.74 ms** (hint) / **3.11 ms** (input + preview) |
+| Standalone idle footprint (3s sample) | **0.015625s CPU**, **1.32 MB** private memory (**0.15 MB** working set) |
+| Overlay activation & render latency | **1.41 ms** (hint) / **1.98 ms** (input + preview) |
 | Full CTest + unit test suite | **6/6 CTest passed** (`unit_tests`, `sampling_lab_tests`, `lab_visual_fixture`, `lab_sampling_fixture`, `replay_zip_fixture`, `sampling_session_archive`; `mapdrawer_tests.exe`: `ALL UNIT TESTS PASSED`) |
 
-Offline 14-phrase `1.0.25` comparison (`217x218 px`, 1080p):
+Offline `1.0.26` duration benchmark (`217x218 px`, 1080p):
 
-| Input | `Balanced` (`9.5 px`: dur, Str, `M+D+T`, sh) | `Fast 1800` (`10.8 px`: dur, Str, sh) | `Fast 2000` (`12.0 px`: dur, Str, sh) |
+| Phrase | `Balanced` (`Fast 1800`) | `1.0.25 Fast 2000` | `Geometry-Aware` (`Mode 11`: dur, `M+D+T`, Eff. Cruise) |
 |---|---|---|---|
-| `IIII` | `0.92s` (`1583`, `0.28+0.20+0.44`, `0`) | `0.90s` (`1781`, `0`) | `0.89s` (`1966`, `0`) |
-| `HHHH` | `2.67s` (`1590`, `0.76+0.59+1.32`, `0`) | `2.63s` (`1791`, `0`) | `2.60s` (`1965`, `0`) |
-| `KKKK` | `2.12s` (`1586`, `0.69+0.55+0.88`, `0`) | `2.08s` (`1786`, `0`) | `2.05s` (`1982`, `0`) |
-| `LLLL` | `1.22s` (`1589`, `0.42+0.36+0.44`, `0`) | `1.20s` (`1780`, `0`) | `1.18s` (`1935`, `0`) |
-| `AAAA` | `2.11s` (`1567`, `0.66+0.57+0.88`, `0`) | `2.06s` (`1786`, `0`) | `2.03s` (`1976`, `0`) |
-| `BBBB` | `3.28s` (`1586`, `1.43+1.40+0.44`, `32`) | `3.26s` (`1731`, `32`) | `3.24s` (`1851`, `32`) |
-| `OOOO` | `2.14s` (`1570`, `0.86+0.84+0.44`, `0`) | `2.10s` (`1727`, `0`) | `2.04s` (`1979`, `0`) |
-| `RRRR` | `2.78s` (`1564`, `1.01+0.89+0.88`, `4`) | `2.72s` (`1796`, `4`) | `2.69s` (`1954`, `4`) |
-| `SSSS` | `1.98s` (`1573`, `0.73+0.80+0.44`, `0`) | `1.98s` (`1718`, `0`) | `1.94s` (`1934`, `0`) |
-| `BUY BKB` | `3.88s` (`1550`, `1.54+1.45+0.88`, `24`) | `3.80s` (`1800`, `24`) | `3.78s` (`1916`, `24`) |
-| `FEEDER` | `3.34s` (`1567`, `1.00+1.13+1.21`, `5`) | `3.30s` (`1780`, `5`) | `3.29s` (`1982`, `6`) |
-| `UNDERSTAND` | `5.02s` (`1564`, `1.74+1.74+1.53`, `5`) | `4.92s` (`1796`, `5`) | `4.87s` (`1952`, `5`) |
-| `STOP FEEDING MID` | `6.31s` (`1582`, `2.08+2.27+1.97`, `13`) | `6.23s` (`1766`, `13`) | `6.17s` (`1959`, `13`) |
-| `I HAVE A BIG DICK` | `5.88s` (`1567`, `1.88+1.92+2.08`, `11`) | `5.81s` (`1767`, `11`) | `5.75s` (`1939`, `11`) |
+| `I HAVE A BIG DICK` | `5.811s` (`1,767 px/s`) | `5.747s` | **`5.617s`** (`1.59 + 1.95 + 2.08s`, `2,006 px/s`) |
+| `STOP FEEDING MID` | `6.227s` (`1,766 px/s`) | `6.167s` | **`6.157s`** (`1.84 + 2.35 + 1.97s`, `1,998 px/s`) |
+| `UNDERSTAND` | `4.925s` (`1,796 px/s`) | `4.869s` | **`4.833s`** (`1.54 + 1.76 + 1.53s`, `2,012 px/s`) |
+| `BUY BKB` | `3.803s` (`1,800 px/s`) | `3.782s` | **`3.776s`** (`1.28 + 1.61 + 0.88s`, `2,001 px/s`) |
 
-Offline fidelity & synthetic full-stream connector summary across all 14 phrases:
+Offline per-glyph exact/near vertex residence & `Global38.0` worst-case vertex deviation (`Balanced` -> `Geometry-Aware`):
 
-| Profile | `DICK` | Eff. Cruise | `M + D + T` | `G33.3` (`Cr%`/`ExpEnd%`) | `StrRel49.5` (`Cr%`/`ExpEnd%`) | SynDelay (`Conn / MaxDev / Len`) | SynPoll `33.3ms` (`Conn / MaxDev`) |
-|---|---|---|---|---|---|---|---|
-| **`Balanced (9.5)`** | `5.88s` | `1,567 px/s` | `1.88 + 1.92 + 2.08s` | `99.8%` / `100.0%` | `92.9%` / `100.0%` | `0` / `0.7 px` / `0 px` | `0` / `1.5 px` |
-| **`Fast 1800 (10.8)`** | `5.81s` | `1,767 px/s` | `1.81 + 1.92 + 2.08s` | `99.8%` / `100.0%` | `87.4%` / `100.0%` | `0` / `0.7 px` / `0 px` | `0` / `1.5 px` |
-| **`Fast 2000 (12.0)`** | `5.75s` | `1,939 px/s` | `1.75 + 1.92 + 2.08s` | `99.8%` / `100.0%` | `83.9%` / `100.0%` | `0` / `0.7 px` / `0 px` | `0` / `1.5 px` |
+| Input | `Balanced` (`Cor Ex/Nr`, `End Ex/Nr`, `G38 maxV`) | `Geometry-Aware` (`Cor Ex/Nr`, `End Ex/Nr`, `G38 Cr% / maxV`) |
+|---|---|---|
+| `SSSS` | `30 / 47 ms`, `26 / 56 ms`, `1.7 px` | **`40 / 46 ms`**, **`35 / 52 ms`**, **`100.0% / 0.5 px`** |
+| `EEEE` | `30 / 47 ms`, `26 / 56 ms`, `1.4 px` | **`40 / 46 ms`**, **`35 / 52 ms`**, **`100.0% / 0.0 px`** |
+| `GGGG` | `30 / 47 ms`, `26 / 56 ms`, `1.6 px` | **`40 / 46 ms`**, **`39 / 57 ms`**, **`100.0% / 0.4 px`** |
+| `PPPP` | `30 / 47 ms`, `15 / 37 ms`, `1.7 px` | **`40 / 46 ms`**, **`35 / 43 ms`**, **`100.0% / 0.5 px`** |
+| `BBBB` | `20 / 26 ms`, `15 / 23 ms`, `1.7 px` | **`34 / 40 ms`**, `14 / 14 ms` *(interior stub)*, **`100.0% / 1.1 px`** |
+| `DDDD` | `25 / 26 ms`, `26 / 56 ms`, `2.0 px` | **`34 / 40 ms`**, **`32 / 40 ms`**, **`100.0% / 0.9 px`** |
+| `RRRR` | `30 / 47 ms`, `15 / 37 ms`, `1.6 px` | **`40 / 46 ms`**, **`35 / 43 ms`**, **`100.0% / 0.4 px`** |
+| `OOOO` | `30 / 47 ms`, `26 / 56 ms`, `1.7 px` | **`40 / 46 ms`**, **`32 / 40 ms`**, **`100.0% / 0.5 px`** |
+| `STOP FEEDING MID` | `20 / 34 ms`, `15 / 37 ms`, `2.0 px` | **`34 / 40 ms`**, **`32 / 43 ms`**, **`100.0% / 1.3 px`** |
 
-> **Verification scope note**: Offline Release compilation (`/W4 /WX`, static `/MT`), `6/6` CTest suites (`unit_tests`, `sampling_lab_tests`, `lab_visual_fixture`, `lab_sampling_fixture`, `replay_zip_fixture`, `sampling_session_archive`), PE/SHA-256 verification of `build\Release\MapDrawer.exe` and `MapDrawer.exe`, `dumpbin /dependents`, exact scheduled event-stream identity between `1.0.25 Balanced` and `1.0.24 Profile D`, and a 3-second standalone idle process footprint check (`0.0312s` CPU, `1.32 MB` private memory) were directly observed in this session. `SynDelay` and `SynPoll` are synthetic robustness checks over full `MOVE`/`CTRL`/`LMB` streams (not verified internal Dota 2 client behavior). **`Balanced` (`SamplingFastSafeTrans`) was previously validated live in `1.0.24`; live Dota 2 rendering of `Fast 1800` and `Fast 2000` awaits in-game testing.**
+Offline corpus summary across all 15 test phrases (`G33`, `G38`, `S49`, synthetic `SynDelay` / `SynPoll`):
+- `Global33.3` corners: `99.5%` (`RMSE 0.29 px`) -> **`100.0%`** (`RMSE 0.30 px`)
+- `Global38.0` corners: `97.0%` (`1.0.25 Bal`: `97.1%`, `RMSE 0.33 px`) -> **`100.0%`** (`RMSE 0.35 px`)
+- `StrokeRel49.5` corners: `90.7%` (`1.0.25 Bal`: `95.8%`) -> **`96.3%`**, Exposed End **`100.0%`**
+- `SynDelay` / `SynPoll` full-stream connectors: **`0` / `0`** (`maxOffPath <= 1.5 px`, `0` missing starts/endpoints)
+
+> **Verification scope note**: Offline Release compilation (`/W4 /WX`, static `/MT`), `6/6` CTest suites (`unit_tests`, `sampling_lab_tests`, `lab_visual_fixture`, `lab_sampling_fixture`, `replay_zip_fixture`, `sampling_session_archive`), PE/SHA-256 verification of `build\Release\MapDrawer.exe` and `MapDrawer.exe`, `dumpbin /dependents`, exact scheduled event-stream identity between `1.0.26 Balanced` and `1.0.25 Fast 1800`, and a 3-second standalone idle process footprint check (`0.015625s` CPU, `1.32 MB` private memory) were directly observed in this session. `SynDelay` and `SynPoll` are synthetic robustness checks over full `MOVE`/`CTRL`/`LMB` streams (not verified internal Dota 2 client behavior). **`Balanced` (`SamplingFast1800`) was previously validated live in `1.0.25`; live in-game Dota 2 visual quality of `Experimental 1.0.26: Geometry-Aware` awaits in-game testing.**
 
 ## Display Mode Compatibility & Limitations
 

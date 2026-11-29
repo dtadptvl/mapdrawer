@@ -385,6 +385,127 @@ bool isSeamOverlapEndpoint(const Stroke& stroke, size_t vi, double segLen) {
     return false;
 }
 
+enum class GeoTerminalRole {
+    ExposedTip,
+    LoopClosure,
+    RedundantInteriorSeam
+};
+
+// Distinguishes P/R/O/D bowl/loop closures (which close onto initial stems and must hold exact coordinates)
+// from B's short overrun along its already-drawn interior horizontal crossbar segment (j >= 1).
+GeoTerminalRole classifyGeoTerminalRole(const Stroke& stroke, size_t vi, double segLen) {
+    if (stroke.size() < 4 || vi + 1 < stroke.size() || vi < 3) {
+        return GeoTerminalRole::ExposedTip;
+    }
+    const Vec2& endPt = stroke[vi];
+    if (segLen <= 12.0) {
+        for (size_t j = 1; j + 2 < vi; ++j) {
+            if (pointToSegmentDistSq(endPt, stroke[j], stroke[j + 1]) <= 1.44 &&
+                pointToSegmentDistSq(stroke[vi - 1], stroke[j], stroke[j + 1]) <= 1.44) {
+                return GeoTerminalRole::RedundantInteriorSeam;
+            }
+        }
+    }
+    for (size_t j = 0; j + 2 < vi; ++j) {
+        if (pointToSegmentDistSq(endPt, stroke[j], stroke[j + 1]) <= 1.44) {
+            return GeoTerminalRole::LoopClosure;
+        }
+    }
+    return GeoTerminalRole::ExposedTip;
+}
+
+// Pure geometric segment speed tier for Mode 11 (decoupled from cruiseStepPx):
+//   2 = truly short leg (<= minPrecisionSegPx, e.g. G crossbar, E crossbar, P/R closure, short lobes)
+//   1 = compact dense multi-bend chain leg (e.g. S legs, P/G bowls, E horizontal bars)
+//   0 = open straight segment eligible for full 2000 px/s cruise
+int classifyGeoSegmentTier(const Stroke& stroke,
+                           size_t vi,
+                           double segLen,
+                           double entryTurnCos,
+                           double exitTurnCos,
+                           const TimingConfig& timing) {
+    if (segLen <= timing.minPrecisionSegPx) {
+        return 2;
+    }
+    if (segLen > 25.5) {
+        return 0;
+    }
+    if (segLen <= 22.5) {
+        return 1;
+    }
+    const bool isTerm = (vi + 1 >= stroke.size());
+    const double prevLen = (vi >= 2) ? std::hypot(stroke[vi - 1].x - stroke[vi - 2].x,
+                                                  stroke[vi - 1].y - stroke[vi - 2].y)
+                                     : 1e6;
+    const double nextLen = (!isTerm) ? std::hypot(stroke[vi + 1].x - stroke[vi].x,
+                                                  stroke[vi + 1].y - stroke[vi].y)
+                                     : 1e6;
+    const double entryThresh = isTerm ? 0.55 : 0.70;
+    const double exitThresh = (vi == 1) ? 0.55 : 0.70;
+    if ((vi >= 2 && entryTurnCos < entryThresh && prevLen <= 25.5) ||
+        (!isTerm && exitTurnCos < exitThresh && nextLen <= 25.5)) {
+        return 1;
+    }
+    return 0;
+}
+
+void classifyGeoBoundary(bool isStrokeEndpoint,
+                         double turnCos,
+                         bool isExitSide,
+                         GeoTerminalRole termRole,
+                         const TimingConfig& timing,
+                         double& outCoreZonePx,
+                         double& outShoulderZonePx,
+                         double& outStepPx,
+                         int& outStepMs) {
+    if (isStrokeEndpoint) {
+        if (!isExitSide) {
+            outCoreZonePx = 2.0;
+            outShoulderZonePx = 5.0;
+            outStepPx = std::max(1.0, (timing.startTakeoffStepPx > 0.0) ? timing.startTakeoffStepPx : timing.endpointStepPx);
+            outStepMs = std::max(1, (timing.startTakeoffStepMs > 0) ? timing.startTakeoffStepMs : timing.endpointStepMs);
+            return;
+        }
+        if (termRole == GeoTerminalRole::RedundantInteriorSeam) {
+            outCoreZonePx = 0.0;
+            outShoulderZonePx = 0.0;
+            outStepPx = std::max(1.0, timing.approachStepPx);
+            outStepMs = std::max(1, timing.approachStepMs);
+            return;
+        }
+        outCoreZonePx = (termRole == GeoTerminalRole::LoopClosure) ? 2.4 : 2.8;
+        outShoulderZonePx = (termRole == GeoTerminalRole::LoopClosure) ? 5.0 : 6.5;
+        outStepPx = std::max(1.0, timing.endpointStepPx);
+        outStepMs = std::max(1, timing.endpointStepMs);
+        return;
+    }
+    if (turnCos < -0.75) {
+        outCoreZonePx = isExitSide ? 2.8 : 2.8;
+        outShoulderZonePx = isExitSide ? 6.5 : 3.2;
+        outStepPx = std::max(1.0, timing.reversalStepPx);
+        outStepMs = std::max(1, timing.reversalStepMs);
+        return;
+    }
+    if (turnCos < timing.cornerCosThreshold) {
+        outCoreZonePx = isExitSide ? 2.6 : 2.8;
+        outShoulderZonePx = isExitSide ? 6.5 : 3.0;
+        outStepPx = std::max(1.0, timing.cornerStepPx);
+        outStepMs = std::max(1, timing.cornerStepMs);
+        return;
+    }
+    if (turnCos < 0.90) {
+        outCoreZonePx = 2.0;
+        outShoulderZonePx = 4.5;
+        outStepPx = std::max(1.0, timing.nearCornerStepPx);
+        outStepMs = std::max(1, timing.bevelStepMs);
+        return;
+    }
+    outCoreZonePx = 0.0;
+    outShoulderZonePx = 0.0;
+    outStepPx = std::max(1.0, timing.cruiseStepPx);
+    outStepMs = std::max(1, timing.moveStepMs);
+}
+
 void classifyEnvelopeBoundary(bool isStrokeEndpoint,
                               double turnCos,
                               bool isExitSide,
@@ -525,8 +646,15 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
     outApproachNearMs = 0.0;
     const bool isTerminalEndpoint = (vi + 1 >= stroke.size());
     const bool isSamplingAware = (timing.interpolationMode >= 8);
+    const bool isGeoAware = (timing.interpolationMode == 11);
     const bool isFastSampling = (timing.interpolationMode == 10);
-    const bool isSeam = timing.selectiveSeamRetrace && isTerminalEndpoint && isSeamOverlapEndpoint(stroke, vi, segLen);
+    const GeoTerminalRole geoRole = (isGeoAware && isTerminalEndpoint)
+                                        ? classifyGeoTerminalRole(stroke, vi, segLen)
+                                        : GeoTerminalRole::ExposedTip;
+    const bool isSeam = isGeoAware
+                            ? (geoRole == GeoTerminalRole::RedundantInteriorSeam)
+                            : (timing.selectiveSeamRetrace && isTerminalEndpoint && isSeamOverlapEndpoint(stroke, vi, segLen));
+    const double entryTurnCos = (vi == 1) ? 1.0 : vertexTurnCosine(stroke, vi - 1);
     const double exitTurnCos = isTerminalEndpoint ? 1.0 : vertexTurnCosine(stroke, vi);
 
     double entryCorePx = 0.0, entryShoulderPx = 0.0, entryStepPx = 2.5;
@@ -534,23 +662,32 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
     double exitCorePx = 0.0, exitShoulderPx = 0.0, exitStepPx = 2.5;
     int exitStepMs = 10;
 
-    classifyEnvelopeBoundary(
-        vi == 1, (vi == 1) ? 1.0 : vertexTurnCosine(stroke, vi - 1), false,
-        timing, entryCorePx, entryShoulderPx, entryStepPx, entryStepMs);
-    if ((timing.interpolationMode == 8 || timing.interpolationMode == 9) && vi == 1) {
-        entryCorePx = 3.5;
-        entryShoulderPx = 4.0;
+    if (isGeoAware) {
+        classifyGeoBoundary(
+            vi == 1, entryTurnCos, false, GeoTerminalRole::ExposedTip,
+            timing, entryCorePx, entryShoulderPx, entryStepPx, entryStepMs);
+        classifyGeoBoundary(
+            isTerminalEndpoint, exitTurnCos, true, geoRole,
+            timing, exitCorePx, exitShoulderPx, exitStepPx, exitStepMs);
+    } else {
+        classifyEnvelopeBoundary(
+            vi == 1, entryTurnCos, false,
+            timing, entryCorePx, entryShoulderPx, entryStepPx, entryStepMs);
+        if ((timing.interpolationMode == 8 || timing.interpolationMode == 9) && vi == 1) {
+            entryCorePx = 3.5;
+            entryShoulderPx = 4.0;
+        }
+        classifyEnvelopeBoundary(
+            isTerminalEndpoint, exitTurnCos, true,
+            timing, exitCorePx, exitShoulderPx, exitStepPx, exitStepMs);
     }
-    classifyEnvelopeBoundary(
-        isTerminalEndpoint, exitTurnCos, true,
-        timing, exitCorePx, exitShoulderPx, exitStepPx, exitStepMs);
 
     const double cruisePx = std::max(1.0, timing.cruiseStepPx);
     const int cruiseMs = std::max(1, timing.moveStepMs);
     const double baseApproachPx = std::max(1.0, timing.approachStepPx);
     const int baseApproachMs = std::max(1, timing.approachStepMs);
 
-    if (endpointHardened && isTerminalEndpoint && !isSeam &&
+    if (!isGeoAware && endpointHardened && isTerminalEndpoint && !isSeam &&
         timing.endLandingZonePx > (isFastSampling ? exitShoulderPx : 8.0)) {
         // Adapt extended endpoint landing zone strictly on stroke endpoints without shrinking entry or forcing cruise on short segments.
         const double floorPx = isFastSampling ? 4.5 : 8.0;
@@ -562,9 +699,12 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
     const double totalBoundary = entryShoulderPx + exitShoulderPx;
     const double shortCeilingPx = std::max(totalBoundary + std::max(cruisePx, isFastSampling ? 3.0 : 6.0),
                                            endpointHardened ? timing.minPrecisionSegPx : 0.0);
+    const int geoTier = isGeoAware ? classifyGeoSegmentTier(stroke, vi, segLen, entryTurnCos, exitTurnCos, timing) : 0;
     const bool isShortPrecisionSegment =
         fullPrecisionShortSegments &&
-        (segLen <= shortCeilingPx);
+        (isGeoAware
+             ? (geoTier > 0)
+             : (segLen <= shortCeilingPx));
     if (isShortPrecisionSegment) {
         // Keep short bevel/chamfer/hook/spur segments completely out of high-speed cruise.
         if (totalBoundary > segLen && totalBoundary > 1e-6) {
@@ -574,7 +714,7 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
             exitShoulderPx *= scale;
         }
     } else {
-        const double nonShortFrac = isFastSampling ? 0.55 : 0.65;
+        const double nonShortFrac = (isFastSampling || isGeoAware) ? 0.55 : 0.65;
         if (totalBoundary > segLen * nonShortFrac && totalBoundary > 1e-6) {
             const double scale = (segLen * nonShortFrac) / totalBoundary;
             entryShoulderPx *= scale;
@@ -583,9 +723,17 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
         }
     }
 
-    double approachPx = baseApproachPx;
-    int approachMs = baseApproachMs;
-    if (endpointHardened && isTerminalEndpoint && !isSeam && !isShortPrecisionSegment && timing.endApproachStepPx > 0.0) {
+    double approachPx = isGeoAware ? 6.5 : baseApproachPx;
+    int approachMs = isGeoAware ? 6 : baseApproachMs;
+    if (isGeoAware) {
+        if (geoTier == 2) {
+            approachPx = std::max(1.0, timing.shortApproachStepPx);
+            approachMs = std::max(1, timing.shortApproachStepMs);
+        } else if (geoTier == 1) {
+            approachPx = 7.8;
+            approachMs = 6;
+        }
+    } else if (endpointHardened && isTerminalEndpoint && !isSeam && !isShortPrecisionSegment && timing.endApproachStepPx > 0.0) {
         approachPx = std::max(1.0, timing.endApproachStepPx);
         approachMs = std::max(1, timing.endApproachStepMs);
     } else if (endpointHardened && isShortPrecisionSegment && timing.shortApproachStepPx > 0.0) {
@@ -594,7 +742,10 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
     }
     const double shoulderEntryStart = std::max(0.0, segLen - exitShoulderPx);
 
+    const int targetX = static_cast<int>(std::lround(x1));
+    const int targetY = static_cast<int>(std::lround(y1));
     double nearVertexEnterMs = -1.0;
+    double exactVertexEnterMs = -1.0;
     double d = 0.0;
     while (d < segLen - 1e-6) {
         const double rem = segLen - d;
@@ -627,7 +778,7 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
             const double clampStep = shoulderEntryStart - d;
             if (clampStep >= (endpointHardened ? 2.0 : 1.5)) {
                 stepPx = clampStep;
-                stepMs = std::max(isFastSampling ? 2 : 3,
+                stepMs = std::max((isFastSampling || isGeoAware) ? 2 : 3,
                                   static_cast<int>(std::lround(static_cast<double>(cruiseMs) * (stepPx / cruisePx))));
             } else if (endpointHardened) {
                 // Avoid blasting a full high-speed cruise hop deep into the exit landing zone when < 2 px from shoulderEntryStart.
@@ -652,6 +803,12 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
             nextD = segLen - 1.6;
             isCruiseStep = false;
             stepMs = std::min(stepMs, std::max(1, timing.cornerStepMs));
+        } else if (isGeoAware && (isTerminalEndpoint || exitTurnCos < 0.90) && !isSeam &&
+                   nextD >= segLen - 1e-6 && rem > 2.6) {
+            // Avoid leaping straight over the core radius on non-collinear corners and non-seam endpoints; land once inside 1.8 px before vertex.
+            nextD = segLen - 1.8;
+            isCruiseStep = false;
+            stepMs = exitStepMs;
         }
 
         if (isFastSampling && nearVertexEnterMs < 0.0 && (segLen - d) <= 2.2) {
@@ -678,13 +835,18 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
             if (!onMove(px, py)) return false;
             lastSentX = px;
             lastSentY = py;
+            if (isGeoAware && exactVertexEnterMs < 0.0 && px == targetX && py == targetY) {
+                exactVertexEnterMs = onNowMs();
+            }
             if (d < segLen - 1e-6) {
                 const WaitPhase ph = isCruiseStep ? WaitPhase::CruiseMove : WaitPhase::Move;
                 if (!onWait(stepMs, ph, hopPx)) return false;
             }
         }
     }
-    if (isSamplingAware && nearVertexEnterMs >= 0.0) {
+    if (isGeoAware) {
+        outApproachNearMs = (exactVertexEnterMs >= 0.0) ? std::max(0.0, onNowMs() - exactVertexEnterMs) : 0.0;
+    } else if (isSamplingAware && nearVertexEnterMs >= 0.0) {
         outApproachNearMs = std::max(0.0, onNowMs() - nearVertexEnterMs);
     }
     return true;
@@ -788,11 +950,64 @@ bool finishSamplingAwareBoundary(const Stroke& stroke,
     const double exitCos = isTerm ? 1.0 : vertexTurnCosine(stroke, vi);
     const int nearInt = static_cast<int>(std::floor(std::max(0.0, approachNearMs)));
     const bool isFast = (timing.interpolationMode == 10);
-    const bool isSeam = timing.selectiveSeamRetrace && isTerm && isSeamOverlapEndpoint(stroke, vi, segLen);
+    const bool isGeoAware = (timing.interpolationMode == 11);
+    const GeoTerminalRole geoRole = (isGeoAware && isTerm)
+                                        ? classifyGeoTerminalRole(stroke, vi, segLen)
+                                        : GeoTerminalRole::ExposedTip;
+    const bool isSeam = isGeoAware
+                            ? (geoRole == GeoTerminalRole::RedundantInteriorSeam)
+                            : (timing.selectiveSeamRetrace && isTerm && isSeamOverlapEndpoint(stroke, vi, segLen));
     const bool allowRetrace = !isSeam &&
+                              !(isGeoAware && geoRole == GeoTerminalRole::LoopClosure) &&
                               (timing.endRetracePx > 0.0) &&
                               (segLen >= timing.endRetraceMinSegPx) &&
                               (!timing.endRetraceIndependentOnly || stroke.size() == 2);
+
+    if (isGeoAware) {
+        // In Mode 11, nearInt measures time already spent on exact vertex coordinates (targetX, targetY).
+        const double nextLen = (!isTerm) ? std::hypot(stroke[vi + 1].x - stroke[vi].x,
+                                                      stroke[vi + 1].y - stroke[vi].y)
+                                         : 1e6;
+        const double minAdjLen = std::min(segLen, nextLen);
+        if (isTerm) {
+            if (geoRole == GeoTerminalRole::RedundantInteriorSeam) {
+                return onWait(std::max(8, timing.seamEndDwellMs), WaitPhase::Dwell, 0.0);
+            }
+            if (geoRole == GeoTerminalRole::LoopClosure) {
+                const int targetExact = (segLen <= 16.0) ? 35 : 32;
+                return onWait(std::clamp(targetExact - nearInt, 18, 42), WaitPhase::Dwell, 0.0);
+            }
+            const bool isShortExposed = (segLen <= 24.0);
+            const int targetExact = (segLen <= 19.0) ? 39 : (isShortExposed ? 37 : 35);
+            const int preD = std::clamp(targetExact - nearInt, 20, 42);
+            if (allowRetrace) {
+                const int postD = isShortExposed ? 10 : 9;
+                return emitEndpointRetrace(x0, y0, x1, y1, segLen, timing, preD, postD, lastSentX, lastSentY, onMove, onWait);
+            }
+            return onWait(preD, WaitPhase::Dwell, 0.0);
+        }
+        if (exitCos >= 0.90) {
+            return onWait(2, WaitPhase::Dwell, 0.0);
+        }
+        int targetExact = 0;
+        int minDw = 18;
+        int maxDw = 46;
+        if (exitCos < timing.cornerCosThreshold) {
+            targetExact = (exitCos < -0.75) ? (timing.cornerBudgetMs + 2) : timing.cornerBudgetMs;
+            if (minAdjLen <= 25.5) {
+                targetExact += 2;
+            }
+            if (vi + 2 == stroke.size() && nextLen <= 18.0 &&
+                classifyGeoTerminalRole(stroke, vi + 1, nextLen) == GeoTerminalRole::ExposedTip) {
+                targetExact += 2;
+            }
+            minDw = 22;
+        } else {
+            targetExact = timing.bevelBudgetMs + ((minAdjLen <= 22.0) ? 5 : 2);
+            maxDw = 38;
+        }
+        return onWait(std::clamp(targetExact - nearInt, minDw, maxDw), WaitPhase::Dwell, 0.0);
+    }
 
     if (timing.interpolationMode == 8 || isFast) {
         if (isTerm) {
@@ -902,7 +1117,7 @@ bool runSchedule(const DrawingPlan& plan,
             }
 
             double approachNearMs = 0.0;
-            if (timing.interpolationMode >= 4 && timing.interpolationMode <= 10) {
+            if (timing.interpolationMode >= 4 && timing.interpolationMode <= 11) {
                 const bool fullPrecisionShort = (timing.interpolationMode >= 5);
                 const bool endpointHardened = (timing.interpolationMode >= 6);
                 if (!emitVelocityEnvelopeSegment(stroke, vi, x0, y0, x1, y1, segLen,
@@ -1204,7 +1419,7 @@ ExecutionEstimate estimateExecution(const DrawingPlan& plan, const TimingConfig&
         });
 
     const double stepPxNom = (timing.executionMode != ExecutionMode::Legacy109Gtc &&
-                              (timing.interpolationMode >= 3 && timing.interpolationMode <= 10))
+                              (timing.interpolationMode >= 3 && timing.interpolationMode <= 11))
                                  ? timing.cruiseStepPx
                                  : timing.moveStepPx;
     if (timing.moveStepMs > 0) {

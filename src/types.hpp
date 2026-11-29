@@ -80,19 +80,20 @@ enum class TimingProfile {
     SamplingFast = 16,         // Legacy 1.0.23: Mode 10 Sampling-Aware Fast (known 1.0.23 live regression)
     SamplingRobust1100 = 17,   // 1.0.24 Control B: SamplingRobust + 6.6px/6ms (1100 px/s) cruise only
     SamplingRobust1300 = 18,   // 1.0.24 Control C: SamplingRobust + 7.8px/6ms (1300 px/s) cruise only
-    SamplingFastSafeTrans = 19,// Default Balanced (promoted 1.0.24 Profile D): Mode 10 + 1.0.22 Robust transitions (~1583 px/s)
-    SamplingFast1800 = 20,     // Experimental 1.0.25: Fast 1800 (Mode 10 + 10.8px/6ms + Robust transitions)
-    SamplingFast2000 = 21,     // Experimental 1.0.25: Fast 2000 (Mode 10 + 12.0px/6ms + Robust transitions)
-    Custom = 22
+    SamplingFastSafeTrans = 19,// Legacy 1.0.25 Balanced (promoted 1.0.24 Profile D): Mode 10 + 1.0.22 Robust transitions (~1583 px/s)
+    SamplingFast1800 = 20,     // Default 1.0.26 Balanced: Fast 1800 (Mode 10 + 10.8px/6ms + Robust transitions)
+    SamplingFast2000 = 21,     // 1.0.25 Control: Fast 2000 (Mode 10 + 12.0px/6ms + Robust transitions)
+    SamplingGeometry = 22,     // Experimental 1.0.26: Geometry-Aware (Mode 11 + exact-vertex protection + Robust transitions)
+    Custom = 23
 };
 
 struct TimingConfig {
-    int version = 25;
+    int version = 26;
     ExecutionMode executionMode = ExecutionMode::ScheduleQpc;
     TimingProfile profile = TimingProfile::Reference1014;
     TimingProfile appliedProfile = TimingProfile::Reference1014;
     GlyphSet glyphSet = GlyphSet::Reference1014;
-    int interpolationMode = 2; // 0..7 preserved; 8 = SamplingRobust, 9 = SamplingStrokeRel, 10 = SamplingFast
+    int interpolationMode = 2; // 0..7 preserved; 8 = SamplingRobust, 9 = SamplingStrokeRel, 10 = SamplingFast, 11 = SamplingGeometry
     bool holdCtrlThroughout = false;
     int initialSettleMs = 70;
     int ctrlSettleMs = 35;

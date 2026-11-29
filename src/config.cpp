@@ -64,7 +64,7 @@ TimingConfig readNumericTimingFields(const std::wstring& path, TimingConfig base
                                                static_cast<int>(base.executionMode), path), 0, 1) == 1)
                              ? ExecutionMode::Legacy109Gtc
                              : ExecutionMode::ScheduleQpc;
-    base.interpolationMode = std::clamp(getIniInt(L"Timing", L"InterpolationMode", base.interpolationMode, path), 0, 10);
+    base.interpolationMode = std::clamp(getIniInt(L"Timing", L"InterpolationMode", base.interpolationMode, path), 0, 11);
     base.glyphSet = (std::clamp(getIniInt(L"Timing", L"GlyphSet", static_cast<int>(base.glyphSet), path), 0, 1) == 1)
                         ? GlyphSet::Targeted1019
                         : GlyphSet::Reference1014;
@@ -149,6 +149,7 @@ const wchar_t* timingProfileKeyName(TimingProfile profile) {
     case TimingProfile::SamplingFastSafeTrans:return L"SamplingFastSafeTrans";
     case TimingProfile::SamplingFast1800:     return L"SamplingFast1800";
     case TimingProfile::SamplingFast2000:     return L"SamplingFast2000";
+    case TimingProfile::SamplingGeometry:     return L"SamplingGeometry";
     case TimingProfile::Custom:               return L"Custom";
     }
     return L"Reference1014";
@@ -232,16 +233,23 @@ TimingProfile parseTimingProfileName(const std::wstring& name) {
     if (equalsInsensitive(name, L"SamplingFastSafeTrans") ||
         equalsInsensitive(name, L"FastTransFix") ||
         equalsInsensitive(name, L"SamplingFastTransFix") ||
-        equalsInsensitive(name, L"Balanced")) {
+        equalsInsensitive(name, L"Balanced1025")) {
         return TimingProfile::SamplingFastSafeTrans;
     }
     if (equalsInsensitive(name, L"SamplingFast1800") ||
-        equalsInsensitive(name, L"Fast1800")) {
+        equalsInsensitive(name, L"Fast1800") ||
+        equalsInsensitive(name, L"Balanced")) {
         return TimingProfile::SamplingFast1800;
     }
     if (equalsInsensitive(name, L"SamplingFast2000") ||
         equalsInsensitive(name, L"Fast2000")) {
         return TimingProfile::SamplingFast2000;
+    }
+    if (equalsInsensitive(name, L"SamplingGeometry") ||
+        equalsInsensitive(name, L"GeometryAware") ||
+        equalsInsensitive(name, L"Geom1026") ||
+        equalsInsensitive(name, L"SamplingAwareGeometry")) {
+        return TimingProfile::SamplingGeometry;
     }
     if (equalsInsensitive(name, L"Custom")) {
         return TimingProfile::Custom;
@@ -386,18 +394,21 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
         profile == TimingProfile::SamplingFast ||
         profile == TimingProfile::SamplingFastSafeTrans ||
         profile == TimingProfile::SamplingFast1800 ||
-        profile == TimingProfile::SamplingFast2000) {
+        profile == TimingProfile::SamplingFast2000 ||
+        profile == TimingProfile::SamplingGeometry) {
         const bool isRobustFamily = (profile == TimingProfile::SamplingRobust ||
                                      profile == TimingProfile::SamplingRobust1100 ||
                                      profile == TimingProfile::SamplingRobust1300);
+        const bool isGeometryAware = (profile == TimingProfile::SamplingGeometry);
         const bool isFastEngine = (profile == TimingProfile::SamplingFast ||
                                    profile == TimingProfile::SamplingFastSafeTrans ||
                                    profile == TimingProfile::SamplingFast1800 ||
-                                   profile == TimingProfile::SamplingFast2000);
+                                   profile == TimingProfile::SamplingFast2000 ||
+                                   isGeometryAware);
         double cruiseStep = 5.1;
         if (profile == TimingProfile::SamplingFast1800) {
             cruiseStep = 10.8;
-        } else if (profile == TimingProfile::SamplingFast2000) {
+        } else if (profile == TimingProfile::SamplingFast2000 || isGeometryAware) {
             cruiseStep = 12.0;
         } else if (isFastEngine) {
             cruiseStep = 9.5;
@@ -415,7 +426,7 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
                                                   ? 8
                                                   : (profile == TimingProfile::SamplingStrokeRel
                                                          ? 9
-                                                         : (isFastEngine ? 10 : 6))));
+                                                         : (isGeometryAware ? 11 : (isFastEngine ? 10 : 6)))));
         cfg.glyphSet = (profile == TimingProfile::Fidelity1019Env) ? GlyphSet::Reference1014 : GlyphSet::Targeted1019;
         cfg.nearCornerStepPx = 3.0;
         cfg.bevelStepMs = 9;
@@ -570,7 +581,7 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
             cfg.reversalPauseMs = 24;
             cfg.endDwellMs = 28;
             if (profile != TimingProfile::SamplingFast) {
-                // Promoted 1.0.25 Balanced (Profile D) & Fast 1800/2000: preserve Mode 10 engine with validated 1.0.22 Robust transitions.
+                // Promoted 1.0.25/1.0.26 Balanced & Fast 1800/2000/Geometry: preserve validated 1.0.22 Robust transitions.
                 cfg.initialSettleMs = 52;
                 cfg.releaseGapMs = 12;
                 cfg.postReleaseSettleMs = 36;
@@ -578,6 +589,27 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
                 cfg.ctrlSettleMs = 15;
                 cfg.postPressSettleMs = 24;
                 cfg.finalSettleMs = 14;
+            }
+            if (isGeometryAware) {
+                // 1.0.26 Geometry-Aware Mode 11: shift wasted off-vertex preSplit stall directly onto exact vertices,
+                // keep dense S/P/E/G chains at controlled precision speeds, and run 2000 px/s on open straight runs.
+                cfg.minPrecisionSegPx = 19.0;
+                cfg.shortApproachStepPx = 4.8;
+                cfg.shortApproachStepMs = 6;
+                cfg.nearCornerStepPx = 2.4;
+                cfg.bevelStepMs = 6;
+                cfg.cornerStepPx = 2.2;
+                cfg.cornerStepMs = 6;
+                cfg.endpointStepPx = 2.2;
+                cfg.endpointStepMs = 6;
+                cfg.startTakeoffStepPx = 2.2;
+                cfg.startTakeoffStepMs = 6;
+                cfg.seamEndDwellMs = 14;
+                cfg.vertexPreSplitMs = 0;
+                cfg.cornerBudgetMs = 40;
+                cfg.bevelBudgetMs = 29;
+                cfg.endBudgetMs = 43;
+                cfg.endRetraceStepMs = 8;
             }
         }
         return cfg;
@@ -658,23 +690,28 @@ AppConfig loadConfig() {
 
     const int timingVersion = getIniInt(L"Timing", L"Version", 0, path);
     if (timingVersion == 0) {
-        // Fresh installation or missing [Timing] section: initialize to user-validated 1.0.25 Balanced (Profile D).
-        applyTimingPreset(cfg.timing, TimingProfile::SamplingFastSafeTrans);
+        // Fresh installation or missing [Timing] section: initialize to user-validated 1.0.26 Balanced (Fast 1800 + Robust Transitions).
+        applyTimingPreset(cfg.timing, TimingProfile::SamplingFast1800);
         if (cfg.calib.valid) {
             saveConfig(cfg);
         }
         return cfg;
     }
     if (timingVersion >= 18) {
-        const wchar_t* defaultName = (timingVersion >= 25)
-                                         ? L"SamplingFastSafeTrans"
-                                         : ((timingVersion >= 21) ? L"Fidelity1020" : L"Reference1014");
+        const wchar_t* defaultName = (timingVersion >= 26)
+                                         ? L"SamplingFast1800"
+                                         : ((timingVersion >= 25)
+                                                ? L"SamplingFastSafeTrans"
+                                                : ((timingVersion >= 21) ? L"Fidelity1020" : L"Reference1014"));
         const std::wstring profStr = getIniString(L"Timing", L"Profile", defaultName, path);
         const std::wstring appliedStr = getIniString(L"Timing", L"AppliedProfile", L"", path);
 
         auto resolveForVersion = [&](const std::wstring& s) {
             if (timingVersion <= 24 && equalsInsensitive(s, L"Balanced")) {
                 return TimingProfile::Fidelity1020;
+            }
+            if (timingVersion == 25 && equalsInsensitive(s, L"Balanced")) {
+                return TimingProfile::SamplingFastSafeTrans;
             }
             return parseTimingProfileName(s);
         };

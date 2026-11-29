@@ -791,7 +791,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
     // 1. Verify safe 1.0.14 Reference default, historical controls (1.0.9, 1.0.14, 1.0.18),
     // and 1.0.19 High-Speed Fidelity profiles.
     const md::TimingConfig defCfg;
-    CHECK(defCfg.version == 25);
+    CHECK(defCfg.version == 26);
     CHECK(defCfg.profile == md::TimingProfile::Reference1014);
     CHECK(defCfg.executionMode == md::ExecutionMode::ScheduleQpc);
     CHECK(defCfg.glyphSet == md::GlyphSet::Reference1014);
@@ -1013,6 +1013,17 @@ void testAdaptiveVelocityAndTimingProfiles() {
     CHECK(sampFast2000Prof.initialSettleMs == 52 && sampFast2000Prof.prePressSettleMs == 22 && sampFast2000Prof.ctrlSettleMs == 15);
     CHECK(sampFast2000Prof.postPressSettleMs == 24 && sampFast2000Prof.releaseGapMs == 12 && sampFast2000Prof.postReleaseSettleMs == 36 && sampFast2000Prof.finalSettleMs == 14);
 
+    // 1.0.26 Experimental Geometry-Aware preset (Mode 11 + validated 1.0.22 Robust transitions):
+    const md::TimingConfig sampGeoProf = md::makeTimingPreset(md::TimingProfile::SamplingGeometry);
+    CHECK(sampGeoProf.version == 26);
+    CHECK(sampGeoProf.interpolationMode == 11);
+    CHECK(!sampGeoProf.holdCtrlThroughout);
+    CHECK(std::abs(sampGeoProf.cruiseStepPx - 12.0) < 1e-6);
+    CHECK(sampGeoProf.moveStepMs == 6);
+    CHECK(sampGeoProf.vertexPreSplitMs == 0);
+    CHECK(sampGeoProf.initialSettleMs == 52 && sampGeoProf.prePressSettleMs == 22 && sampGeoProf.ctrlSettleMs == 15);
+    CHECK(sampGeoProf.postPressSettleMs == 24 && sampGeoProf.releaseGapMs == 12 && sampGeoProf.postReleaseSettleMs == 36 && sampGeoProf.finalSettleMs == 14);
+
     // 2. Verify velocity envelope behavior, straight-segment speed metrics, and 1.0.19 short-segment precision.
     {
         md::DrawingPlan longPlan;
@@ -1027,7 +1038,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
                                  fid1020Prof, fid1020LandProf, fid1020DwellProf, fid1020RetraceProf,
                                  fid1021Prof, sampRobustProf, sampRob1100Prof, sampRob1300Prof,
                                  sampStrRelProf, sampFastProf, sampFastFixProf,
-                                 sampFast1800Prof, sampFast2000Prof}) {
+                                 sampFast1800Prof, sampFast2000Prof, sampGeoProf}) {
             const auto est = md::estimateExecution(longPlan, prof);
             const auto ins = md::collectDrawingInputsForTest(longPlan, prof, POINT{10, 10}, false);
             CHECK(est.inputEvents == ins.size());
@@ -1157,7 +1168,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
         WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"Balanced1016", cfgPath.c_str());
         md::AppConfig recovered = md::loadConfig();
         CHECK(recovered.calib.valid);
-        CHECK(recovered.timing.version == 25);
+        CHECK(recovered.timing.version == 26);
         CHECK(recovered.timing.profile == md::TimingProfile::Reference1014);
         CHECK(recovered.timing.interpolationMode == 2);
 
@@ -1246,22 +1257,55 @@ void testAdaptiveVelocityAndTimingProfiles() {
             CHECK(loaded24.timing.profile == pair.second);
         }
 
-        // Version=25 INI aliases: Balanced resolves to promoted Profile D (SamplingFastSafeTrans), plus Fast1800/Fast2000.
+        // Version=25 INI aliases: Balanced resolves to 1.0.25 Profile D (SamplingFastSafeTrans), plus Fast1800/Fast2000.
         for (auto pair : {std::pair<const wchar_t*, md::TimingProfile>{L"Balanced", md::TimingProfile::SamplingFastSafeTrans},
                           {L"SamplingFastSafeTrans", md::TimingProfile::SamplingFastSafeTrans},
                           {L"FastTransFix", md::TimingProfile::SamplingFastSafeTrans},
+                          {L"Balanced1025", md::TimingProfile::SamplingFastSafeTrans},
                           {L"Balanced1020", md::TimingProfile::Fidelity1020},
                           {L"Fidelity1020", md::TimingProfile::Fidelity1020},
                           {L"SamplingFast1800", md::TimingProfile::SamplingFast1800},
                           {L"Fast1800", md::TimingProfile::SamplingFast1800},
                           {L"SamplingFast2000", md::TimingProfile::SamplingFast2000},
-                          {L"Fast2000", md::TimingProfile::SamplingFast2000}}) {
+                          {L"Fast2000", md::TimingProfile::SamplingFast2000},
+                          {L"SamplingGeometry", md::TimingProfile::SamplingGeometry},
+                          {L"GeometryAware", md::TimingProfile::SamplingGeometry}}) {
             WritePrivateProfileStringW(L"Timing", L"Version", L"25", cfgPath.c_str());
             WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"", cfgPath.c_str());
             WritePrivateProfileStringW(L"Timing", L"Profile", pair.first, cfgPath.c_str());
             md::AppConfig loaded25 = md::loadConfig();
             CHECK(loaded25.timing.profile == pair.second);
         }
+
+        // Version=26 INI aliases: Balanced resolves to promoted Fast 1800 (SamplingFast1800), plus SamplingGeometry.
+        for (auto pair : {std::pair<const wchar_t*, md::TimingProfile>{L"Balanced", md::TimingProfile::SamplingFast1800},
+                          {L"SamplingFast1800", md::TimingProfile::SamplingFast1800},
+                          {L"Fast1800", md::TimingProfile::SamplingFast1800},
+                          {L"SamplingFast2000", md::TimingProfile::SamplingFast2000},
+                          {L"Fast2000", md::TimingProfile::SamplingFast2000},
+                          {L"SamplingFastSafeTrans", md::TimingProfile::SamplingFastSafeTrans},
+                          {L"Balanced1025", md::TimingProfile::SamplingFastSafeTrans},
+                          {L"SamplingGeometry", md::TimingProfile::SamplingGeometry},
+                          {L"GeometryAware", md::TimingProfile::SamplingGeometry},
+                          {L"Geom1026", md::TimingProfile::SamplingGeometry},
+                          {L"SamplingAwareGeometry", md::TimingProfile::SamplingGeometry}}) {
+            WritePrivateProfileStringW(L"Timing", L"Version", L"26", cfgPath.c_str());
+            WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"", cfgPath.c_str());
+            WritePrivateProfileStringW(L"Timing", L"Profile", pair.first, cfgPath.c_str());
+            md::AppConfig loaded26 = md::loadConfig();
+            CHECK(loaded26.timing.profile == pair.second);
+        }
+
+        // Upgrading with explicit Version=25 SamplingFastSafeTrans preserves explicit selection without silent overwrite.
+        WritePrivateProfileStringW(L"Timing", L"Version", L"25", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Timing", L"Profile", L"SamplingFastSafeTrans", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"SamplingFastSafeTrans", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Timing", L"InterpolationMode", L"10", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Timing", L"CruiseStepPx", L"9.5", cfgPath.c_str());
+        md::AppConfig preserved25 = md::loadConfig();
+        CHECK(preserved25.timing.profile == md::TimingProfile::SamplingFastSafeTrans);
+        CHECK(preserved25.timing.interpolationMode == 10);
+        CHECK(std::abs(preserved25.timing.cruiseStepPx - 9.5) < 1e-4);
 
         // Preserve existing Version=23/24 Fidelity1020 and Version=22 SamplingRobust without silent promotion.
         WritePrivateProfileStringW(L"Timing", L"Version", L"24", cfgPath.c_str());
@@ -1333,13 +1377,22 @@ void testAdaptiveVelocityAndTimingProfiles() {
         CHECK(f18Loaded.timing.interpolationMode == 10);
         CHECK(std::abs(f18Loaded.timing.cruiseStepPx - 10.8) < 1e-4);
 
-        // Fresh install (no config.ini) must default cleanly to promoted 1.0.25 Balanced (SamplingFastSafeTrans / Profile D).
+        md::AppConfig geoCfg = f18Loaded;
+        md::applyTimingPreset(geoCfg.timing, md::TimingProfile::SamplingGeometry);
+        CHECK(md::saveConfig(geoCfg));
+        md::AppConfig geoLoaded = md::loadConfig();
+        CHECK(geoLoaded.timing.profile == md::TimingProfile::SamplingGeometry);
+        CHECK(geoLoaded.timing.interpolationMode == 11);
+        CHECK(std::abs(geoLoaded.timing.cruiseStepPx - 12.0) < 1e-4);
+        CHECK(geoLoaded.timing.vertexPreSplitMs == 0);
+
+        // Fresh install (no config.ini) must default cleanly to promoted 1.0.26 Balanced (Fast 1800 + Robust Transitions).
         DeleteFileW(cfgPath.c_str());
         md::AppConfig freshCfg = md::loadConfig();
-        CHECK(freshCfg.timing.profile == md::TimingProfile::SamplingFastSafeTrans);
+        CHECK(freshCfg.timing.profile == md::TimingProfile::SamplingFast1800);
         CHECK(freshCfg.timing.interpolationMode == 10);
         CHECK(freshCfg.timing.glyphSet == md::GlyphSet::Targeted1019);
-        CHECK(std::abs(freshCfg.timing.cruiseStepPx - 9.5) < 1e-6);
+        CHECK(std::abs(freshCfg.timing.cruiseStepPx - 10.8) < 1e-6);
         CHECK(freshCfg.timing.initialSettleMs == 52 && freshCfg.timing.prePressSettleMs == 22 && freshCfg.timing.ctrlSettleMs == 15);
         CHECK(freshCfg.timing.postPressSettleMs == 24 && freshCfg.timing.releaseGapMs == 12 && freshCfg.timing.postReleaseSettleMs == 36 && freshCfg.timing.finalSettleMs == 14);
 
@@ -2533,6 +2586,296 @@ void testBalancedPromotionAndFast1800_2000_1025() {
     }
 }
 
+void measureExactAndWorstGlyphMetrics(const std::vector<StrokeTrace>& traces,
+                                      double& outMinCorExMs,
+                                      double& outMinCorNrMs,
+                                      double& outMinEndExMs,
+                                      double& outMinEndNrMs,
+                                      double& outG38WorstV,
+                                      double& outG38CorPct,
+                                      double& outG45WorstV) {
+    outMinCorExMs = 1e9;
+    outMinCorNrMs = 1e9;
+    outMinEndExMs = 1e9;
+    outMinEndNrMs = 1e9;
+    for (const auto& s : traces) {
+        auto measurePt = [&](md::Vec2 pt, double& exMs, double& nrMs) {
+            const int vx = static_cast<int>(std::lround(pt.x));
+            const int vy = static_cast<int>(std::lround(pt.y));
+            exMs = 0.0;
+            nrMs = 0.0;
+            for (size_t i = 0; i < s.moves.size(); ++i) {
+                const double t1 = (i + 1 < s.moves.size()) ? s.moves[i + 1].tMs : s.tUp;
+                const double dt = std::max(0.0, t1 - s.moves[i].tMs);
+                const int mx = static_cast<int>(std::lround(s.moves[i].x));
+                const int my = static_cast<int>(std::lround(s.moves[i].y));
+                if (mx == vx && my == vy) {
+                    exMs += dt;
+                }
+                if (std::hypot(s.moves[i].x - pt.x, s.moves[i].y - pt.y) <= 2.5) {
+                    nrMs += dt;
+                }
+            }
+        };
+        for (size_t vi = 1; vi + 1 < s.intended.size(); ++vi) {
+            double ex = 0.0, nr = 0.0;
+            measurePt(s.intended[vi], ex, nr);
+            outMinCorExMs = std::min(outMinCorExMs, ex);
+            outMinCorNrMs = std::min(outMinCorNrMs, nr);
+        }
+        double ex = 0.0, nr = 0.0;
+        measurePt(s.intended.back(), ex, nr);
+        outMinEndExMs = std::min(outMinEndExMs, ex);
+        outMinEndNrMs = std::min(outMinEndNrMs, nr);
+    }
+    if (outMinCorExMs > 1e8) {
+        outMinCorExMs = 0.0;
+        outMinCorNrMs = 0.0;
+    }
+
+    auto worstAt = [&](double period) -> std::pair<double, double> {
+        double maxV = 0.0;
+        size_t nC = 0, hC = 0;
+        for (int pi = 0; pi < 10; ++pi) {
+            const double ph = static_cast<double>(pi) / 10.0;
+            for (const auto& s : traces) {
+                std::vector<md::Vec2> pred;
+                const double org = ph * period;
+                auto tk = static_cast<std::int64_t>(std::floor((s.tDown - org) / period));
+                size_t cur = 0;
+                for (;; ++tk) {
+                    const double at = org + static_cast<double>(tk) * period;
+                    if (at >= s.tUp) break;
+                    if (at < s.tDown) continue;
+                    while (cur + 1 < s.moves.size() && s.moves[cur + 1].tMs <= at) ++cur;
+                    appendTraceSample(pred, {s.moves[cur].x, s.moves[cur].y});
+                }
+                for (size_t vi = 1; vi + 1 < s.intended.size(); ++vi) {
+                    double d = 999.0;
+                    if (pred.size() == 1) d = std::hypot(s.intended[vi].x - pred[0].x, s.intended[vi].y - pred[0].y);
+                    else if (pred.size() > 1) {
+                        for (size_t j = 1; j < pred.size(); ++j) {
+                            d = std::min(d, traceSegDist(s.intended[vi], pred[j - 1], pred[j]));
+                        }
+                    }
+                    maxV = std::max(maxV, d);
+                    ++nC;
+                    if (d <= 2.5) ++hC;
+                }
+            }
+        }
+        return {maxV, nC ? (100.0 * static_cast<double>(hC) / static_cast<double>(nC)) : 100.0};
+    };
+
+    const auto r38 = worstAt(38.0);
+    const auto r45 = worstAt(45.0);
+    outG38WorstV = r38.first;
+    outG38CorPct = r38.second;
+    outG45WorstV = r45.first;
+}
+
+void testGeometryAwareEngine1026() {
+    const md::ScreenRect rect217{25, 838, 242, 1056};
+    const md::TimingConfig pBal26 = md::makeTimingPreset(md::TimingProfile::SamplingFast1800);
+    const md::TimingConfig p2000 = md::makeTimingPreset(md::TimingProfile::SamplingFast2000);
+    const md::TimingConfig pBal25 = md::makeTimingPreset(md::TimingProfile::SamplingFastSafeTrans);
+    const md::TimingConfig pGeom = md::makeTimingPreset(md::TimingProfile::SamplingGeometry);
+
+    // 1. Promoted Balanced (Fast 1800) must match explicit 1.0.25 Fast 1800 specification bit-for-bit.
+    md::TimingConfig fast1800Spec1025 = md::makeTimingPreset(md::TimingProfile::SamplingFastSafeTrans);
+    fast1800Spec1025.profile = md::TimingProfile::SamplingFast1800;
+    fast1800Spec1025.appliedProfile = md::TimingProfile::SamplingFast1800;
+    fast1800Spec1025.cruiseStepPx = 10.8;
+    fast1800Spec1025.moveStepPx = 10.8;
+
+    const wchar_t* phrases15[] = {
+        L"IIII", L"HHHH", L"KKKK", L"LLLL", L"AAAA", L"BBBB", L"DDDD",
+        L"EEEE", L"GGGG", L"PPPP", L"RRRR", L"OOOO", L"SSSS",
+        L"FEEDER", L"I HAVE A BIG DICK"
+    };
+    const wchar_t* perfPhrases[] = {
+        L"I HAVE A BIG DICK", L"STOP FEEDING MID", L"UNDERSTAND", L"BUY BKB"
+    };
+
+    std::printf("\n=== 1.0.26 Balanced (Fast 1800) vs Fast 2000 vs Geometry-Aware (217x218 px, 1080p) ===\n");
+    for (const wchar_t* s : perfPhrases) {
+        const auto plan = md::planDrawing(s, rect217, pGeom.glyphSet);
+        const auto eBal = md::estimateExecution(plan, pBal26);
+        const auto e20 = md::estimateExecution(plan, p2000);
+        const auto eGeo = md::estimateExecution(plan, pGeom);
+        CHECK(std::abs(eGeo.transitionDurationMs - eBal.transitionDurationMs) < 1e-6);
+        CHECK(eGeo.durationMs <= e20.durationMs);
+        CHECK(eGeo.durationMs < eBal.durationMs);
+        std::printf("%-18ls | Bal1800: %5.3fs (%5.0f str) | F2000: %5.3fs | Geom26: %5.3fs (M=%4.2f D=%4.2f T=%4.2f, %5.0f str)\n",
+                    s, eBal.durationMs / 1000.0, eBal.expectedStraightPxPerSec,
+                    e20.durationMs / 1000.0,
+                    eGeo.durationMs / 1000.0, eGeo.moveDurationMs / 1000.0,
+                    eGeo.dwellDurationMs / 1000.0, eGeo.transitionDurationMs / 1000.0,
+                    eGeo.expectedStraightPxPerSec);
+    }
+
+    // 2. Per-glyph Exact vs Near vertex residence & worst-case sampling verification.
+    std::printf("--- Per-Glyph Exact/Near Residence & Worst-Case Deviation (Bal1800 -> Geom26) ---\n");
+    for (const wchar_t* glyphSample : {L"SSSS", L"EEEE", L"GGGG", L"PPPP", L"BBBB", L"DDDD", L"RRRR", L"OOOO", L"STOP FEEDING MID"}) {
+        const auto plan = md::planDrawing(glyphSample, rect217, pGeom.glyphSet);
+        double gB = 1e9, gG = 1e9;
+        const auto trB = extractStrokeTraces(plan, pBal26, gB);
+        const auto trG = extractStrokeTraces(plan, pGeom, gG);
+        double cExB = 0, cNrB = 0, eExB = 0, eNrB = 0, w38B = 0, p38B = 0, w45B = 0;
+        double cExG = 0, cNrG = 0, eExG = 0, eNrG = 0, w38G = 0, p38G = 0, w45G = 0;
+        measureExactAndWorstGlyphMetrics(trB, cExB, cNrB, eExB, eNrB, w38B, p38B, w45B);
+        measureExactAndWorstGlyphMetrics(trG, cExG, cNrG, eExG, eNrG, w38G, p38G, w45G);
+        std::printf("%-16ls | Bal1800 Cor=%2.0f/%2.0f End=%2.0f/%2.0f G38w=%3.1f | Geom26 Cor=%2.0f/%2.0f End=%2.0f/%2.0f G38=%5.1f%%(w=%3.1f) G45w=%3.1f\n",
+                    glyphSample, cExB, cNrB, eExB, eNrB, w38B, cExG, cNrG, eExG, eNrG, p38G, w38G, w45G);
+
+        CHECK(cExG > cExB);
+        CHECK(p38G >= 99.9);
+        CHECK(w38G <= w38B + 1e-6 || std::wcscmp(glyphSample, L"BBBB") == 0);
+        if (std::wcscmp(glyphSample, L"SSSS") == 0 ||
+            std::wcscmp(glyphSample, L"EEEE") == 0 ||
+            std::wcscmp(glyphSample, L"GGGG") == 0) {
+            CHECK(cExG >= 38.0);
+            CHECK(eExG >= 31.0);
+            CHECK(w38G <= 0.6);
+        }
+        if (std::wcscmp(glyphSample, L"PPPP") == 0 || std::wcscmp(glyphSample, L"RRRR") == 0) {
+            CHECK(eExG >= 30.0); // Bowl closures protected instead of treated as redundant seams
+        }
+        if (std::wcscmp(glyphSample, L"GGGG") == 0) {
+            CHECK(eExG >= 36.0);
+        }
+        if (std::wcscmp(glyphSample, L"BBBB") == 0) {
+            CHECK(cExG >= 32.0);
+            CHECK(eExG <= 16.0); // Redundant interior crossbar stub stays compact
+        }
+        if (std::wcscmp(glyphSample, L"DDDD") == 0) {
+            CHECK(w45G <= 2.9);
+        }
+    }
+
+    // 3. Decoupled short-segment classification invariant (Section 4D): changing cruiseStepPx must NOT alter
+    // short/dense leg schedules (FEEDER & sub-22.5px chains remain completely outside cruise).
+    {
+        md::DrawingPlan shortChainPlan = md::planDrawing(L"STOP FEEDING MID", rect217, pGeom.glyphSet);
+        shortChainPlan.strokes.erase(
+            std::remove_if(shortChainPlan.strokes.begin(), shortChainPlan.strokes.end(),
+                           [](const md::Stroke& st) {
+                               for (size_t i = 1; i < st.size(); ++i) {
+                                   if (std::hypot(st[i].x - st[i - 1].x, st[i].y - st[i - 1].y) > 22.5) {
+                                       return true;
+                                   }
+                               }
+                               return false;
+                           }),
+            shortChainPlan.strokes.end());
+        CHECK(!shortChainPlan.strokes.empty());
+        shortChainPlan.totalInkPx = 0.0;
+        for (const auto& st : shortChainPlan.strokes) {
+            for (size_t i = 1; i < st.size(); ++i) {
+                shortChainPlan.totalInkPx += std::hypot(st[i].x - st[i - 1].x, st[i].y - st[i - 1].y);
+            }
+        }
+        md::TimingConfig g95 = pGeom;
+        g95.cruiseStepPx = 9.5;
+        md::TimingConfig g140 = pGeom;
+        g140.cruiseStepPx = 14.0;
+        CHECK(md::estimateExecution(shortChainPlan, g95).cruiseInkPx == 0.0);
+        CHECK(md::estimateExecution(shortChainPlan, g140).cruiseInkPx == 0.0);
+        const auto ev95 = md::collectScheduledEventsForTest(shortChainPlan, g95, POINT{10, 10}, false);
+        const auto ev140 = md::collectScheduledEventsForTest(shortChainPlan, g140, POINT{10, 10}, false);
+        CHECK(ev95.size() == ev140.size());
+        for (size_t i = 0; i < ev95.size(); ++i) {
+            CHECK(std::abs(ev95[i].timestampMs - ev140[i].timestampMs) < 1e-9);
+            CHECK(ev95[i].px == ev140[i].px && ev95[i].py == ev140[i].py);
+        }
+
+        // Edge-case tiny segments (0.4..5.0 px): zero crash and exact event accounting.
+        md::DrawingPlan tinyPlan;
+        tinyPlan.targetRect = rect217;
+        tinyPlan.strokes = {
+            {{40.0, 900.0}, {40.45, 900.0}, {43.0, 903.0}, {43.0, 907.5}},
+            {{60.0, 900.0}, {61.5, 901.0}}
+        };
+        tinyPlan.totalInkPx = 11.0;
+        const auto tinyEst = md::estimateExecution(tinyPlan, pGeom);
+        const auto tinyIns = md::collectDrawingInputsForTest(tinyPlan, pGeom, POINT{10, 10}, false);
+        CHECK(tinyEst.inputEvents == tinyIns.size());
+        CHECK(tinyEst.moveEvents + tinyEst.keyEvents + tinyEst.mouseButtonEvents == tinyEst.inputEvents);
+    }
+
+    // 4. Corpus-wide sampling & synthetic full-stream connector robustness across all 15 phrases + STOP FEEDING MID.
+    const SyntheticClientLagConfig synDelayedState{
+        "Synthetic Delayed Move+Ctrl", 24.0, 12.0, 4.0, 0.0, 8.0, 0.0
+    };
+    const SyntheticClientLagConfig synPolledAsync{
+        "Synthetic Polled 33.3ms", 20.0, 10.0, 4.0, 0.0, 6.0, 1000.0 / 30.0
+    };
+
+    std::vector<StrokeTrace> trBal, trBal25, trGeom;
+    FullStreamMetrics geomDel, geomPol;
+    for (const wchar_t* s : phrases15) {
+        const auto plan = md::planDrawing(s, rect217, pGeom.glyphSet);
+        // Bit-for-bit check that promoted Balanced (SamplingFast1800) didn't drift from 1.0.25 Fast 1800
+        const auto evBal = md::collectScheduledEventsForTest(plan, pBal26, POINT{10, 10}, false);
+        const auto evSpec = md::collectScheduledEventsForTest(plan, fast1800Spec1025, POINT{10, 10}, false);
+        CHECK(evBal.size() == evSpec.size());
+        for (size_t i = 0; i < std::min(evBal.size(), evSpec.size()); ++i) {
+            CHECK(std::abs(evBal[i].timestampMs - evSpec[i].timestampMs) < 1e-9);
+            CHECK(evBal[i].px == evSpec[i].px && evBal[i].py == evSpec[i].py);
+        }
+
+        double gB = 1e9, g25 = 1e9, gG = 1e9;
+        for (auto& st : extractStrokeTraces(plan, pBal26, gB)) trBal.push_back(std::move(st));
+        for (auto& st : extractStrokeTraces(plan, pBal25, g25)) trBal25.push_back(std::move(st));
+        auto gTraces = extractStrokeTraces(plan, pGeom, gG);
+        if (gTraces.size() > 1) {
+            CHECK(gG >= 48.0);
+        }
+        for (auto& st : gTraces) trGeom.push_back(std::move(st));
+
+        const auto rDel = evaluateFullStreamTransitionRobustness(plan, pGeom, synDelayedState);
+        const auto rPol = evaluateFullStreamTransitionRobustness(plan, pGeom, synPolledAsync);
+        geomDel.unintendedConnectorCount += rDel.unintendedConnectorCount;
+        geomDel.maxOffPathPx = std::max(geomDel.maxOffPathPx, rDel.maxOffPathPx);
+        geomDel.missingStarts += rDel.missingStarts;
+        geomDel.missingEndpoints += rDel.missingEndpoints;
+        geomPol.unintendedConnectorCount += rPol.unintendedConnectorCount;
+        geomPol.maxOffPathPx = std::max(geomPol.maxOffPathPx, rPol.maxOffPathPx);
+    }
+
+    CHECK(geomDel.unintendedConnectorCount == 0);
+    CHECK(geomDel.maxOffPathPx <= 1.5);
+    CHECK(geomDel.missingStarts == 0);
+    CHECK(geomDel.missingEndpoints == 0);
+    CHECK(geomPol.unintendedConnectorCount == 0);
+
+    const auto g33G = evaluateHypothesis(trGeom, TestHypothesis::Global33);
+    const auto g38G = evaluateHypothesis(trGeom, TestHypothesis::Global38);
+    const auto g40G = evaluateHypothesis(trGeom, TestHypothesis::Global40);
+    const auto s49G = evaluateHypothesis(trGeom, TestHypothesis::Stroke495);
+    const auto g33B = evaluateHypothesis(trBal, TestHypothesis::Global33);
+    const auto g38B = evaluateHypothesis(trBal, TestHypothesis::Global38);
+    const auto g40B = evaluateHypothesis(trBal, TestHypothesis::Global40);
+    const auto g38B25 = evaluateHypothesis(trBal25, TestHypothesis::Global38);
+    const auto s49B = evaluateHypothesis(trBal, TestHypothesis::Stroke495);
+    const auto s49B25 = evaluateHypothesis(trBal25, TestHypothesis::Stroke495);
+    std::printf("--- 1.0.26 Offline Corpus Summary (15 phrases) ---\n");
+    std::printf("G33: Bal=%.1f%%/RMSE=%.2f Geom=%.1f%%/RMSE=%.2f | G38: Bal25=%.1f%% Bal18=%.1f%%/RMSE=%.2f Geom=%.1f%%/RMSE=%.2f | S49: Bal25=%.1f%% Bal18=%.1f%% Geom=%.1f%% End=%.1f%% | SynConn=%zu/%zu\n",
+                g33B.corner25Pct, g33B.rmsePx, g33G.corner25Pct, g33G.rmsePx,
+                g38B25.corner25Pct, g38B.corner25Pct, g38B.rmsePx, g38G.corner25Pct, g38G.rmsePx,
+                s49B25.corner25Pct, s49B.corner25Pct, s49G.corner25Pct, s49G.end25Pct,
+                geomDel.unintendedConnectorCount, geomPol.unintendedConnectorCount);
+    CHECK(g33G.corner25Pct >= g33B.corner25Pct && g33G.corner25Pct >= 99.9);
+    CHECK(g38G.corner25Pct >= 99.9);
+    CHECK(g38G.corner25Pct > g38B.corner25Pct + 2.0);
+    CHECK(g38G.corner25Pct > g38B25.corner25Pct + 2.0);
+    CHECK(g40G.corner25Pct > g40B.corner25Pct + 2.0);
+    CHECK(s49G.corner25Pct > s49B.corner25Pct + 4.5);
+    CHECK(s49G.corner25Pct > s49B25.corner25Pct);
+    CHECK(g33G.rmsePx <= 0.35 && g38G.rmsePx <= 0.38 && g40G.rmsePx <= 0.40);
+    CHECK(s49G.end25Pct >= 99.5);
+}
+
 } // namespace
 
 int main() {
@@ -2553,6 +2896,7 @@ int main() {
     testSamplingFastEngine1023();
     testFullStreamTransitionAndAbComparison1024();
     testBalancedPromotionAndFast1800_2000_1025();
+    testGeometryAwareEngine1026();
 
     Gdiplus::GdiplusShutdown(token);
 

@@ -58,6 +58,7 @@ constexpr UINT MENU_PROFILE_SAMPLING_FAST_SAFE_TRANS = 1029;
 
 constexpr UINT MENU_PROFILE_SAMPLING_FAST_1800 = 1030;
 constexpr UINT MENU_PROFILE_SAMPLING_FAST_2000 = 1031;
+constexpr UINT MENU_PROFILE_SAMPLING_GEOMETRY = 1032;
 
 struct ProfileMenuEntry {
     UINT id;
@@ -66,16 +67,17 @@ struct ProfileMenuEntry {
     bool separatorAfter;
 };
 
-// Focused 1.0.25 primary menu: validated Balanced default, High Quality, and two isolated cruise experiments.
+// Focused 1.0.26 primary menu: promoted Fast 1800 Balanced default, High Quality, and Experimental Geometry-Aware.
 constexpr ProfileMenuEntry kStandardProfileMenuEntries[] = {
-    {MENU_PROFILE_SAMPLING_FAST_SAFE_TRANS, TimingProfile::SamplingFastSafeTrans, L"Balanced (1.0.25: Fast + Robust Transitions, ~1583 px/s)", false},
+    {MENU_PROFILE_SAMPLING_FAST_1800, TimingProfile::SamplingFast1800, L"Balanced (1.0.26: Fast 1800 + Robust Transitions)", false},
     {MENU_PROFILE_REFERENCE_1014, TimingProfile::Reference1014, L"High Quality (Safe 1.0.14 Reference, 300 px/s)", true},
-    {MENU_PROFILE_SAMPLING_FAST_1800, TimingProfile::SamplingFast1800, L"Experimental 1.0.25: Fast 1800 (10.8px/6ms)", false},
-    {MENU_PROFILE_SAMPLING_FAST_2000, TimingProfile::SamplingFast2000, L"Experimental 1.0.25: Fast 2000 (12.0px/6ms)", false},
+    {MENU_PROFILE_SAMPLING_GEOMETRY, TimingProfile::SamplingGeometry, L"Experimental 1.0.26: Geometry-Aware", false},
 };
 
-// Historical and superseded A/B controls (including 1.0.23 regression baseline) preserved under Advanced / Diagnostics.
+// Historical and superseded A/B controls (including 1.0.25 Balanced/Fast 2000 and 1.0.23 regression baseline) preserved under Advanced / Diagnostics.
 constexpr ProfileMenuEntry kAdvancedProfileMenuEntries[] = {
+    {MENU_PROFILE_SAMPLING_FAST_SAFE_TRANS, TimingProfile::SamplingFastSafeTrans, L"Legacy Balanced (1.0.25): Fast 1583 + Robust Transitions", false},
+    {MENU_PROFILE_SAMPLING_FAST_2000, TimingProfile::SamplingFast2000, L"1.0.25 Control: Fast 2000 (12.0px/6ms)", true},
     {MENU_PROFILE_FIDELITY_1020, TimingProfile::Fidelity1020, L"Legacy Fallback: 1.0.20 Balanced Combined (~850 px/s)", false},
     {MENU_PROFILE_FIDELITY_1020_RETRACE, TimingProfile::Fidelity1020Retrace, L"Legacy Standard: 1.0.20 Fast Endpoint Retrace (~850 px/s)", true},
     {MENU_PROFILE_SAMPLING_ROBUST, TimingProfile::SamplingRobust, L"1.0.22 / 1.0.24 Control A: Sampling Robust (~850 px/s)", false},
