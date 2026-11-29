@@ -62,6 +62,7 @@ private:
     void importReplay();
     std::wstring m_reportDir, m_zip;
     ULONGLONG m_armUntil = 0;
+    ExperimentId m_nextResearch = ExperimentId::SamplingEvidenceCheck;
     bool m_lostFocus = false;
     HWND m_target = nullptr;
     bool m_live = false;

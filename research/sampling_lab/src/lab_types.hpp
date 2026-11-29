@@ -17,7 +17,9 @@ enum class ExperimentId {
     G_EnvironmentBenchmark = 6,
     QuickStartMatrix = 7,
     FullEmpiricalMatrix = 8,
-    AutoResearchSuite = 9
+    AutoResearchSuite = 9,
+    SamplingIdentification = 10,
+    SamplingEvidenceCheck = 11
 };
 
 enum class Orientation {
@@ -49,7 +51,9 @@ enum class EndpointMode {
     LandingZone = 2,
     Retrace = 3,
     RetraceMatchedDuration = 4,
-    RepeatedIdenticalCoords = 5
+    RepeatedIdenticalCoords = 5,
+    LandingZoneMatchedDuration = 6,
+    RepeatedMovement = 7
 };
 
 enum class SweepParameter {
@@ -109,7 +113,7 @@ struct EnvironmentMetadata {
 };
 
 struct ExperimentConfig {
-    ExperimentId experiment = ExperimentId::AutoResearchSuite;
+    ExperimentId experiment = ExperimentId::SamplingEvidenceCheck;
     Orientation orientation = Orientation::Horizontal;
     bool reverseDirection = false;
     bool staggerLanesAcrossTrials = true;
@@ -132,6 +136,10 @@ struct ExperimentConfig {
     double zigzagVertexIntervalMs = 20.0;
     double vertexDwellMs = 0.0;
     int zigzagCycles = 4;
+    int zigzagStepsPerSegment = 0;
+    double impulseDurationMs = 0.0;
+    bool repeatImpulsePeak = false;
+    bool phaseAfterLmbDown = false;
 
     // Experiment D endpoint registration parameters
     EndpointMode endpointMode = EndpointMode::StationaryDwell;
@@ -160,11 +168,11 @@ struct ExperimentConfig {
     double sustainedRestMs = 250.0;
 
     // Batch / randomization / sweep controls
-    int repetitions = 5;
+    int repetitions = 20;
     int interTrialPauseMs = 450;
     bool randomizeOrder = true;
     bool randomizePhaseOffset = true;
-    double maxPhaseOffsetMs = 16.67;
+    double maxPhaseOffsetMs = 60.0;
     uint64_t seed = 20261129ULL;
 
     SweepParameter sweepParam = SweepParameter::None;

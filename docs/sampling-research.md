@@ -8,6 +8,10 @@ The earlier study of `9108447355.dem` recovered 89 `DOTA_UM_MapLine` (478) messa
 
 Observed per-player coordinate step sizes clustered near 48, 54.5 and 72.86 world units. This is consistent with quantization on different minimap pixel grids, not proof of the players’ HUD sizes or a universal distance threshold. A new replay must be matched to the study, player and strokes before drawing trial-specific conclusions.
 
+## Sampling interval hypothesis
+
+The v0.2 session `SamplingLab_Results_20261129_044234_480Z.zip` recorded 138 completed trials, 8,384 submitted events and 113 usable visual trials at 226 × 231 px. Residual ink excluded 25 trials. A separate visual fit favored 38 ms over 33 ms and 40 ms; it did not establish an internal 25 Hz clock. The v0.3 targeted study tests that hypothesis with unchanged geometry across the primary timing sweep and compares models on held-out trials and patterns. A ranking that changes with alignment, rendering assumptions, or the validation split is tentative.
+
 ## How to interpret a new session
 
 - **Timing:** Compare scheduled event times with actual sender timestamps. Scheduler jitter measures delivery attempts on this machine, not Dota’s consumption time. An offline fixture can validate analysis and packaging but cannot measure the game.

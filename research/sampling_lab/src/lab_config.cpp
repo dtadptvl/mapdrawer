@@ -14,6 +14,7 @@
 #include <cwchar>
 #include <filesystem>
 #include <sstream>
+#include <stdexcept>
 
 namespace fs = std::filesystem;
 
@@ -112,9 +113,11 @@ LabAppSettings loadLabSettings() {
 
     const int cfgVer = getInt(L"Experiment", L"ConfigVersion", 1, p);
     out.advancedMode = (getInt(L"UI", L"AdvancedMode", 0, p) != 0);
-    const int autoSuite = static_cast<int>(ExperimentId::AutoResearchSuite);
-    const int selected = getInt(L"Experiment", L"ExperimentId", autoSuite, p);
-    if (cfgVer >= 2 && selected >= 0 && selected <= autoSuite) out.exp.experiment = static_cast<ExperimentId>(selected);
+    const int targeted = static_cast<int>(ExperimentId::SamplingEvidenceCheck);
+    const int largestValid = cfgVer >= 4 ? targeted : cfgVer >= 3 ? static_cast<int>(ExperimentId::SamplingIdentification) : static_cast<int>(ExperimentId::AutoResearchSuite);
+    const int selected = getInt(L"Experiment", L"ExperimentId", targeted, p);
+    if (out.advancedMode && cfgVer >= 2 && selected >= 0 && selected <= largestValid)
+        out.exp.experiment = static_cast<ExperimentId>(selected);
     out.exp.orientation = static_cast<Orientation>(getInt(L"Experiment", L"Orientation", 0, p));
     out.exp.reverseDirection = (getInt(L"Experiment", L"ReverseDirection", 0, p) != 0);
     out.exp.staggerLanesAcrossTrials = (getInt(L"Experiment", L"StaggerLanes", 1, p) != 0);
@@ -146,11 +149,20 @@ LabAppSettings loadLabSettings() {
     out.exp.parallelStrokeCount = std::clamp(getInt(L"Experiment", L"ParallelStrokeCount", 3, p), 1, 64);
     out.exp.sustainedStrokeCount = std::clamp(getInt(L"Experiment", L"SustainedStrokeCount", 12, p), 1, 200);
     out.exp.sustainedRestMs = getDouble(L"Experiment", L"SustainedRestMs", 250.0, p);
-    out.exp.repetitions = std::clamp(getInt(L"Experiment", L"Repetitions", 5, p), 1, 100);
+    const bool targetedDefault = out.exp.experiment == ExperimentId::SamplingEvidenceCheck || out.exp.experiment == ExperimentId::SamplingIdentification;
+    if (cfgVer >= 3 || !targetedDefault) {
+        const int defaultRepetitions = targetedDefault ? out.exp.repetitions : 5;
+        const double defaultPhaseMs = targetedDefault ? out.exp.maxPhaseOffsetMs : 16.67;
+        out.exp.repetitions = std::clamp(getInt(L"Experiment", L"Repetitions", defaultRepetitions, p), 1, 100);
+        out.exp.randomizeOrder = (getInt(L"Experiment", L"RandomizeOrder", 1, p) != 0);
+        out.exp.randomizePhaseOffset = (getInt(L"Experiment", L"RandomizePhaseOffset", 1, p) != 0);
+        out.exp.maxPhaseOffsetMs = std::clamp(getDouble(L"Experiment", L"MaxPhaseOffsetMs", defaultPhaseMs, p), 0.0, 200.0);
+    }
     out.exp.interTrialPauseMs = std::clamp(getInt(L"Experiment", L"InterTrialPauseMs", 450, p), 0, 60000);
-    out.exp.randomizeOrder = (getInt(L"Experiment", L"RandomizeOrder", 1, p) != 0);
-    out.exp.randomizePhaseOffset = (getInt(L"Experiment", L"RandomizePhaseOffset", 1, p) != 0);
-    out.exp.maxPhaseOffsetMs = getDouble(L"Experiment", L"MaxPhaseOffsetMs", 16.67, p);
+    const auto seed = getStr(L"Experiment", L"Seed", L"", p);
+    if (!seed.empty() && seed.find_first_not_of(L"0123456789") == std::wstring::npos) {
+        try { out.exp.seed = std::stoull(seed); } catch (const std::out_of_range&) {}
+    }
     out.exp.sweepParam = static_cast<SweepParameter>(getInt(L"Experiment", L"SweepParam", 0, p));
 
     const std::wstring customSweep = getStr(L"Experiment", L"CustomSweepValues", L"", p);
@@ -187,7 +199,7 @@ bool saveLabSettings(const LabAppSettings& settings) {
     writeInt(L"Calibration", L"RefClientHeight", settings.calib.refClientHeight, p);
 
     writeInt(L"UI", L"AdvancedMode", settings.advancedMode ? 1 : 0, p);
-    writeInt(L"Experiment", L"ConfigVersion", 2, p);
+    writeInt(L"Experiment", L"ConfigVersion", 4, p);
     writeInt(L"Experiment", L"ExperimentId", static_cast<int>(settings.exp.experiment), p);
     writeInt(L"Experiment", L"Orientation", static_cast<int>(settings.exp.orientation), p);
     writeInt(L"Experiment", L"ReverseDirection", settings.exp.reverseDirection ? 1 : 0, p);
@@ -225,6 +237,7 @@ bool saveLabSettings(const LabAppSettings& settings) {
     writeInt(L"Experiment", L"RandomizeOrder", settings.exp.randomizeOrder ? 1 : 0, p);
     writeInt(L"Experiment", L"RandomizePhaseOffset", settings.exp.randomizePhaseOffset ? 1 : 0, p);
     writeDouble(L"Experiment", L"MaxPhaseOffsetMs", settings.exp.maxPhaseOffsetMs, p);
+    WritePrivateProfileStringW(L"Experiment", L"Seed", std::to_wstring(settings.exp.seed).c_str(), p);
     writeInt(L"Experiment", L"SweepParam", static_cast<int>(settings.exp.sweepParam), p);
     {
         std::wostringstream sw;

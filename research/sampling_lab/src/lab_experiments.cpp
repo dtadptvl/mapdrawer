@@ -1,6 +1,7 @@
 #include "lab_experiments.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <random>
@@ -245,8 +246,18 @@ void buildStraightOrEndpointStroke(ScheduleBuilder& sb,
     int totalSteps = 1;
     computeStepIntervalAndCount(cfg, segLen, intervalMs, totalSteps);
 
-    if (applyEndpointMode && cfg.endpointMode == EndpointMode::LandingZone &&
-        segLen > cfg.landingZonePx + 4.0 && cfg.landingZonePx > 1.0) {
+    const bool matchedLanding = applyEndpointMode && cfg.endpointMode == EndpointMode::LandingZoneMatchedDuration && totalSteps >= 2 && segLen > 0.0;
+    if (matchedLanding) {
+        const int tailSteps = std::clamp(roundCoord(cfg.landingZonePx * totalSteps / segLen), 1, totalSteps - 1);
+        const int mainSteps = totalSteps - tailSteps;
+        const double split = static_cast<double>(mainSteps) / totalSteps;
+        const md::Vec2 pSplit{p0.x + (p1.x - p0.x) * split, p0.y + (p1.y - p0.y) * split};
+        sb.stepSegment(strokeId, p0, pSplit, mainSteps, intervalMs, LabEventType::MoveDraw, "stroke_interior", "landing_entry");
+        const int landSteps = std::max(1, roundCoord(segLen * (1.0 - split) / std::max(0.5, cfg.landingStepPx)));
+        const double landMs = tailSteps * intervalMs + cfg.endpointDwellMs;
+        sb.stepSegment(strokeId, pSplit, p1, landSteps, landMs / landSteps, LabEventType::MoveLanding, "landing_step", "stroke_end");
+    } else if (applyEndpointMode && cfg.endpointMode == EndpointMode::LandingZone &&
+         segLen > cfg.landingZonePx + 4.0 && cfg.landingZonePx > 1.0) {
         const double fracSplit = (segLen - cfg.landingZonePx) / segLen;
         const md::Vec2 pSplit{p0.x + (p1.x - p0.x) * fracSplit, p0.y + (p1.y - p0.y) * fracSplit};
         int mainSteps = std::max(1, static_cast<int>(std::llround(static_cast<double>(totalSteps) * fracSplit)));
@@ -263,9 +274,10 @@ void buildStraightOrEndpointStroke(ScheduleBuilder& sb,
         switch (cfg.endpointMode) {
             case EndpointMode::ImmediateRelease:
                 break;
+            case EndpointMode::LandingZoneMatchedDuration:
             case EndpointMode::StationaryDwell:
             case EndpointMode::LandingZone:
-                if (cfg.endpointDwellMs > 0.0) {
+                if (!matchedLanding && cfg.endpointDwellMs > 0.0) {
                     sb.push(strokeId, LabEventType::DwellNoop, p1.x, p1.y, false, "endpoint_dwell");
                     sb.curUs += cfg.endpointDwellMs * 1000.0;
                 }
@@ -275,7 +287,8 @@ void buildStraightOrEndpointStroke(ScheduleBuilder& sb,
                 if (cfg.endpointMode == EndpointMode::RetraceMatchedDuration && cfg.endpointDwellMs > 0.0) {
                     // Split matched duration cleanly: reserve retrace motion time from total budget
                     const int rtSteps = std::max(1, static_cast<int>(std::llround(cfg.retraceDistPx / std::max(0.5, cfg.retraceStepPx))));
-                    const double retraceDurMs = static_cast<double>(rtSteps) * cfg.retraceStepMs;
+                    const double rtIntervalMs = std::clamp(cfg.retraceStepMs, 0.0, cfg.endpointDwellMs / rtSteps);
+                    const double retraceDurMs = static_cast<double>(rtSteps) * rtIntervalMs;
                     const double remPreMs = std::max(0.0, (cfg.endpointDwellMs - retraceDurMs) * 0.5);
                     if (remPreMs > 0.0) {
                         sb.push(strokeId, LabEventType::DwellNoop, p1.x, p1.y, false, "retrace_pre_dwell");
@@ -284,7 +297,7 @@ void buildStraightOrEndpointStroke(ScheduleBuilder& sb,
                     const double backDist = std::min(cfg.retraceDistPx, std::max(1.0, segLen * 0.4));
                     const md::Vec2 dir{(p1.x - p0.x) / std::max(1.0, segLen), (p1.y - p0.y) / std::max(1.0, segLen)};
                     const md::Vec2 pBack{p1.x - dir.x * backDist, p1.y - dir.y * backDist};
-                    sb.stepSegment(strokeId, p1, pBack, rtSteps, cfg.retraceStepMs, LabEventType::MoveRetrace, "retrace_step", "retrace_end");
+                    sb.stepSegment(strokeId, p1, pBack, rtSteps, rtIntervalMs, LabEventType::MoveRetrace, "retrace_step", "retrace_end");
                     if (remPreMs > 0.0) {
                         sb.push(strokeId, LabEventType::DwellNoop, pBack.x, pBack.y, false, "retrace_post_dwell");
                         sb.curUs += remPreMs * 1000.0;
@@ -298,13 +311,21 @@ void buildStraightOrEndpointStroke(ScheduleBuilder& sb,
                 }
                 break;
             }
-            case EndpointMode::RepeatedIdenticalCoords: {
+            case EndpointMode::RepeatedIdenticalCoords:
+            case EndpointMode::RepeatedMovement: {
+                const double dwellMs = std::max(0.0, cfg.endpointDwellMs);
                 const double ivMs = std::max(1.0, cfg.eventIntervalMs);
-                const int reps = std::max(1, static_cast<int>(std::floor(cfg.endpointDwellMs / ivMs)));
+                const int reps = static_cast<int>(std::floor(dwellMs / ivMs));
+                const bool moving = cfg.endpointMode == EndpointMode::RepeatedMovement;
+                const double shift = std::min(1.0, 2.0 / std::max(1.0, segLen));
                 for (int r = 0; r < reps; ++r) {
                     sb.curUs += ivMs * 1000.0;
-                    sb.push(strokeId, LabEventType::MoveRepeatCoord, p1.x, p1.y, true, "repeat_endpoint_coord");
+                    const double back = moving && r + 1 < reps ? shift * (r % 2 == 0 ? 1.0 : 0.5) : 0.0;
+                    sb.push(strokeId, moving ? LabEventType::MoveRetrace : LabEventType::MoveRepeatCoord,
+                            p1.x + back * (p0.x - p1.x), p1.y + back * (p0.y - p1.y), true,
+                            moving ? "endpoint_motion" : "repeat_endpoint_coord");
                 }
+                sb.curUs += (dwellMs - reps * ivMs) * 1000.0;
                 break;
             }
         }
@@ -314,13 +335,13 @@ void buildStraightOrEndpointStroke(ScheduleBuilder& sb,
     }
 
     sb.lmbDown = false;
-    const ScheduledEvent& lastEv = sb.spec.events.back();
-    sb.push(strokeId, LabEventType::LmbUp, lastEv.intendedX, lastEv.intendedY, true, "lmb_up");
+    const md::Vec2 releasePoint{sb.spec.events.back().intendedX, sb.spec.events.back().intendedY};
+    sb.push(strokeId, LabEventType::LmbUp, releasePoint.x, releasePoint.y, true, "lmb_up");
 
     if (releaseCtrl) {
         sb.curUs += std::max(0.0, cfg.lmbUpToCtrlUpMs) * 1000.0;
         sb.ctrlDown = false;
-        sb.push(strokeId, LabEventType::CtrlUp, lastEv.intendedX, lastEv.intendedY, true, "ctrl_up");
+        sb.push(strokeId, LabEventType::CtrlUp, releasePoint.x, releasePoint.y, true, "ctrl_up");
     }
 }
 
@@ -329,7 +350,8 @@ void buildZigzagStroke(ScheduleBuilder& sb,
                        const md::ScreenRect& safe,
                        const ExperimentConfig& cfg,
                        int laneIndex,
-                       int totalLanes) {
+                       int totalLanes,
+                       double strokePhaseMs = 0.0) {
     const int cycles = std::max(1, cfg.zigzagCycles);
     const int halfCycles = cycles * 2;
     const double safeW = static_cast<double>(safe.width());
@@ -347,7 +369,17 @@ void buildZigzagStroke(ScheduleBuilder& sb,
                                     static_cast<double>(safe.bottom) - 0.5 * amp);
 
     std::vector<md::Vec2> verts;
-    if (cfg.zigzagShape == ZigzagWaveShape::Triangular) {
+    if (cfg.impulseDurationMs > 0.0) {
+        const double span = actualW / cycles;
+        verts.push_back({startX, midY + amp * 0.5});
+        for (int i = 0; i < cycles; ++i) {
+            const double x = startX + (i + 0.5) * span;
+            verts.push_back({x, midY + amp * 0.5});
+            verts.push_back({x, midY - amp * 0.5});
+            verts.push_back({x, midY + amp * 0.5});
+        }
+        verts.push_back({startX + actualW, midY + amp * 0.5});
+    } else if (cfg.zigzagShape == ZigzagWaveShape::Triangular) {
         verts.reserve(static_cast<size_t>(halfCycles + 1));
         for (int i = 0; i <= halfCycles; ++i) {
             const int sign = (i % 2 == 0) ? -1 : 1;
@@ -382,18 +414,44 @@ void buildZigzagStroke(ScheduleBuilder& sb,
 
     sb.lmbDown = true;
     sb.push(strokeId, LabEventType::LmbDown, verts[0].x, verts[0].y, true, "lmb_down");
-    sb.recordVertex(strokeId, 0, verts[0].x, verts[0].y, "vertex_start");
-    sb.curUs += std::max(0.0, cfg.lmbDownSettleMs) * 1000.0;
+    if (cfg.zigzagStepsPerSegment == 0) sb.recordVertex(strokeId, 0, verts[0].x, verts[0].y, "vertex_start");
+    sb.curUs += (std::max(0.0, cfg.lmbDownSettleMs) + strokePhaseMs) * 1000.0;
+    if (cfg.zigzagStepsPerSegment > 0) sb.recordVertex(strokeId, 0, verts[0].x, verts[0].y, "vertex_start");
 
     const double vertexMs = std::max(1.0, cfg.zigzagVertexIntervalMs);
     const double subIvMs = std::max(1.0, cfg.eventIntervalMs);
-    const int subSteps = std::max(1, static_cast<int>(std::llround(vertexMs / subIvMs)));
+    const int subSteps = cfg.zigzagStepsPerSegment > 0 ? cfg.zigzagStepsPerSegment
+        : std::max(1, static_cast<int>(std::llround(vertexMs / subIvMs)));
     const double actualStepMs = vertexMs / static_cast<double>(subSteps);
+    if (cfg.zigzagStepsPerSegment > 0 && cfg.impulseDurationMs == 0.0) {
+        const double legPx = std::hypot(verts[1].x - verts[0].x, verts[1].y - verts[0].y);
+        sb.spec.params.eventDisplacementPx = legPx / subSteps;
+        sb.spec.params.velocityPxPerSec = legPx * 1000.0 / vertexMs;
+    }
 
     for (size_t k = 1; k < verts.size(); ++k) {
-        const std::string vRole = (k + 1 == verts.size()) ? "vertex_end" : ((k % 2 == 1) ? "vertex_trough" : "vertex_peak");
-        sb.stepSegment(strokeId, verts[k - 1], verts[k], subSteps, actualStepMs,
-                       LabEventType::MoveDraw, "zigzag_interior", vRole);
+        const bool impulse = cfg.impulseDurationMs > 0.0;
+        const std::string vRole = k + 1 == verts.size() ? "vertex_end"
+            : impulse ? (k % 3 == 2 ? "vertex_peak" : "impulse_base")
+            : (k % 2 == 1 ? "vertex_trough" : "vertex_peak");
+        if (impulse && (k % 3 == 2 || k % 3 == 0) && k + 1 < verts.size()) {
+            if (k % 3 == 2) {
+                sb.curUs += subIvMs * 1000.0;
+            } else {
+                const int slots = std::max(1, roundCoord(cfg.impulseDurationMs / subIvMs));
+                const double stepUs = cfg.impulseDurationMs * 1000.0 / slots;
+                for (int hold = 1; hold < slots; ++hold) {
+                    sb.curUs += stepUs;
+                    if (cfg.repeatImpulsePeak)
+                        sb.push(strokeId, LabEventType::MoveRepeatCoord, verts[k - 1].x, verts[k - 1].y, true, "repeat_impulse_peak");
+                }
+                sb.curUs += stepUs;
+            }
+            sb.push(strokeId, LabEventType::MoveDraw, verts[k].x, verts[k].y, true, vRole);
+        } else {
+            sb.stepSegment(strokeId, verts[k - 1], verts[k], subSteps, actualStepMs,
+                           LabEventType::MoveDraw, "zigzag_interior", vRole);
+        }
         sb.recordVertex(strokeId, static_cast<int>(k), verts[k].x, verts[k].y, vRole);
         if (cfg.vertexDwellMs > 0.0 && k + 1 < verts.size()) {
             sb.push(strokeId, LabEventType::DwellNoop, verts[k].x, verts[k].y, false, "vertex_dwell");
@@ -528,6 +586,135 @@ std::string fmtVal(double v) {
     return buf;
 }
 
+ExperimentConfig targetedZigzag(const ExperimentConfig& base, double vertexMs, int steps = 8) {
+    ExperimentConfig c;
+    c.experiment = ExperimentId::C_ZigzagSweep;
+    c.staggerLanesAcrossTrials = false;
+    c.emitDuplicateCoords = true;
+    c.zigzagSpacingPx = 14.0;
+    c.zigzagAmplitudePx = 32.0;
+    c.zigzagVertexIntervalMs = vertexMs;
+    c.zigzagStepsPerSegment = steps;
+    c.eventIntervalMs = vertexMs / steps;
+    c.seed = base.seed;
+    c.interTrialPauseMs = base.interTrialPauseMs;
+    return c;
+}
+
+std::vector<TrialSpec> buildTargetedBatch(const ExperimentConfig& cfg, const md::ScreenRect& rect) {
+    struct Condition {
+        ExperimentConfig params;
+        const char* family;
+        std::string label;
+        const char* sweep;
+        double value;
+        int reps;
+    };
+    const bool evidenceCheck = cfg.experiment == ExperimentId::SamplingEvidenceCheck;
+    const int primaryReps = evidenceCheck ? 5 : std::clamp(cfg.repetitions, 1, 100);
+    const int subsetReps = std::min(4, primaryReps);
+    std::vector<Condition> conditions;
+    auto add = [&](const ExperimentConfig& c, const char* family, std::string label, const char* sweep, double value, int reps) {
+        conditions.push_back({c, family, std::move(label), sweep, value, reps});
+    };
+
+    for (double ms : defaultSweepValues(cfg.experiment, SweepParameter::ZigzagVertexIntervalMs))
+        add(targetedZigzag(cfg, ms), "SAMPLING_ZIGZAG", "vertex_" + fmtVal(ms) + "ms", "zigzag_vertex_interval_ms", ms, primaryReps);
+
+    if (!evidenceCheck) {
+    for (double vertexMs : {32.0, 40.0}) {
+        for (double eventMs : {2.0, 4.0, 8.0}) {
+            add(targetedZigzag(cfg, vertexMs, roundCoord(vertexMs / eventMs)), "SAMPLING_TIMING",
+                "vertex_" + fmtVal(vertexMs) + "ms_event_" + fmtVal(eventMs) + "ms", "event_interval_ms", eventMs, subsetReps);
+        }
+    }
+    for (double scale : {0.5, 1.0, 1.5}) {
+        auto c = targetedZigzag(cfg, 40.0, 10);
+        c.zigzagSpacingPx *= scale;
+        c.zigzagAmplitudePx *= scale;
+        add(c, "SAMPLING_SPACING", "geometry_" + fmtVal(scale) + "x", "geometry_scale", scale, subsetReps);
+    }
+
+    for (double duration : {8.0, 16.0, 25.0, 33.33, 38.0, 40.0, 50.0, 60.0}) {
+        auto c = targetedZigzag(cfg, 40.0);
+        c.impulseDurationMs = duration;
+        add(c, "SAMPLING_IMPULSE", "impulse_" + fmtVal(duration) + "ms_stationary_peak", "impulse_duration_ms", duration, subsetReps);
+        if (duration == 16.0 || duration == 38.0 || duration == 50.0) {
+            c.repeatImpulsePeak = true;
+            add(c, "SAMPLING_IMPULSE", "impulse_" + fmtVal(duration) + "ms_repeat_peak", "impulse_duration_ms", duration, subsetReps);
+        }
+    }
+    for (bool afterLmbDown : {false, true}) {
+        auto c = targetedZigzag(cfg, 39.0);
+        c.phaseAfterLmbDown = afterLmbDown;
+        add(c, "SAMPLING_PHASE", afterLmbDown ? "offset_after_lmb_down" : "offset_before_stroke",
+            "phase_after_lmb_down", afterLmbDown ? 1.0 : 0.0, std::min(8, primaryReps));
+    }
+
+    auto line = targetedZigzag(cfg, 40.0);
+    line.experiment = ExperimentId::A_ConstantVelocity;
+    line.strokeLengthPx = std::clamp(std::floor(safeInteriorRect(rect).width() * 0.90 / 8.0) * 8.0, 8.0, 128.0);
+    line.spacingMode = ScheduleSpacingMode::DisplacementAndInterval;
+    for (double interval : {8.0, 16.0}) {
+        for (double displacement : {2.0, 4.0, 8.0}) {
+            line.eventIntervalMs = interval;
+            line.eventDisplacementPx = displacement;
+            line.velocityPxPerSec = 1000.0 * displacement / interval;
+            add(line, "SAMPLING_CONTROL", "step_" + fmtVal(displacement) + "px_event_" + fmtVal(interval) + "ms",
+                "event_displacement_px", displacement, subsetReps);
+        }
+    }
+
+    auto end = line;
+    end.experiment = ExperimentId::D_EndpointReg;
+    end.spacingMode = ScheduleSpacingMode::VelocityAndInterval;
+    end.eventIntervalMs = 10.0;
+    end.landingZonePx = 16.0;
+    auto endpoint = [&](EndpointMode mode, double dwellMs, double velocity) {
+        end.endpointMode = mode;
+        end.endpointDwellMs = dwellMs;
+        end.velocityPxPerSec = velocity;
+        add(end, "SAMPLING_ENDPOINT", std::string(endpointModeName(mode)) + "_" + fmtVal(dwellMs) + "ms_" + fmtVal(velocity) + "px_s",
+            "endpoint_window_ms", dwellMs, std::min(3, primaryReps));
+    };
+    for (double velocity : {250.0, 450.0, 830.0}) {
+        endpoint(EndpointMode::ImmediateRelease, 0.0, velocity);
+        for (double ms : {20.0, 30.0, 35.0, 38.0, 40.0, 45.0, 50.0, 60.0, 80.0}) {
+            if (velocity != 450.0 && ms != 40.0) continue;
+            endpoint(EndpointMode::StationaryDwell, ms, velocity);
+            if (ms == 20.0 || ms == 38.0 || ms == 40.0 || ms == 60.0) {
+                for (EndpointMode mode : {EndpointMode::LandingZoneMatchedDuration, EndpointMode::RetraceMatchedDuration,
+                                         EndpointMode::RepeatedIdenticalCoords, EndpointMode::RepeatedMovement})
+                    endpoint(mode, ms, velocity);
+            }
+        }
+    }
+
+    }
+    std::mt19937_64 rng(cfg.seed);
+    std::vector<double> phases(static_cast<size_t>(primaryReps));
+    if (cfg.randomizePhaseOffset) {
+        for (int r = 0; r < primaryReps; ++r) {
+            const double jitter = std::generate_canonical<double, 53>(rng);
+            phases[static_cast<size_t>(r)] = (r + jitter) * std::max(0.0, cfg.maxPhaseOffsetMs) / primaryReps;
+        }
+        std::shuffle(phases.begin(), phases.end(), rng);
+    }
+    std::vector<TrialSpec> trials;
+    for (size_t ci = 0; ci < conditions.size(); ++ci) {
+        const auto& c = conditions[ci];
+        for (int r = 0; r < c.reps; ++r)
+            trials.push_back(buildTrialSpec(c.params, rect, c.family, 0, static_cast<int>(ci), r, 0, 1,
+                                            phases[static_cast<size_t>(r)], c.label, c.sweep, c.value));
+    }
+    if (cfg.randomizeOrder) std::shuffle(trials.begin(), trials.end(), rng);
+    for (size_t i = 0; i < trials.size(); ++i) {
+        auto& t = trials[i];
+        t.trialId = t.batchOrderIndex = t.clearGroupId = static_cast<int>(i);
+    }
+    return trials;
+}
+
 } // namespace
 
 std::vector<double> resolveSweepValues(const ExperimentConfig& cfg) {
@@ -589,7 +776,8 @@ TrialSpec buildTrialSpec(const ExperimentConfig& cfg,
 
     const md::ScreenRect safe = safeInteriorRect(targetRect, 14);
     ScheduleBuilder sb{spec, safe};
-    sb.curUs = std::max(0.0, phaseOffsetMs) * 1000.0;
+    const double phaseMs = std::max(0.0, phaseOffsetMs);
+    sb.curUs = cfg.phaseAfterLmbDown ? 0.0 : phaseMs * 1000.0;
 
     const int effLane = cfg.staggerLanesAcrossTrials ? laneIndex : 0;
     const int effTotalLanes = cfg.staggerLanesAcrossTrials ? std::max(1, totalLanes) : 1;
@@ -609,7 +797,7 @@ TrialSpec buildTrialSpec(const ExperimentConfig& cfg,
             break;
         }
         case ExperimentId::C_ZigzagSweep:
-            buildZigzagStroke(sb, 0, safe, cfg, effLane, std::min(3, effTotalLanes));
+            buildZigzagStroke(sb, 0, safe, cfg, effLane, std::min(3, effTotalLanes), cfg.phaseAfterLmbDown ? phaseMs : 0.0);
             break;
         case ExperimentId::D_EndpointReg: {
             const LineEndpoints ep = computeStraightEndpoints(
@@ -627,6 +815,8 @@ TrialSpec buildTrialSpec(const ExperimentConfig& cfg,
         case ExperimentId::QuickStartMatrix:
         case ExperimentId::FullEmpiricalMatrix:
         case ExperimentId::AutoResearchSuite:
+        case ExperimentId::SamplingEvidenceCheck:
+        case ExperimentId::SamplingIdentification:
             buildEnvironmentBenchmarkTrial(sb, safe, cfg);
             break;
     }
@@ -637,6 +827,8 @@ TrialSpec buildTrialSpec(const ExperimentConfig& cfg,
 
 std::vector<TrialSpec> buildExperimentBatch(const ExperimentConfig& cfg,
                                             const md::ScreenRect& targetRect) {
+    if (cfg.experiment == ExperimentId::SamplingIdentification || cfg.experiment == ExperimentId::SamplingEvidenceCheck)
+        return buildTargetedBatch(cfg, targetRect);
     std::vector<TrialSpec> trials;
     std::mt19937_64 rng(cfg.seed);
     std::uniform_real_distribution<double> phaseDist(0.0, std::max(0.0, cfg.maxPhaseOffsetMs));
@@ -976,10 +1168,30 @@ std::vector<TrialSpec> buildAdaptiveExpCRefinementTrials(const ExperimentConfig&
                                                          int clearGroupId,
                                                          int reps) {
     std::vector<TrialSpec> out;
-    const double mid = 0.5 * (lowerMs + upperMs);
-    const double lo = std::max(3.0, lowerMs + 0.25 * (upperMs - lowerMs));
-    const double hi = std::max(lo + 1.0, upperMs - 0.25 * (upperMs - lowerMs));
-    std::vector<double> probes = {lo, mid, hi};
+    if (!std::isfinite(lowerMs) || !std::isfinite(upperMs) || lowerMs < 1.0 || upperMs <= lowerMs || upperMs > 1000.0)
+        return out;
+    const double span = upperMs - lowerMs;
+    const std::array<double, 3> probes{lowerMs + span * 0.25, lowerMs + span * 0.5, lowerMs + span * 0.75};
+    if (baseCfg.experiment == ExperimentId::SamplingIdentification) {
+        std::mt19937_64 rng(baseCfg.seed ^ 0x75acd2a906a04d6bULL);
+        const int nReps = std::clamp(reps, 1, 20);
+        for (int r = 0; r < nReps; ++r) {
+            const double phaseMs = baseCfg.randomizePhaseOffset
+                ? (r + std::generate_canonical<double, 53>(rng)) * std::max(0.0, baseCfg.maxPhaseOffsetMs) / nReps : 0.0;
+            for (size_t p = 0; p < probes.size(); ++p) {
+                const double ms = probes[p];
+                auto c = targetedZigzag(baseCfg, ms);
+                out.push_back(buildTrialSpec(c, targetRect, "SAMPLING_ZIGZAG_REFINE", 0, startTrialId + static_cast<int>(p), r, 0, 1,
+                                             phaseMs, "refine_vertex_" + fmtVal(ms) + "ms", "zigzag_vertex_interval_ms", ms));
+            }
+        }
+        if (baseCfg.randomizeOrder) std::shuffle(out.begin(), out.end(), rng);
+        for (size_t i = 0; i < out.size(); ++i) {
+            out[i].trialId = out[i].batchOrderIndex = startTrialId + static_cast<int>(i);
+            out[i].clearGroupId = clearGroupId + static_cast<int>(i);
+        }
+        return out;
+    }
     const int nReps = std::max(1, reps);
     int tid = startTrialId;
     int grp = clearGroupId;

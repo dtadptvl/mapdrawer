@@ -13,6 +13,9 @@ int wmain(int argc, wchar_t** argv) {
     const std::wstring mode(argv[2]);
     lab::SessionExportMeta m;
     m.targetRect = {0, 0, 200, 200};
+    const bool targeted = mode == L"targeted" || mode == L"pilot-fail" || mode == L"quality-fail" || mode == L"no-capture";
+    m.baseConfig.experiment = targeted ? lab::ExperimentId::SamplingEvidenceCheck : lab::ExperimentId::AutoResearchSuite;
+    if (!targeted) m.baseConfig.repetitions = 4;
     std::atomic<bool> cancel{false};
     lab::LabSessionLogger logger;
     auto rejected = lab::runResearchSession(m, root.wstring(), false, cancel, logger);
@@ -34,8 +37,12 @@ int wmain(int argc, wchar_t** argv) {
         }
         if (t.events.back().ctrlState || t.events.back().lmbState) return 4;
     }
-    for (auto g : {"EXP_A_CONST_VEL", "EXP_B_TIME_VS_DIST", "EXP_C_ZIGZAG", "EXP_D_ENDPOINT", "EXP_E_TRANSITIONS", "EXP_F_SUSTAINED"}) if (!groups.count(g)) return 4;
-    if (plan.size() != 138 || ids.size() != plan.size()) return 5;
+    if (targeted) {
+        if (groups.size() != 1 || !groups.count("SAMPLING_ZIGZAG")) return 4;
+    } else {
+        for (auto g : {"EXP_A_CONST_VEL", "EXP_B_TIME_VS_DIST", "EXP_C_ZIGZAG", "EXP_D_ENDPOINT", "EXP_E_TRANSITIONS", "EXP_F_SUSTAINED"}) if (!groups.count(g)) return 4;
+    }
+    if (plan.size() != (targeted ? 40u : 138u) || ids.size() != plan.size()) return 5;
     lab::CapturedImage image;
     image.width = image.height = 200;
     image.bgra.resize(200 * 200 * 4);
@@ -46,11 +53,27 @@ int wmain(int argc, wchar_t** argv) {
     }
     image.capturedOk = true;
     lab::evaluateImageValidity(image);
+    int preFrames = 0, posts = 0;
+    const lab::TrialSpec* lastStroke = nullptr;
     auto capture = [&](const lab::TrialSpec* trial) {
-        if (mode == L"invalid") return lab::CapturedImage{};
+        if (mode == L"invalid" || mode == L"no-capture") return lab::CapturedImage{};
         auto img = image;
+        img.method = "SyntheticFixture";
         img.qpcTimestamp = lab::nowQpcTicks();
-        if (!trial) return img;
+        bool residual = false;
+        if (!trial) {
+            const int pre = preFrames++;
+            if (targeted && posts == 1 && pre <= 7 && lastStroke) {
+                trial = lastStroke;
+                residual = true;
+            } else {
+                return img;
+            }
+        } else {
+            lastStroke = trial;
+            ++posts;
+            if ((mode == L"pilot-fail" && posts == 1) || (mode == L"quality-fail" && posts >= 3)) return img;
+        }
         for (const auto& stroke : trial->intendedStrokes) {
             for (size_t i = 1; i < stroke.size(); ++i) {
                 const auto a = stroke[i-1], b = stroke[i];
@@ -61,7 +84,9 @@ int wmain(int argc, wchar_t** argv) {
                     const int y = static_cast<int>(std::lround(a.y + f * (b.y - a.y)));
                     if (x >= 0 && y >= 0 && x < img.width && y < img.height) {
                         const auto p = static_cast<size_t>(y * img.width + x) * 4;
-                        img.bgra[p] = img.bgra[p+1] = img.bgra[p+2] = 255;
+                        img.bgra[p] = targeted ? (residual ? 150 : 226) : 255;
+                        img.bgra[p+1] = targeted ? (residual ? 90 : 106) : 255;
+                        img.bgra[p+2] = targeted ? 52 : 255;
                     }
                 }
             }
@@ -80,7 +105,8 @@ int wmain(int argc, wchar_t** argv) {
     };
     auto s = lab::runFixtureSession(m, root.wstring(), cancel, logger, capture, progress, [&] { return foreground; });
     std::cout << s.message << ", " << s.completedTrials << '/' << plan.size() << " trials\n";
-    const bool complete = mode == L"full" || mode == L"invalid";
+    const bool complete = mode == L"full" || mode == L"invalid" || mode == L"targeted";
     if (!fs::is_regular_file(s.zipPath) || s.finishedAll != complete || s.abortedByUser != (mode == L"cancel") || s.abortedFocusLost != (mode == L"focus")) return 6;
-    return s.completedTrials != (complete ? static_cast<int>(plan.size()) : 1) || logger.rows().empty();
+    const int expected = complete ? static_cast<int>(plan.size()) : mode == L"quality-fail" ? 2 : targeted ? 0 : 1;
+    return s.completedTrials != expected || (logger.rows().empty() != (mode == L"no-capture"));
 }

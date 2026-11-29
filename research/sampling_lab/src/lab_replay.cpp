@@ -1,4 +1,5 @@
 #include "lab_replay.hpp"
+#include "lab_types.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -6,14 +7,17 @@
 #include <windows.h>
 
 #include <algorithm>
-#include <chrono>
+#include <array>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <locale>
 #include <map>
+#include <set>
 #include <sstream>
 
 namespace fs = std::filesystem;
@@ -298,17 +302,6 @@ bool decodeMapLineSubMsg(const uint8_t* data, size_t len, int32_t& outX, int32_t
         }
     }
     return true;
-}
-
-std::string querySteamPathReg() {
-    wchar_t buf[MAX_PATH]{};
-    DWORD sz = sizeof(buf);
-    LSTATUS st = RegGetValueW(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath",
-                              RRF_RT_REG_SZ, nullptr, buf, &sz);
-    if (st == ERROR_SUCCESS && buf[0] != L'\0') {
-        return wideToUtf8R(buf);
-    }
-    return {};
 }
 
 } // namespace
@@ -604,71 +597,286 @@ ReplayExtractResult extractMapLinesFromDemBytes(const std::vector<uint8_t>& data
     return res;
 }
 
-ReplayDiscoveryReport discoverSessionReplays(int64_t sessionStartEpochSec, int64_t sessionEndEpochSec) {
-    ReplayDiscoveryReport rep;
-    std::vector<fs::path> steamLibs;
-    const std::string sp = querySteamPathReg();
-    if (!sp.empty()) {
-        steamLibs.push_back(fs::path(sp));
-        const fs::path vdf = fs::path(sp) / "steamapps" / "libraryfolders.vdf";
-        std::ifstream f(vdf);
-        std::string line;
-        while (std::getline(f, line)) {
-            auto pPos = line.find("\"path\"");
-            if (pPos != std::string::npos) {
-                auto q1 = line.find('"', pPos + 6);
-                auto q2 = (q1 != std::string::npos) ? line.find('"', q1 + 1) : std::string::npos;
-                if (q1 != std::string::npos && q2 != std::string::npos && q2 > q1 + 1) {
-                    std::string raw = line.substr(q1 + 1, q2 - q1 - 1);
-                    std::string norm;
-                    for (size_t i = 0; i < raw.size(); ++i) {
-                        if (raw[i] == '\\' && i + 1 < raw.size() && raw[i + 1] == '\\') {
-                            norm.push_back('\\');
-                            ++i;
-                        } else {
-                            norm.push_back(raw[i]);
-                        }
-                    }
-                    steamLibs.emplace_back(norm);
-                }
-            }
+namespace {
+constexpr size_t kMaxTrajectoryPoints = 500000;
+constexpr size_t kMaxTrajectories = 4096;
+constexpr std::string_view kTrajectoryHeader = "trial_id,stroke_id,point_index,screen_x,screen_y";
+
+using StrokeKey = std::pair<int, int>;
+using ServerStroke = std::vector<const ReplayMapLineEvent*>;
+
+struct ReplayProjection {
+    double scaleX = 0.0;
+    double scaleY = 0.0;
+    double offsetX = 0.0;
+    double offsetY = 0.0;
+};
+
+bool fitsCoordinate(double map, double pixel, double scale, double offset) {
+    return std::abs(map - (offset + scale * pixel)) <= (std::max)(2.0, std::abs(scale) / 8.0);
+}
+
+bool matchReplayStroke(const ReplayTrajectory& path, const ServerStroke& recorded,
+                       const ReplayProjection& p, std::vector<ReplayPointMatch>& matches) {
+    if (!recorded.front()->initial || recorded.size() > path.points.size()) return false;
+    const auto fits = [&](const ReplayMapLineEvent& e, const ReplayPoint& point) {
+        return fitsCoordinate(e.x, point.x, p.scaleX, p.offsetX) &&
+               fitsCoordinate(e.y, point.y, p.scaleY, p.offsetY);
+    };
+    if (!fits(*recorded.front(), path.points.front())) return false;
+
+    size_t next = 0;
+    matches.clear();
+    for (const auto* point : recorded) {
+        while (next < path.points.size() && !fits(*point, path.points[next])) ++next;
+        if (next == path.points.size()) return false;
+        const double x = (point->x - p.offsetX) / p.scaleX;
+        const double y = (point->y - p.offsetY) / p.scaleY;
+        matches.push_back({point->sequenceIndex, next, next, x, y,
+                           std::hypot(x - path.points[next].x, y - path.points[next].y)});
+        ++next;
+    }
+    next = path.points.size();
+    for (size_t i = recorded.size(); i-- > 1;) {
+        do { --next; } while (!fits(*recorded[i], path.points[next]));
+        matches[i].lastCompatiblePointIndex = next;
+    }
+    return true;
+}
+
+bool showsTurn(const std::vector<ReplayPointMatch>& points) {
+    const auto& origin = points.front();
+    double span = 0.0, dx = 0.0, dy = 0.0;
+    for (const auto& point : points) {
+        const double x = point.screenX - origin.screenX, y = point.screenY - origin.screenY;
+        const double d = std::hypot(x, y);
+        if (d > span) { span = d; dx = x; dy = y; }
+    }
+    return span >= 8.0 && std::any_of(points.begin(), points.end(), [&](const auto& point) {
+        return std::abs(dx * (point.screenY - origin.screenY) - dy * (point.screenX - origin.screenX)) >= 3.0 * span;
+    });
+}
+}
+
+std::vector<ReplayTrajectory> replayTrajectoriesFromSession(const std::vector<TrialResult>& trials,
+                                                            const std::vector<LoggedEventRow>& rows) {
+    std::map<int, const TrialResult*> usable;
+    for (const auto& trial : trials) {
+        if (!usable.emplace(trial.spec.trialId, &trial).second) return {};
+    }
+    std::vector<ReplayTrajectory> result;
+    std::set<StrokeKey> seen;
+    size_t pointCount = 0;
+    bool drawing = false;
+    for (const auto& row : rows) {
+        const auto trial = usable.find(row.trialId);
+        if (trial == usable.end() || !trial->second->completed || trial->second->eventsFailed ||
+            trial->second->spec.experimentId != row.experimentId || row.trialAborted || row.sendInputResult != 1) continue;
+        if (row.eventType == LabEventType::LmbDown && row.ctrlState && row.lmbState) {
+            if (drawing || row.trialId < 0 || row.strokeId < 0 || result.size() == kMaxTrajectories ||
+                !seen.emplace(row.trialId, row.strokeId).second) return {};
+            result.push_back({row.trialId, row.strokeId, {}});
+            drawing = true;
+        } else if (row.eventType == LabEventType::LmbUp) {
+            if (drawing && result.back().trialId == row.trialId && result.back().strokeId == row.strokeId)
+                drawing = false;
+            continue;
+        } else if (row.eventType != LabEventType::MoveDraw && row.eventType != LabEventType::MoveRepeatCoord &&
+                   row.eventType != LabEventType::MoveRetrace && row.eventType != LabEventType::MoveLanding) {
+            continue;
+        }
+        if (!drawing || result.back().trialId != row.trialId || result.back().strokeId != row.strokeId ||
+            !row.ctrlState || !row.lmbState || ++pointCount > kMaxTrajectoryPoints) return {};
+        result.back().points.push_back({row.screenX, row.screenY});
+    }
+    return drawing ? std::vector<ReplayTrajectory>{} : result;
+}
+
+std::string replayTrajectoriesToCsv(const std::vector<ReplayTrajectory>& trajectories) {
+    std::ostringstream csv;
+    csv.imbue(std::locale::classic());
+    csv << kTrajectoryHeader << '\n';
+    for (const auto& stroke : trajectories) {
+        for (size_t i = 0; i < stroke.points.size(); ++i) {
+            csv << stroke.trialId << ',' << stroke.strokeId << ',' << i << ',' <<
+                stroke.points[i].x << ',' << stroke.points[i].y << '\n';
         }
     }
+    return csv.str();
+}
 
-    size_t matches = 0;
-    for (const auto& lib : steamLibs) {
-        for (const char* sub : {"steamapps/common/dota 2 beta/game/dota/replays", "steamapps/common/dota 2 beta/game/dota"}) {
-            fs::path dir = lib / sub;
-            std::error_code ec;
-            if (!fs::exists(dir, ec) || !fs::is_directory(dir, ec)) continue;
-            rep.searchedDirs.push_back(dir.string());
-            for (const auto& entry : fs::directory_iterator(dir, ec)) {
-                if (ec || !entry.is_regular_file(ec)) continue;
-                if (entry.path().extension() != ".dem") continue;
-                const auto ftime = entry.last_write_time(ec);
-                // Convert file_clock to system_clock epoch seconds robustly across MSVC C++17
-                const auto nowFile = fs::file_time_type::clock::now();
-                const auto nowSys = std::chrono::system_clock::now();
-                const auto sysTp = nowSys + (ftime - nowFile);
-                const int64_t epochSec = std::chrono::duration_cast<std::chrono::seconds>(sysTp.time_since_epoch()).count();
-                const uint64_t fsz = entry.file_size(ec);
+std::vector<ReplayTrajectory> replayTrajectoriesFromCsv(std::string_view csv) {
+    const auto take = [](std::string_view& text, char delimiter) {
+        const auto end = text.find(delimiter);
+        auto part = text.substr(0, end);
+        text.remove_prefix(end == text.npos ? text.size() : end + 1);
+        return part;
+    };
+    if (csv.size() > (32u << 20) || take(csv, '\n') != kTrajectoryHeader) return {};
+    std::vector<ReplayTrajectory> result;
+    std::set<StrokeKey> seen;
+    size_t pointCount = 0;
+    while (!csv.empty()) {
+        auto line = take(csv, '\n');
+        if (line.empty() || line.back() == ',' || ++pointCount > kMaxTrajectoryPoints) return {};
+        std::array<int, 5> values{};
+        for (auto& value : values) {
+            const auto field = take(line, ',');
+            if (field.empty()) return {};
+            const auto end = field.data() + field.size();
+            const auto parsed = std::from_chars(field.data(), end, value);
+            if (parsed.ec != std::errc{} || parsed.ptr != end) return {};
+        }
+        const auto [trialId, strokeId, index, x, y] = values;
+        if (!line.empty() || trialId < 0 || strokeId < 0 || index < 0) return {};
+        if (result.empty() || result.back().trialId != trialId || result.back().strokeId != strokeId) {
+            if (result.size() == kMaxTrajectories || !seen.emplace(trialId, strokeId).second) return {};
+            result.push_back({trialId, strokeId, {}});
+        }
+        if (static_cast<size_t>(index) != result.back().points.size()) return {};
+        result.back().points.push_back({x, y});
+    }
+    return result;
+}
 
-                const bool timeMatch = (epochSec >= sessionStartEpochSec - 10) &&
-                                       (epochSec <= sessionEndEpochSec + 180);
-                ReplayCandidateInfo ci;
-                ci.path = entry.path().string();
-                ci.sizeBytes = fsz;
-                ci.mtimeEpochSec = epochSec;
-                ci.matchesSessionTime = timeMatch;
-                ci.statusNote = timeMatch ? "matched_session_window" : "outside_session_window_ignored";
-                if (timeMatch && ++matches == 1) rep.selectedReplayPath = ci.path;
-                rep.candidates.push_back(std::move(ci));
+ReplayCorrelationResult correlateReplay(const ReplayExtractResult& replay,
+                                        const std::vector<ReplayTrajectory>& paths, int playerId) {
+    const auto rejected = [](ReplayCorrelationStatus status, const char* reason) {
+        ReplayCorrelationResult result;
+        result.status = status;
+        result.reason = reason;
+        return result;
+    };
+    using Status = ReplayCorrelationStatus;
+    if (!replay.parsedOk) return rejected(Status::Unverified, "Replay did not parse successfully.");
+    if (paths.size() > kMaxTrajectories || replay.events.size() > 250000)
+        return rejected(Status::Unverified, "Replay correlation evidence exceeds the supported bounds.");
+    size_t totalPoints = 0;
+    size_t xl = 0, xh = 0, yl = 0, yh = 0;
+    std::set<int> trials;
+    std::set<StrokeKey> strokeKeys;
+    for (size_t i = 0; i < paths.size(); ++i) {
+        const auto& path = paths[i];
+        if (path.trialId < 0 || path.strokeId < 0 || path.points.empty() ||
+            !strokeKeys.emplace(path.trialId, path.strokeId).second ||
+            path.points.size() > kMaxTrajectoryPoints - totalPoints)
+            return rejected(Status::Unverified, "Missing, duplicated or oversized submitted trajectory data.");
+        totalPoints += path.points.size();
+        trials.insert(path.trialId);
+        const auto& start = path.points.front();
+        if (start.x < paths[xl].points.front().x) xl = i;
+        if (start.x > paths[xh].points.front().x) xh = i;
+        if (start.y < paths[yl].points.front().y) yl = i;
+        if (start.y > paths[yh].points.front().y) yh = i;
+    }
+    if (trials.size() < 3) return rejected(Status::Unverified, "At least three distinct submitted trials are needed.");
+    const auto sx = [&](size_t i) { return static_cast<double>(paths[i].points.front().x); };
+    const auto sy = [&](size_t i) { return static_cast<double>(paths[i].points.front().y); };
+    const double spanX = sx(xh) - sx(xl), spanY = sy(yh) - sy(yl);
+    if (spanX < 8.0 || spanY < 8.0)
+        return rejected(Status::Unverified, "Stroke starts do not span enough screen pixels on both axes for a shared projection.");
+
+    std::map<int, std::vector<ServerStroke>> players;
+    std::map<int, size_t> pointCounts;
+    std::set<StrokeKey> replayKeys;
+    int lastSequence = -1;
+    for (const auto& event : replay.events) {
+        if (event.sourceMsg != "CDOTAUserMsg_MapLine" || event.playerId < 0 || (playerId >= 0 && event.playerId != playerId)) continue;
+        if (event.sequenceIndex <= lastSequence || event.strokeId < 0)
+            return rejected(Status::Unverified, "Invalid recorded MapLine sequence or stroke identity.");
+        lastSequence = event.sequenceIndex;
+        auto& strokes = players[event.playerId];
+        if (strokes.empty() || strokes.back().front()->strokeId != event.strokeId) {
+            if (!replayKeys.emplace(event.playerId, event.strokeId).second)
+                return rejected(Status::Unverified, "Recorded player/stroke identity is reused.");
+            strokes.emplace_back();
+        } else if (event.initial) {
+            return rejected(Status::Unverified, "Recorded stroke start conflicts with stroke identity.");
+        }
+        strokes.back().push_back(&event);
+        ++pointCounts[event.playerId];
+    }
+    if (players.empty()) return rejected(Status::Unverified, "No server MapLine records with usable player identity.");
+
+    ReplayCorrelationResult result = rejected(Status::Unrelated, "No distinctive ordered server stroke block matches the submitted trajectories.");
+    size_t workLeft = 8000000;
+    for (const auto& entry : players) {
+        const auto& strokes = entry.second;
+        if (strokes.size() < paths.size()) continue;
+        for (size_t start = 0; start <= strokes.size() - paths.size(); ++start) {
+            const auto rx = [&](size_t i) { return static_cast<double>(strokes[start + i].front()->x); };
+            const auto ry = [&](size_t i) { return static_cast<double>(strokes[start + i].front()->y); };
+            ReplayProjection p;
+            p.scaleX = (rx(xh) - rx(xl)) / spanX;
+            p.scaleY = (ry(yh) - ry(yl)) / spanY;
+            if (p.scaleX < 8.0 || p.scaleX > 4096.0 || p.scaleY > -8.0 || p.scaleY < -4096.0 ||
+                p.scaleX / -p.scaleY < 0.5 || p.scaleX / -p.scaleY > 2.0) continue;
+            p.offsetX = rx(xl) - p.scaleX * sx(xl);
+            p.offsetY = ry(yl) - p.scaleY * sy(yl);
+            size_t i = 0, count = 0;
+            bool turn = false;
+            double maxResidual = 0.0;
+            std::vector<ReplayStrokeMatch> matches;
+            for (; i < paths.size(); ++i) {
+                const auto& path = paths[i];
+                const auto& recorded = strokes[start + i];
+                const size_t cost = 2 * path.points.size() + recorded.size();
+                if (cost > workLeft) return rejected(Status::Unverified, "Replay correlation search limit reached before uniqueness was established.");
+                workLeft -= cost;
+                ReplayStrokeMatch m{path.trialId, path.strokeId, recorded.front()->strokeId, {}};
+                if (!matchReplayStroke(path, recorded, p, m.points)) break;
+                count += m.points.size();
+                turn = turn || showsTurn(m.points);
+                for (const auto& point : m.points) maxResidual = (std::max)(maxResidual, point.residualPx);
+                matches.push_back(std::move(m));
             }
+            if (i != paths.size() || count < 12 || !turn) continue;
+            if (result.status == Status::GeometryMatched)
+                return rejected(Status::Ambiguous, "More than one player or replay block matches the submitted trajectories.");
+            result = {Status::GeometryMatched,
+                      "One ordered player/stroke block is geometrically compatible; same-match identity and timing remain unverified.",
+                      entry.first, p.scaleX, p.scaleY, p.offsetX, p.offsetY, count,
+                      pointCounts.at(entry.first) - count, maxResidual, std::move(matches)};
         }
     }
-    rep.usableReplayFound = matches == 1;
-    if (!rep.usableReplayFound) rep.selectedReplayPath.clear();
-    return rep;
+    return result;
+}
+
+std::string replayCorrelationToJson(const ReplayCorrelationResult& result) {
+    const auto status = result.status == ReplayCorrelationStatus::GeometryMatched ? "geometry_matched" :
+                        result.status == ReplayCorrelationStatus::Ambiguous ? "ambiguous" :
+                        result.status == ReplayCorrelationStatus::Unrelated ? "unrelated" : "unverified";
+    std::ostringstream json;
+    json.imbue(std::locale::classic());
+    json << std::setprecision(12) << "{\"status\":\"" << status << "\",\"reason\":\"" << jsonEscapeR(result.reason)
+         << "\",\"same_match_verified\":false,\"timing_offset_known\":false,\"client_cadence_inferred\":false";
+    if (result.status == ReplayCorrelationStatus::GeometryMatched) {
+        json << ",\"player_id\":" << result.playerId << ",\"matched_mapline_count\":" << result.matchedReplayPointCount
+             << ",\"unmatched_player_mapline_count\":" << result.unmatchedPlayerPointCount
+             << ",\"max_residual_px\":" << result.maxResidualPx << ",\"projection\":{\"map_units_per_pixel_x\":"
+             << result.mapUnitsPerPixelX << ",\"map_units_per_pixel_y\":" << result.mapUnitsPerPixelY
+             << ",\"map_offset_x\":" << result.mapOffsetX << ",\"map_offset_y\":" << result.mapOffsetY << "},\"strokes\":[";
+        bool firstStroke = true;
+        for (const auto& stroke : result.strokes) {
+            if (!firstStroke) json << ',';
+            firstStroke = false;
+            json << "{\"trial_id\":" << stroke.trialId << ",\"stroke_id\":" << stroke.strokeId
+                 << ",\"replay_stroke_id\":" << stroke.replayStrokeId << ",\"points\":[";
+            bool firstPoint = true;
+            for (const auto& point : stroke.points) {
+                if (!firstPoint) json << ',';
+                firstPoint = false;
+                json << "{\"sequence_index\":" << point.sequenceIndex << ",\"first_compatible_point_index\":"
+                     << point.firstCompatiblePointIndex << ",\"last_compatible_point_index\":"
+                     << point.lastCompatiblePointIndex << ",\"screen_x\":" << point.screenX << ",\"screen_y\":"
+                     << point.screenY << ",\"residual_px\":" << point.residualPx << '}';
+            }
+            json << "]}";
+        }
+        json << ']';
+    }
+    json << '}';
+    return json.str();
 }
 
 std::string replayEventsToCsv(const ReplayExtractResult& res) {
@@ -729,31 +937,6 @@ std::string replayResultToJson(const ReplayExtractResult& res) {
            << ", \"min_step_quantum_units\": " << std::setprecision(3) << ps.minStepQuantumUnits
            << ", \"same_tick_zero_dt_count\": " << ps.sameTickZeroDtCount << "}"
            << (++pi < res.players.size() ? "," : "") << "\n";
-    }
-    ss << "  ]\n";
-    ss << "}\n";
-    return ss.str();
-}
-
-std::string replayDiscoveryToJson(const ReplayDiscoveryReport& rep) {
-    std::ostringstream ss;
-    ss << "{\n";
-    ss << "  \"usable_replay_found\": " << (rep.usableReplayFound ? "true" : "false") << ",\n";
-    ss << "  \"selected_replay_path\": \"" << jsonEscapeR(rep.selectedReplayPath) << "\",\n";
-    ss << "  \"searched_dirs\": [";
-    for (size_t i = 0; i < rep.searchedDirs.size(); ++i) {
-        if (i > 0) ss << ", ";
-        ss << "\"" << jsonEscapeR(rep.searchedDirs[i]) << "\"";
-    }
-    ss << "],\n";
-    ss << "  \"candidates\": [\n";
-    for (size_t i = 0; i < rep.candidates.size(); ++i) {
-        const auto& c = rep.candidates[i];
-        ss << "    {\"path\": \"" << jsonEscapeR(c.path) << "\", \"size_bytes\": " << c.sizeBytes
-           << ", \"mtime_epoch_s\": " << c.mtimeEpochSec
-           << ", \"matches_session_time\": " << (c.matchesSessionTime ? "true" : "false")
-           << ", \"status\": \"" << jsonEscapeR(c.statusNote) << "\"}"
-           << (i + 1 < rep.candidates.size() ? "," : "") << "\n";
     }
     ss << "  ]\n";
     ss << "}\n";

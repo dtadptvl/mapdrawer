@@ -256,7 +256,7 @@ int LabApplication::run(HINSTANCE hInstance) {
     m_hwnd = CreateWindowExW(
         0,
         kMainClassName,
-         L"MapDrawer Sampling Lab 0.2.0 - Advanced Mode",
+         L"MapDrawer Sampling Lab 0.3.1 - Advanced Mode",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
         CW_USEDEFAULT, CW_USEDEFAULT,
         1040, 790,
@@ -402,6 +402,9 @@ void LabApplication::createControls(HWND hwnd) {
     addComboItem(cboExp, L"Exp G: Environment Benchmark");
     addComboItem(cboExp, L"Quick-Start Research Matrix (~45s)");
     addComboItem(cboExp, L"Full Empirical Matrix (20x Reps)");
+    addComboItem(cboExp, L"Comprehensive Suite (v0.2)");
+    addComboItem(cboExp, L"Sampling Interval Identification (534 trials)");
+    addComboItem(cboExp, L"Sampling Evidence Check (40 trials)");
 
     makeLbl(364, 92, 68, 20, L"Orientation:");
     HWND cboOri = makeCbo(432, 89, 108, 160, IDC_CBO_ORIENTATION);
@@ -683,7 +686,7 @@ void LabApplication::readSettingsFromUi() {
     e.sustainedStrokeCount = std::max(2, readEditInt(m_hwnd, IDC_EDT_SUSTAINED_CNT, e.sustainedStrokeCount));
     e.sustainedRestMs = readEditDouble(m_hwnd, IDC_EDT_SUSTAINED_REST, e.sustainedRestMs);
 
-    e.repetitions = std::max(1, readEditInt(m_hwnd, IDC_EDT_REPS, e.repetitions));
+    e.repetitions = std::clamp(readEditInt(m_hwnd, IDC_EDT_REPS, e.repetitions), 1, 100);
     e.interTrialPauseMs = std::max(0, readEditInt(m_hwnd, IDC_EDT_TRIAL_PAUSE, e.interTrialPauseMs));
     e.seed = readEditUint64(m_hwnd, IDC_EDT_SEED, e.seed);
     e.randomizeOrder = getChecked(m_hwnd, IDC_CHK_RAND_ORDER);
@@ -1078,7 +1081,18 @@ void LabApplication::onRunBatch(bool dryRun, bool triggeredFromHotkey) {
     }
 
     auto config = m_settings.exp;
-    if (!dryRun) config.experiment = ExperimentId::AutoResearchSuite;
+    if (!dryRun) {
+        if (m_nextResearch == ExperimentId::SamplingEvidenceCheck) {
+            const auto output = config.outputDir;
+            const auto seed = config.seed;
+            config = ExperimentConfig{};
+            config.outputDir = output;
+            config.seed = seed;
+            config.repetitions = 5;
+        }
+        config.experiment = m_nextResearch;
+        m_nextResearch = ExperimentId::SamplingEvidenceCheck;
+    }
     const auto trials = dryRun ? buildExperimentBatch(config, targetRect) : std::vector<TrialSpec>{};
     if (dryRun && trials.empty()) {
         appendLog(L"[Error] Batch has 0 trials.");
@@ -1154,7 +1168,7 @@ void LabApplication::onRunBatch(bool dryRun, bool triggeredFromHotkey) {
         } else if (dryRun) {
             sum = executeExperimentBatch(trials, meta, outDir, m_cancelFlag, requireFocus, true, logger, progress);
         } else {
-            sum = runResearchSession(meta, outDir, true, m_cancelFlag, logger, progress);
+            sum = runResearchSession(meta, outDir, true, m_cancelFlag, logger, progress, target);
         }
         {
             std::lock_guard<std::mutex> lk(m_stateMutex);
@@ -1513,7 +1527,16 @@ LRESULT CALLBACK LabApplication::mainWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                 case IDC_BTN_VALIDATE_QPC: app.onValidateSchedulerClicked(); return 0;
                 case IDC_BTN_QUICK_START: app.onQuickStartClicked(); return 0;
                 case IDC_BTN_DRY_RUN: app.onRunBatch(true, false); return 0;
-                case IDC_BTN_RUN_LIVE: SendMessageW(hwnd, WM_CLOSE, 0, 0); return 0;
+                case IDC_BTN_RUN_LIVE: {
+                    const auto selected = static_cast<ExperimentId>(getComboSel(hwnd, IDC_CBO_EXPERIMENT));
+                    app.m_nextResearch = selected == ExperimentId::AutoResearchSuite || selected == ExperimentId::SamplingIdentification
+                        ? selected : ExperimentId::SamplingEvidenceCheck;
+                    SendMessageW(hwnd, WM_CLOSE, 0, 0);
+                    SetDlgItemTextW(app.m_dashboard, RunStatus, app.m_nextResearch != ExperimentId::SamplingEvidenceCheck
+                        ? L"Extended suite selected for the next run. Focus Dota 2 and press Ctrl+Alt+F9."
+                        : L"40-trial evidence check selected. Focus Dota 2 and press Ctrl+Alt+F9.");
+                    return 0;
+                }
                 case IDC_BTN_CANCEL: app.onCancelClicked(); return 0;
                 case IDC_BTN_BROWSE_OUT: app.onBrowseOutputDir(); return 0;
                 case IDC_BTN_OPEN_OUT: app.onOpenOutputDir(); return 0;

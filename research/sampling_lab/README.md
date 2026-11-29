@@ -1,4 +1,4 @@
-# MapDrawer Sampling Lab v0.2.0
+# MapDrawer Sampling Lab v0.3.1
 
 The lab sends scheduled mouse and keyboard input to Dota 2 and records what appears on the minimap. It runs separately from `MapDrawer.exe`. Use it only in a private empty lobby or Demo Hero, never in public matchmaking.
 
@@ -14,7 +14,7 @@ For a source checkout on Windows, run `research\sampling_lab\build_sampling_lab.
 
 ## Duration and saved evidence
 
-The default suite schedules 138 trials in 42 groups. For a 200 × 200 px minimap, the schedule is about 6 minutes before screenshot processing, packaging, or optional adaptive zigzag follow-up trials. This is an offline estimate, not a measured live completion time; use the ETA shown during the run.
+The default measures fade and validates capture using two separate strokes, then runs 40 zigzag trials: five each at 30, 33.33, 38, 40, 45, 50, 55, and 60 ms. The measured fade delay and before/after subtraction determine isolation. Failed validation, two consecutive unusable results, or a third unusable result stop the run and preserve a diagnostic ZIP. See `fade_validation.csv` and `session_status.txt`. Use the live ETA after fade validation. The 534-trial **Sampling Interval Identification** and the **Comprehensive Suite (v0.2)** remain opt-in under Advanced Mode; select the suite and click **Back** before using the hotkey.
 
 By default, `sampling_lab_runs` beside `MapDrawerSamplingLab.exe` contains `SamplingLab_Results_<timestamp>.zip` and an unpacked session directory of the same name. Compare `baseline.png`, then `trial_<id>_pre.png` and `_post.png` with `_intended.svg` or `_intended.png`; `_overlay.png` shows the comparison when available. Use the `*_events.csv` and `*_session.json` files to check trial identity, order and timing. A partial session can also produce an archive: verify completion before quoting a result.
 
@@ -30,4 +30,4 @@ Check the images and usable trial count before comparing conditions. A failed or
 
 ## Experiment families
 
-A tests straight-line speed and event spacing; B contrasts time with distance by holding velocity or displacement constant; C tests zigzag peak retention; D compares endpoint dwell, landing and retrace; E varies stroke transitions; F studies sustained drawing; G records environment conditions. A controlled environment comparison needs separate runs at each condition: one run does not test multiple hosts or frame rates.
+Start with `SUMMARY.md` and `SAMPLING_MODEL_REPORT.md`; inspect `MODEL_COMPARISON.csv`, the per-trial predictions, and `RECOMMENDED_FOLLOWUP.md` before choosing a candidate. The historical **38–40 ms** fit is a hypothesis, not a timing constant. A periodic model, distance filtering, event coalescing, and other rules can leave similar marks. Compare out-of-sample performance and uncertainty rather than picking the smallest training error. FPS and lobby comparisons require separate runs; replay tick spacing is never the client sampling period.

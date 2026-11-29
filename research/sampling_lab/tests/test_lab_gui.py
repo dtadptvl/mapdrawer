@@ -36,7 +36,7 @@ exe = Path(sys.argv[1]).resolve(strict=True)
 with subprocess.Popen([str(exe)]) as process:
     try:
         for _ in range(100):
-            hwnd = user.FindWindowW('#32770', 'MapDrawer Sampling Lab 0.2.0')
+            hwnd = user.FindWindowW('#32770', 'MapDrawer Sampling Lab 0.3.1')
             pid = w.DWORD()
             if hwnd and user.GetWindowThreadProcessId(hwnd, c.byref(pid)) and pid.value == process.pid:
                 break

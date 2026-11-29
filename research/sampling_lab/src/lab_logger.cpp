@@ -313,6 +313,15 @@ bool LabSessionLogger::exportFiles(const std::wstring& outputDir,
             f << "      \"event_interval_ms\": " << std::setprecision(3) << t.spec.params.eventIntervalMs << ",\n";
             f << "      \"event_displacement_px\": " << std::setprecision(3) << t.spec.params.eventDisplacementPx << ",\n";
             f << "      \"zigzag_vertex_interval_ms\": " << std::setprecision(3) << t.spec.params.zigzagVertexIntervalMs << ",\n";
+            f << "      \"zigzag_spacing_px\": " << t.spec.params.zigzagSpacingPx << ",\n";
+            f << "      \"zigzag_amplitude_px\": " << t.spec.params.zigzagAmplitudePx << ",\n";
+            f << "      \"zigzag_cycles\": " << t.spec.params.zigzagCycles << ",\n";
+            f << "      \"vertex_dwell_ms\": " << t.spec.params.vertexDwellMs << ",\n";
+            f << "      \"zigzag_steps_per_segment\": " << t.spec.params.zigzagStepsPerSegment << ",\n";
+            f << "      \"impulse_duration_ms\": " << t.spec.params.impulseDurationMs << ",\n";
+            f << "      \"repeat_impulse_peak\": " << (t.spec.params.repeatImpulsePeak ? "true" : "false") << ",\n";
+            f << "      \"phase_after_lmb_down\": " << (t.spec.params.phaseAfterLmbDown ? "true" : "false") << ",\n";
+            f << "      \"emit_duplicate_coords\": " << (t.spec.params.emitDuplicateCoords ? "true" : "false") << ",\n";
             f << "      \"endpoint_mode\": \"" << endpointModeName(t.spec.params.endpointMode) << "\",\n";
             f << "      \"endpoint_dwell_ms\": " << std::setprecision(2) << t.spec.params.endpointDwellMs << ",\n";
             f << "      \"landing_zone_px\": " << std::setprecision(2) << t.spec.params.landingZonePx << ",\n";

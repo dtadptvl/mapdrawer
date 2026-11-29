@@ -8,6 +8,21 @@
 
 namespace lab {
 
+struct VisualPoint {
+    double x = 0.0;
+    double y = 0.0;
+};
+
+struct ResidualInkMetrics {
+    bool evaluable = false;
+    bool contaminationDetected = false;
+    int residualInkPixels = 0;
+    double corridorCoverageRatio = 0.0;
+    double maxContaminatedRunPx = 0.0;
+    double changedPixelFraction = 0.0;
+    std::string invalidReason;
+};
+
 struct VisualStrokeMetrics {
     int strokeId = 0;
     double intendedLengthPx = 0.0;
@@ -20,6 +35,7 @@ struct VisualStrokeMetrics {
     double amplitudeRetentionPct = -1.0;
     bool unintendedConnectorAfterPrev = false;
     bool missingWholeStroke = false;
+    std::vector<VisualPoint> inkCenterline;
 };
 
 struct VisualTrialMetrics {
@@ -32,6 +48,10 @@ struct VisualTrialMetrics {
     double baselineContaminationRatio = 0.0;
     bool contaminationDetected = false;
     int detectedInkPixels = 0;
+    int centerlinePixels = 0;
+    int clearingAttempts = 0;
+    int extraClearingWaitMs = 0;
+    ResidualInkMetrics residualInk;
 
     // Aggregated across strokes in the trial
     double strokeCompletenessRatio = 0.0;
@@ -48,6 +68,10 @@ struct VisualTrialMetrics {
     std::vector<VisualStrokeMetrics> strokes;
 };
 
+ResidualInkMetrics evaluateResidualInk(const TrialSpec& spec, const md::ScreenRect& targetRect,
+                                       const CapturedImage& pre, const CapturedImage& reference,
+                                       CapturedImage* outOverlayImg = nullptr);
+
 // Evaluates captured post-trial minimap image (plus optional pre-trial clean baseline)
 // against `spec` inside `targetRect`, returning quantitative metrics and optionally
 // producing an annotated diagnostic overlay PNG image in `outOverlayImg`.
@@ -57,7 +81,8 @@ VisualTrialMetrics evaluateVisualTrial(const TrialSpec& spec,
                                        const CapturedImage* preBaselineImg,
                                        const CapturedImage* sessionCleanBaseline,
                                        double captureDelayMs,
-                                       CapturedImage* outOverlayImg = nullptr);
+                                       CapturedImage* outOverlayImg = nullptr,
+                                       bool subtractResidualInk = false);
 
 // Generates self-contained intended-geometry SVG reference markup for a group of trials.
 std::string generateIntendedReferenceSvg(const std::vector<TrialSpec>& trials,

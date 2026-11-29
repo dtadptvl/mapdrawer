@@ -41,9 +41,7 @@ double pixelLuma(uint8_t b, uint8_t g, uint8_t r) {
            0.0722 * static_cast<double>(b);
 }
 
-bool readBitmapBitsFromDc(HDC srcDc, int srcX, int srcY, int w, int h, bool usePrintWindow, HWND targetHwnd, std::vector<uint8_t>& outBgra) {
-    if (w <= 0 || h <= 0) return false;
-
+bool readBitmapBitsFromDc(HDC srcDc, int srcX, int srcY, int w, int h, std::vector<uint8_t>& outBgra) {
     HDC memDc = CreateCompatibleDC(srcDc);
     if (!memDc) return false;
 
@@ -64,39 +62,8 @@ bool readBitmapBitsFromDc(HDC srcDc, int srcX, int srcY, int w, int h, bool useP
     }
 
     HGDIOBJ old = SelectObject(memDc, dib);
-    bool ok = false;
-    if (!usePrintWindow) {
-        ok = (BitBlt(memDc, 0, 0, w, h, srcDc, srcX, srcY, SRCCOPY) != FALSE);
-    } else if (targetHwnd) {
-        RECT wr{};
-        if (GetWindowRect(targetHwnd, &wr)) {
-            const int ww = std::max(1L, wr.right - wr.left);
-            const int wh = std::max(1L, wr.bottom - wr.top);
-            HDC wndDc = CreateCompatibleDC(srcDc);
-            BITMAPINFO wbmi = bmi;
-            wbmi.bmiHeader.biWidth = ww;
-            wbmi.bmiHeader.biHeight = -wh;
-            void* wbits = nullptr;
-            HBITMAP wdib = CreateDIBSection(srcDc, &wbmi, DIB_RGB_COLORS, &wbits, nullptr, 0);
-            if (wndDc && wdib && wbits) {
-                HGDIOBJ wold = SelectObject(wndDc, wdib);
-                constexpr UINT kPwRenderFullContent = 0x00000002;
-                const int ox = srcX - wr.left;
-                const int oy = srcY - wr.top;
-                if (ox >= 0 && oy >= 0 && w <= ww - ox && h <= wh - oy &&
-                    (PrintWindow(targetHwnd, wndDc, kPwRenderFullContent) || PrintWindow(targetHwnd, wndDc, 0))) {
-                    ok = (BitBlt(memDc, 0, 0, w, h, wndDc, ox, oy, SRCCOPY) != FALSE);
-                }
-                SelectObject(wndDc, wold);
-            }
-            if (wdib) DeleteObject(wdib);
-            if (wndDc) DeleteDC(wndDc);
-        }
-    }
-
-    if (ok) {
-        ok = GdiFlush() != FALSE;
-    }
+    const bool ok = old && old != HGDI_ERROR &&
+                    BitBlt(memDc, 0, 0, w, h, srcDc, srcX, srcY, SRCCOPY) != FALSE && GdiFlush() != FALSE;
     if (ok) {
         const size_t bytes = static_cast<size_t>(w) * static_cast<size_t>(h) * 4;
         outBgra.resize(bytes);
@@ -107,7 +74,7 @@ bool readBitmapBitsFromDc(HDC srcDc, int srcX, int srcY, int w, int h, bool useP
         }
     }
 
-    SelectObject(memDc, old);
+    if (old && old != HGDI_ERROR) SelectObject(memDc, old);
     DeleteObject(dib);
     DeleteDC(memDc);
     return ok;
@@ -168,15 +135,26 @@ void evaluateImageValidity(CapturedImage& img) {
     img.validContent = true;
 }
 
-CapturedImage captureScreenRect(const md::ScreenRect& rect, HWND dotaHwnd) {
+CapturedImage captureScreenRect(const md::ScreenRect& rect, HWND expectedForeground) {
     CapturedImage img;
-    if (!rect.isValid(8)) {
+    if (!rect.isValid(8) || rect.width() > INT_MAX / 4) {
         img.invalidReason = "invalid_target_rect";
         return img;
     }
-
+    const int left = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    const int top = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    if (rect.left < left || rect.top < top || rect.right > left + GetSystemMetrics(SM_CXVIRTUALSCREEN) ||
+        rect.bottom > top + GetSystemMetrics(SM_CYVIRTUALSCREEN)) {
+        img.invalidReason = "capture_rect_off_desktop";
+        return img;
+    }
+    if (expectedForeground && GetForegroundWindow() != expectedForeground) {
+        img.invalidReason = "capture_focus_lost";
+        return img;
+    }
     img.width = rect.width();
     img.height = rect.height();
+    img.method = "BitBlt";
 
     auto stamp = [](CapturedImage& frame) {
         LARGE_INTEGER now{}, hz{};
@@ -192,33 +170,17 @@ CapturedImage captureScreenRect(const md::ScreenRect& rect, HWND dotaHwnd) {
         return img;
     }
 
-    if (readBitmapBitsFromDc(screenDc, rect.left, rect.top, img.width, img.height, false, nullptr, img.bgra)) {
-        img.capturedOk = true;
-        stamp(img);
-        img.method = "BitBlt";
-        evaluateImageValidity(img);
-    }
-
-    // Fallback to PrintWindow when BitBlt yielded a black/solid frame (e.g., certain GPU flip paths)
-    if ((!img.capturedOk || !img.validContent) && dotaHwnd != nullptr) {
-        std::vector<uint8_t> pwBits;
-        if (readBitmapBitsFromDc(screenDc, rect.left, rect.top, img.width, img.height, true, dotaHwnd, pwBits)) {
-            CapturedImage alt = img;
-            alt.bgra = std::move(pwBits);
-            alt.capturedOk = true;
-            stamp(alt);
-            alt.method = "PrintWindow";
-            evaluateImageValidity(alt);
-            if (alt.validContent || !img.capturedOk) {
-                img = std::move(alt);
-            }
-        }
-    }
-
+    const bool captured = readBitmapBitsFromDc(screenDc, rect.left, rect.top, img.width, img.height, img.bgra);
+    if (captured) stamp(img);
     ReleaseDC(nullptr, screenDc);
-
-    if (!img.capturedOk && img.invalidReason.empty()) {
+    if (expectedForeground && GetForegroundWindow() != expectedForeground) {
+        img.bgra.clear();
+        img.invalidReason = "capture_focus_lost";
+    } else if (!captured) {
         img.invalidReason = "capture_api_failed";
+    } else {
+        img.capturedOk = true;
+        evaluateImageValidity(img);
     }
     return img;
 }

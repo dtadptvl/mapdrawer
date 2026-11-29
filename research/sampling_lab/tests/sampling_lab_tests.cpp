@@ -5,7 +5,11 @@
 #include "config.hpp"
 #include "hook_input.hpp"
 
+#include <algorithm>
+#include <array>
 #include <atomic>
+#include <map>
+#include <tuple>
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -138,6 +142,170 @@ void testExperimentCZigzagAndReproducibility() {
         phases.insert(b1[i].phaseOffsetMs);
     }
     CHECK(phases.size() > 1);
+}
+
+void testTargetedSamplingSchedule() {
+    using lab::LabEventType;
+    using lab::EndpointMode;
+    const auto closeEnough = [](double a, double b) { return std::abs(a - b) < 1e-6; };
+    const auto sameGeometry = [](const lab::TrialSpec& a, const lab::TrialSpec& b) {
+        return a.intendedStrokes.size() == 1 && b.intendedStrokes.size() == 1 &&
+            std::equal(a.intendedStrokes[0].begin(), a.intendedStrokes[0].end(),
+                       b.intendedStrokes[0].begin(), b.intendedStrokes[0].end(),
+                       [](const md::Vec2& p, const md::Vec2& q) { return p.x == q.x && p.y == q.y; });
+    };
+    const auto moves = [](const lab::TrialSpec& t, LabEventType type) {
+        std::vector<const lab::ScheduledEvent*> selected;
+        for (const auto& ev : t.events) if (ev.type == type) selected.push_back(&ev);
+        return selected;
+    };
+    lab::ExperimentConfig cfg;
+    CHECK(cfg.experiment == lab::ExperimentId::SamplingEvidenceCheck);
+    const auto compact = lab::buildExperimentBatch(cfg, sampleRect());
+    const std::map<double, int> expectedCompact{{30,5},{33.33,5},{38,5},{40,5},{45,5},{50,5},{55,5},{60,5}};
+    std::map<double, int> actual;
+    CHECK(compact.size() == 40);
+    for (const auto& t : compact) {
+        CHECK(t.experimentId == "SAMPLING_ZIGZAG" && sameGeometry(t, compact.front()));
+        ++actual[t.sweepValue];
+    }
+    CHECK(actual == expectedCompact);
+    cfg.experiment = lab::ExperimentId::SamplingIdentification;
+    const auto batch = lab::buildExperimentBatch(cfg, sampleRect());
+    const auto again = lab::buildExperimentBatch(cfg, sampleRect());
+    auto otherCfg = cfg;
+    ++otherCfg.seed;
+    const auto other = lab::buildExperimentBatch(otherCfg, sampleRect());
+    CHECK(batch.size() == 534 && batch.size() == again.size() && batch.size() == other.size());
+    if (batch.size() != 534 || again.size() != batch.size() || other.size() != batch.size()) return;
+    std::map<double, int> sweep;
+    std::map<std::string, int> familyCounts;
+    std::map<std::tuple<int, double, double>, std::vector<const lab::TrialSpec*>> endpoints;
+    std::map<std::pair<int, double>, std::vector<const lab::TrialSpec*>> impulses;
+    std::map<int, std::vector<const lab::TrialSpec*>> phasePairs;
+    std::map<int, double> phases;
+    const lab::TrialSpec* zigzag = nullptr;
+    const lab::TrialSpec* timing = nullptr;
+    const lab::TrialSpec* control = nullptr;
+    bool seedChangesOrder = false;
+    for (size_t i = 0; i < batch.size(); ++i) {
+        const auto& t = batch[i];
+        CHECK(t.trialId == static_cast<int>(i) && t.batchOrderIndex == t.trialId && t.clearGroupId == t.trialId);
+        CHECK(t.conditionIndex == again[i].conditionIndex && t.repetitionIndex == again[i].repetitionIndex);
+        CHECK(t.phaseOffsetMs == again[i].phaseOffsetMs);
+        seedChangesOrder |= t.conditionIndex != other[i].conditionIndex;
+        CHECK(t.phaseOffsetMs >= 0.0 && t.phaseOffsetMs < 60.0);
+        const auto phase = phases.emplace(t.repetitionIndex, t.phaseOffsetMs);
+        CHECK(phase.first->second == t.phaseOffsetMs);
+        ++familyCounts[t.experimentId];
+        if (t.experimentId == "SAMPLING_ZIGZAG") {
+            if (!zigzag) zigzag = &t;
+            CHECK(sameGeometry(t, *zigzag));
+            ++sweep[t.sweepValue];
+            CHECK(t.intendedVertices.size() == 9);
+            for (size_t v = 1; v < t.intendedVertices.size(); ++v)
+                CHECK(closeEnough((t.intendedVertices[v].scheduledOffsetUs - t.intendedVertices[v - 1].scheduledOffsetUs) / 1000.0, t.sweepValue));
+            const auto draw = moves(t, LabEventType::MoveDraw);
+            CHECK(draw.size() == 64);
+            for (size_t m = 1; m < draw.size(); ++m)
+                CHECK(closeEnough((draw[m]->scheduledOffsetUs - draw[m - 1]->scheduledOffsetUs) / 1000.0, t.sweepValue / 8.0));
+        } else if (t.experimentId == "SAMPLING_TIMING") {
+            if (!timing) timing = &t;
+            CHECK(sameGeometry(t, *timing));
+            const auto draw = moves(t, LabEventType::MoveDraw);
+            for (size_t m = 1; m < draw.size(); ++m)
+                CHECK(closeEnough((draw[m]->scheduledOffsetUs - draw[m - 1]->scheduledOffsetUs) / 1000.0, t.sweepValue));
+        } else if (t.experimentId == "SAMPLING_CONTROL") {
+            if (!control) control = &t;
+            CHECK(sameGeometry(t, *control));
+            const auto draw = moves(t, LabEventType::MoveDraw);
+            for (size_t m = 1; m < draw.size(); ++m) {
+                CHECK(closeEnough((draw[m]->scheduledOffsetUs - draw[m - 1]->scheduledOffsetUs) / 1000.0, t.params.eventIntervalMs));
+                CHECK(closeEnough(draw[m]->intendedX - draw[m - 1]->intendedX, t.params.eventDisplacementPx));
+            }
+        } else if (t.experimentId == "SAMPLING_IMPULSE") {
+            impulses[{t.repetitionIndex, t.sweepValue}].push_back(&t);
+            int peaks = 0;
+            for (size_t v = 1; v + 1 < t.intendedVertices.size(); ++v) {
+                const auto& peak = t.intendedVertices[v];
+                if (peak.role != "vertex_peak") continue;
+                ++peaks;
+                const auto& back = t.intendedVertices[v + 1];
+                CHECK(peak.screenX == back.screenX && peak.screenY != back.screenY);
+                CHECK(closeEnough((back.scheduledOffsetUs - peak.scheduledOffsetUs) / 1000.0, t.sweepValue));
+            }
+            CHECK(peaks == 4);
+            CHECK(!moves(t, LabEventType::MoveRepeatCoord).empty() == t.params.repeatImpulsePeak);
+        } else if (t.experimentId == "SAMPLING_PHASE") {
+            phasePairs[t.repetitionIndex].push_back(&t);
+        } else if (t.experimentId == "SAMPLING_ENDPOINT") {
+            endpoints[{t.repetitionIndex, t.params.velocityPxPerSec, t.sweepValue}].push_back(&t);
+        }
+    }
+    CHECK(seedChangesOrder);
+    CHECK(phases.size() == 20);
+    CHECK(familyCounts["SAMPLING_ZIGZAG"] == 300 && familyCounts["SAMPLING_TIMING"] == 24);
+    CHECK(familyCounts["SAMPLING_SPACING"] == 12 && familyCounts["SAMPLING_CONTROL"] == 24);
+    CHECK(familyCounts["SAMPLING_IMPULSE"] == 44 && familyCounts["SAMPLING_PHASE"] == 16);
+    CHECK(familyCounts["SAMPLING_ENDPOINT"] == 114);
+    const std::array<double, 15> expected{25, 30, 32, 33.33, 35, 36, 37, 38, 39, 40, 41, 42, 45, 50, 60};
+    CHECK(sweep.size() == expected.size());
+    for (double ms : expected) CHECK(sweep[ms] == 20);
+    for (const auto& [rep, pair] : phasePairs) {
+        CHECK(pair.size() == 2);
+        if (pair.size() != 2) continue;
+        const auto* before = pair[pair[0]->params.phaseAfterLmbDown ? 1 : 0];
+        const auto* after = pair[pair[0]->params.phaseAfterLmbDown ? 0 : 1];
+        CHECK(after->params.phaseAfterLmbDown && !before->params.phaseAfterLmbDown);
+        CHECK(sameGeometry(*before, *after));
+        const auto td = [](const lab::TrialSpec& t, LabEventType type) {
+            const auto it = std::find_if(t.events.begin(), t.events.end(), [type](const auto& ev) { return ev.type == type; });
+            return it == t.events.end() ? -1.0 : it->scheduledOffsetUs;
+        };
+        CHECK(closeEnough(td(*before, LabEventType::LmbDown) - td(*after, LabEventType::LmbDown), phases[rep] * 1000.0));
+        CHECK(closeEnough(td(*before, LabEventType::MoveDraw), td(*after, LabEventType::MoveDraw)));
+    }
+    for (const auto& [key, variants] : impulses) {
+        if (variants.size() != 2) continue;
+        CHECK(sameGeometry(*variants[0], *variants[1]));
+        CHECK(closeEnough(variants[0]->totalScheduledDurationMs, variants[1]->totalScheduledDurationMs));
+    }
+    for (const auto& [key, group] : endpoints) {
+        const auto [rep, velocity, dwell] = key;
+        const auto baseline = endpoints.find({rep, velocity, 0});
+        CHECK(baseline != endpoints.end() && baseline->second.size() == 1);
+        if (baseline == endpoints.end() || baseline->second.size() != 1) continue;
+        for (const auto* t : group) {
+            CHECK(sameGeometry(*t, *baseline->second.front()));
+            CHECK(closeEnough(t->totalScheduledDurationMs - baseline->second.front()->totalScheduledDurationMs, dwell));
+        }
+        if (group.size() == 5) {
+            std::map<EndpointMode, const lab::TrialSpec*> modes;
+            for (const auto* t : group) modes.emplace(t->params.endpointMode, t);
+            CHECK(modes.size() == 5);
+            CHECK(modes.count(EndpointMode::StationaryDwell) == 1 && modes.count(EndpointMode::LandingZoneMatchedDuration) == 1);
+            CHECK(modes.count(EndpointMode::RetraceMatchedDuration) == 1);
+            if (!modes.count(EndpointMode::RepeatedIdenticalCoords) || !modes.count(EndpointMode::RepeatedMovement)) { CHECK(false); continue; }
+            const auto repeated = moves(*modes[EndpointMode::RepeatedIdenticalCoords], LabEventType::MoveRepeatCoord);
+            const auto motion = moves(*modes[EndpointMode::RepeatedMovement], LabEventType::MoveRetrace);
+            CHECK(repeated.size() == motion.size());
+            for (size_t i = 0; i < std::min(repeated.size(), motion.size()); ++i) {
+                CHECK(closeEnough(repeated[i]->scheduledOffsetUs, motion[i]->scheduledOffsetUs));
+                if (i + 1 < motion.size()) CHECK(repeated[i]->screenX != motion[i]->screenX);
+            }
+        }
+    }
+    const auto refine = lab::buildAdaptiveExpCRefinementTrials(cfg, sampleRect(), 37.0, 38.0, 534, 534);
+    CHECK(refine.size() == 6);
+    for (size_t i = 0; i < refine.size(); ++i) {
+        CHECK(refine[i].experimentId == "SAMPLING_ZIGZAG_REFINE" && refine[i].sweepValue > 37.0 && refine[i].sweepValue < 38.0);
+        CHECK(refine[i].trialId == 534 + static_cast<int>(i) && refine[i].clearGroupId == refine[i].trialId);
+        if (zigzag) CHECK(sameGeometry(refine[i], *zigzag));
+    }
+    CHECK(lab::buildAdaptiveExpCRefinementTrials(cfg, sampleRect(), 38, 37, 534, 534).empty());
+    auto legacy = cfg;
+    legacy.experiment = lab::ExperimentId::AutoResearchSuite;
+    CHECK(lab::buildExperimentBatch(legacy, sampleRect()).size() == 138);
 }
 
 void testExperimentDEndpointVariants() {
@@ -301,6 +469,7 @@ int main() {
     testExperimentARawSchedule();
     testExperimentBDuplicateTracking();
     testExperimentCZigzagAndReproducibility();
+    testTargetedSamplingSchedule();
     testExperimentDEndpointVariants();
     testExperimentESafeTransitionsAndSustainedF();
     testQuickStartBatchAndCsvJsonSchema();

@@ -1,11 +1,16 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace lab {
+
+struct LoggedEventRow;
+struct TrialResult;
 
 struct ReplayMapLineEvent {
     int sequenceIndex = 0;
@@ -56,32 +61,64 @@ struct ReplayExtractResult {
     std::map<int, ReplayPlayerSummary> players;
 };
 
-struct ReplayCandidateInfo {
-    std::string path;
-    uint64_t sizeBytes = 0;
-    int64_t mtimeEpochSec = 0;
-    bool matchesSessionTime = false;
-    std::string statusNote;
+struct ReplayPoint {
+    int x = 0;
+    int y = 0;
 };
 
-struct ReplayDiscoveryReport {
-    std::vector<std::string> searchedDirs;
-    std::vector<ReplayCandidateInfo> candidates;
-    std::string selectedReplayPath;
-    bool usableReplayFound = false;
+struct ReplayTrajectory {
+    int trialId = 0;
+    int strokeId = 0;
+    std::vector<ReplayPoint> points;
+};
+
+enum class ReplayCorrelationStatus { Unverified, Unrelated, Ambiguous, GeometryMatched };
+
+struct ReplayPointMatch {
+    int sequenceIndex = 0;
+    size_t firstCompatiblePointIndex = 0;
+    size_t lastCompatiblePointIndex = 0;
+    double screenX = 0.0;
+    double screenY = 0.0;
+    double residualPx = 0.0;
+};
+
+struct ReplayStrokeMatch {
+    int trialId = 0;
+    int strokeId = 0;
+    int replayStrokeId = 0;
+    std::vector<ReplayPointMatch> points;
+};
+
+struct ReplayCorrelationResult {
+    ReplayCorrelationStatus status = ReplayCorrelationStatus::Unverified;
+    std::string reason;
+    int playerId = -1;
+    double mapUnitsPerPixelX = 0.0;
+    double mapUnitsPerPixelY = 0.0;
+    double mapOffsetX = 0.0;
+    double mapOffsetY = 0.0;
+    size_t matchedReplayPointCount = 0;
+    size_t unmatchedPlayerPointCount = 0;
+    double maxResidualPx = 0.0;
+    std::vector<ReplayStrokeMatch> strokes;
 };
 
 // Parses a Dota 2 Source 2 (.dem, PBDEMS2) replay file completely natively (no external tools).
 ReplayExtractResult extractMapLinesFromDem(const std::wstring& demPath);
 ReplayExtractResult extractMapLinesFromDemBytes(const std::vector<uint8_t>& data, const std::string& labelPath);
 
-// Discovers local Dota 2 replay folders via Steam registry/libraryfolders.vdf and selects a replay
-// only if its file mtime matches `[sessionStartEpochSec - 10, sessionEndEpochSec + 180]`.
-ReplayDiscoveryReport discoverSessionReplays(int64_t sessionStartEpochSec, int64_t sessionEndEpochSec);
+std::vector<ReplayTrajectory> replayTrajectoriesFromSession(const std::vector<TrialResult>& trials,
+                                                            const std::vector<LoggedEventRow>& rows);
+std::string replayTrajectoriesToCsv(const std::vector<ReplayTrajectory>& trajectories);
+std::vector<ReplayTrajectory> replayTrajectoriesFromCsv(std::string_view csv);
+ReplayCorrelationResult correlateReplay(const ReplayExtractResult& replay,
+                                        const std::vector<ReplayTrajectory>& trajectories,
+                                        int playerId = -1);
+std::string replayCorrelationToJson(const ReplayCorrelationResult& result);
 
 // Renders extracted MapLine data as CSV & JSON strings for archive packaging.
 std::string replayEventsToCsv(const ReplayExtractResult& res);
 std::string replayResultToJson(const ReplayExtractResult& res);
-std::string replayDiscoveryToJson(const ReplayDiscoveryReport& rep);
 
 } // namespace lab

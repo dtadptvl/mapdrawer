@@ -9,6 +9,7 @@ add_library(sampling_lab_core STATIC
     src/lab_replay.cpp
     src/lab_zip.cpp
     src/lab_report.cpp
+    src/lab_sampling.cpp
     src/lab_pipeline.cpp
 )
 
@@ -67,6 +68,9 @@ add_test(NAME sampling_lab_tests COMMAND sampling_lab_tests)
 add_executable(lab_visual_fixture tests/lab_visual_fixture.cpp)
 target_link_libraries(lab_visual_fixture PRIVATE sampling_lab_core)
 add_test(NAME lab_visual_fixture COMMAND lab_visual_fixture)
+add_executable(lab_sampling_fixture tests/lab_sampling_fixture.cpp)
+target_link_libraries(lab_sampling_fixture PRIVATE sampling_lab_core)
+add_test(NAME lab_sampling_fixture COMMAND lab_sampling_fixture)
 add_executable(replay_zip_fixture tests/replay_zip_fixture.cpp)
 target_link_libraries(replay_zip_fixture PRIVATE sampling_lab_core)
 add_test(NAME replay_zip_fixture COMMAND replay_zip_fixture)

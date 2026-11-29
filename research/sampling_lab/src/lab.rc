@@ -1,8 +1,8 @@
 #include <windows.h>
 101 ICON "../../../assets/app_icon.ico"
 1 VERSIONINFO
- FILEVERSION 0,2,0,0
- PRODUCTVERSION 0,2,0,0
+ FILEVERSION 0,3,1,0
+ PRODUCTVERSION 0,3,1,0
  FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_APP
 BEGIN
@@ -11,9 +11,9 @@ BEGIN
   BLOCK "040904B0"
   BEGIN
    VALUE "FileDescription", "MapDrawer Sampling Lab\0"
-   VALUE "FileVersion", "0.2.0\0"
+   VALUE "FileVersion", "0.3.1\0"
    VALUE "ProductName", "MapDrawer Sampling Lab\0"
-   VALUE "ProductVersion", "0.2.0\0"
+   VALUE "ProductVersion", "0.3.1\0"
    VALUE "OriginalFilename", "MapDrawerSamplingLab.exe\0"
   END
  END
@@ -24,7 +24,7 @@ BEGIN
 END
 200 DIALOGEX 0,0,330,221
 STYLE WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | DS_SETFONT | DS_CENTER
-CAPTION "MapDrawer Sampling Lab 0.2.0"
+CAPTION "MapDrawer Sampling Lab 0.3.1"
 FONT 9,"Segoe UI"
 BEGIN
  LTEXT "Private lobby research",-1,10,8,200,12

@@ -43,9 +43,7 @@ struct FrameDiffStats {
 // Ensures GDI+ is initialized for image saving/loading/rendering (safe idempotent refcounted).
 void ensureGdiplusInitialized();
 
-// Captures screen pixels inside `rect` using BitBlt, with PrintWindow fallback if black/failed.
-// Validates non-black and non-uniform frame health; never touches focus.
-CapturedImage captureScreenRect(const md::ScreenRect& rect, HWND dotaHwnd = nullptr);
+CapturedImage captureScreenRect(const md::ScreenRect& rect, HWND expectedForeground = nullptr);
 
 // Validates an existing in-memory BGRA buffer (populates meanLuminance, stdevLuminance, validContent).
 void evaluateImageValidity(CapturedImage& img);

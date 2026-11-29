@@ -17,6 +17,8 @@ const char* experimentShortName(ExperimentId id) {
         case ExperimentId::QuickStartMatrix: return "QUICK_START_MATRIX";
         case ExperimentId::FullEmpiricalMatrix: return "FULL_EMPIRICAL_MATRIX";
         case ExperimentId::AutoResearchSuite: return "AUTO_RESEARCH_SUITE";
+        case ExperimentId::SamplingIdentification: return "SAMPLING_IDENTIFICATION";
+        case ExperimentId::SamplingEvidenceCheck: return "SAMPLING_EVIDENCE_CHECK";
     }
     return "UNKNOWN";
 }
@@ -39,6 +41,8 @@ const char* endpointModeName(EndpointMode m) {
         case EndpointMode::Retrace: return "retrace";
         case EndpointMode::RetraceMatchedDuration: return "retrace_matched_duration";
         case EndpointMode::RepeatedIdenticalCoords: return "repeated_identical_coords";
+        case EndpointMode::LandingZoneMatchedDuration: return "landing_zone_matched_duration";
+        case EndpointMode::RepeatedMovement: return "repeated_movement";
     }
     return "stationary_dwell";
 }
@@ -129,6 +133,10 @@ std::vector<double> defaultSweepValues(ExperimentId expId, SweepParameter param)
         case SweepParameter::EventDisplacementPx:
             return {1.0, 2.0, 3.0, 4.5, 6.0, 8.0, 12.0};
         case SweepParameter::ZigzagVertexIntervalMs:
+            if (expId == ExperimentId::SamplingEvidenceCheck)
+                return {30, 33.33, 38, 40, 45, 50, 55, 60};
+            if (expId == ExperimentId::SamplingIdentification)
+                return {25.0, 30.0, 32.0, 33.33, 35.0, 36.0, 37.0, 38.0, 39.0, 40.0, 41.0, 42.0, 45.0, 50.0, 60.0};
             return {5.0, 8.0, 12.0, 16.67, 20.0, 25.0, 33.33, 45.0, 60.0, 70.0};
         case SweepParameter::EndpointDwellMs:
             return {0.0, 10.0, 20.0, 30.0, 40.0, 60.0, 100.0};
