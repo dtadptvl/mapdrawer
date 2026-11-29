@@ -64,7 +64,7 @@ TimingConfig readNumericTimingFields(const std::wstring& path, TimingConfig base
                                                static_cast<int>(base.executionMode), path), 0, 1) == 1)
                              ? ExecutionMode::Legacy109Gtc
                              : ExecutionMode::ScheduleQpc;
-    base.interpolationMode = std::clamp(getIniInt(L"Timing", L"InterpolationMode", base.interpolationMode, path), 0, 5);
+    base.interpolationMode = std::clamp(getIniInt(L"Timing", L"InterpolationMode", base.interpolationMode, path), 0, 6);
     base.glyphSet = (std::clamp(getIniInt(L"Timing", L"GlyphSet", static_cast<int>(base.glyphSet), path), 0, 1) == 1)
                         ? GlyphSet::Targeted1019
                         : GlyphSet::Reference1014;
@@ -91,6 +91,17 @@ TimingConfig readNumericTimingFields(const std::wstring& path, TimingConfig base
     base.cornerPauseMs = std::clamp(getIniInt(L"Timing", L"CornerPauseMs", base.cornerPauseMs, path), 0, 100);
     base.reversalPauseMs = std::clamp(getIniInt(L"Timing", L"ReversalPauseMs", base.reversalPauseMs, path), 0, 100);
     base.endDwellMs = std::clamp(getIniInt(L"Timing", L"EndDwellMs", base.endDwellMs, path), 0, 100);
+    base.endLandingZonePx = std::clamp(getIniDouble(L"Timing", L"EndLandingZonePx", base.endLandingZonePx, path), 2.0, 30.0);
+    base.endCoreZonePx = std::clamp(getIniDouble(L"Timing", L"EndCoreZonePx", base.endCoreZonePx, path), 2.0, 20.0);
+    base.endApproachStepPx = std::clamp(getIniDouble(L"Timing", L"EndApproachStepPx", base.endApproachStepPx, path), 1.0, 20.0);
+    base.endApproachStepMs = std::clamp(getIniInt(L"Timing", L"EndApproachStepMs", base.endApproachStepMs, path), 1, 50);
+    base.endRetracePx = std::clamp(getIniDouble(L"Timing", L"EndRetracePx", base.endRetracePx, path), 0.0, 15.0);
+    base.endRetraceStepPx = std::clamp(getIniDouble(L"Timing", L"EndRetraceStepPx", base.endRetraceStepPx, path), 1.0, 10.0);
+    base.endRetraceStepMs = std::clamp(getIniInt(L"Timing", L"EndRetraceStepMs", base.endRetraceStepMs, path), 1, 50);
+    base.endRetracePreDwellMs = std::clamp(getIniInt(L"Timing", L"EndRetracePreDwellMs", base.endRetracePreDwellMs, path), 0, 100);
+    base.endRetracePostDwellMs = std::clamp(getIniInt(L"Timing", L"EndRetracePostDwellMs", base.endRetracePostDwellMs, path), 0, 100);
+    base.endRetraceMinSegPx = std::clamp(getIniDouble(L"Timing", L"EndRetraceMinSegPx", base.endRetraceMinSegPx, path), 4.0, 60.0);
+    base.endRetraceIndependentOnly = (getIniInt(L"Timing", L"EndRetraceIndependentOnly", base.endRetraceIndependentOnly ? 1 : 0, path) != 0);
     base.releaseGapMs = std::clamp(getIniInt(L"Timing", L"ReleaseGapMs", base.releaseGapMs, path), 0, 50);
     base.postReleaseSettleMs = std::clamp(getIniInt(L"Timing", L"PostReleaseSettleMs", base.postReleaseSettleMs, path), 2, 150);
     base.finalSettleMs = std::clamp(getIniInt(L"Timing", L"FinalSettleMs", base.finalSettleMs, path), 1, 150);
@@ -102,16 +113,20 @@ TimingConfig readNumericTimingFields(const std::wstring& path, TimingConfig base
 
 const wchar_t* timingProfileKeyName(TimingProfile profile) {
     switch (profile) {
-    case TimingProfile::Reference1014:   return L"Reference1014";
-    case TimingProfile::Legacy109Exact:  return L"Legacy109Exact";
-    case TimingProfile::Quality1014:     return L"Quality1014";
-    case TimingProfile::ExpFast400:      return L"ExpFast400";
-    case TimingProfile::ExpVel830:       return L"ExpVel830";
-    case TimingProfile::ExpVel830Step8:  return L"ExpVel830Step8";
-    case TimingProfile::ExpVel830Safe:   return L"ExpVel830Safe";
-    case TimingProfile::Fidelity1019:    return L"Fidelity1019";
-    case TimingProfile::Fidelity1019Env: return L"Fidelity1019Env";
-    case TimingProfile::Custom:          return L"Custom";
+    case TimingProfile::Reference1014:      return L"Reference1014";
+    case TimingProfile::Legacy109Exact:     return L"Legacy109Exact";
+    case TimingProfile::Quality1014:        return L"Quality1014";
+    case TimingProfile::ExpFast400:         return L"ExpFast400";
+    case TimingProfile::ExpVel830:          return L"ExpVel830";
+    case TimingProfile::ExpVel830Step8:     return L"ExpVel830Step8";
+    case TimingProfile::ExpVel830Safe:      return L"ExpVel830Safe";
+    case TimingProfile::Fidelity1019:       return L"Fidelity1019";
+    case TimingProfile::Fidelity1019Env:    return L"Fidelity1019Env";
+    case TimingProfile::Fidelity1020:       return L"Fidelity1020";
+    case TimingProfile::Fidelity1020Land:   return L"Fidelity1020Land";
+    case TimingProfile::Fidelity1020Dwell:  return L"Fidelity1020Dwell";
+    case TimingProfile::Fidelity1020Retrace:return L"Fidelity1020Retrace";
+    case TimingProfile::Custom:             return L"Custom";
     }
     return L"Reference1014";
 }
@@ -147,6 +162,18 @@ TimingProfile parseTimingProfileName(const std::wstring& name) {
     }
     if (equalsInsensitive(name, L"Fidelity1019Env")) {
         return TimingProfile::Fidelity1019Env;
+    }
+    if (equalsInsensitive(name, L"Fidelity1020")) {
+        return TimingProfile::Fidelity1020;
+    }
+    if (equalsInsensitive(name, L"Fidelity1020Land")) {
+        return TimingProfile::Fidelity1020Land;
+    }
+    if (equalsInsensitive(name, L"Fidelity1020Dwell")) {
+        return TimingProfile::Fidelity1020Dwell;
+    }
+    if (equalsInsensitive(name, L"Fidelity1020Retrace")) {
+        return TimingProfile::Fidelity1020Retrace;
     }
     if (equalsInsensitive(name, L"Custom")) {
         return TimingProfile::Custom;
@@ -277,10 +304,15 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
         return makeVelocityEnvelopePreset(TimingProfile::ExpVel830Safe, 5.1, 6, true);
     }
 
-    if (profile == TimingProfile::Fidelity1019 || profile == TimingProfile::Fidelity1019Env) {
+    if (profile == TimingProfile::Fidelity1019 ||
+        profile == TimingProfile::Fidelity1019Env ||
+        profile == TimingProfile::Fidelity1020 ||
+        profile == TimingProfile::Fidelity1020Land ||
+        profile == TimingProfile::Fidelity1020Dwell ||
+        profile == TimingProfile::Fidelity1020Retrace) {
         cfg = makeVelocityEnvelopePreset(profile, 5.1, 6, false);
-        cfg.interpolationMode = 5; // 1.0.19 short-segment full precision envelope
-        cfg.glyphSet = (profile == TimingProfile::Fidelity1019) ? GlyphSet::Targeted1019 : GlyphSet::Reference1014;
+        cfg.interpolationMode = (profile == TimingProfile::Fidelity1019 || profile == TimingProfile::Fidelity1019Env) ? 5 : 6;
+        cfg.glyphSet = (profile == TimingProfile::Fidelity1019Env) ? GlyphSet::Reference1014 : GlyphSet::Targeted1019;
         cfg.nearCornerStepPx = 3.0;
         cfg.bevelStepMs = 9;
         cfg.reversalStepPx = 2.0;
@@ -297,6 +329,40 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
         cfg.reversalPauseMs = 28;
         cfg.endDwellMs = 25;
         cfg.finalSettleMs = 14;
+
+        if (profile == TimingProfile::Fidelity1020Land) {
+            cfg.endLandingZonePx = 15.0;
+            cfg.endCoreZonePx = 7.5;
+            cfg.endApproachStepPx = 3.2;
+            cfg.endApproachStepMs = 10;
+            cfg.endpointStepPx = 2.1;
+            cfg.endpointStepMs = 11;
+        } else if (profile == TimingProfile::Fidelity1020Dwell) {
+            cfg.endDwellMs = 42;
+        } else if (profile == TimingProfile::Fidelity1020Retrace) {
+            cfg.endRetracePx = 4.0;
+            cfg.endRetraceStepPx = 2.0;
+            cfg.endRetraceStepMs = 10;
+            cfg.endRetracePreDwellMs = 18;
+            cfg.endRetracePostDwellMs = 12;
+            cfg.endRetraceMinSegPx = 18.0;
+            cfg.endRetraceIndependentOnly = false;
+        } else if (profile == TimingProfile::Fidelity1020) {
+            cfg.endLandingZonePx = 14.0;
+            cfg.endCoreZonePx = 7.0;
+            cfg.endApproachStepPx = 3.3;
+            cfg.endApproachStepMs = 10;
+            cfg.endpointStepPx = 2.2;
+            cfg.endpointStepMs = 11;
+            cfg.endDwellMs = 36;
+            cfg.endRetracePx = 3.5;
+            cfg.endRetraceStepPx = 1.8;
+            cfg.endRetraceStepMs = 10;
+            cfg.endRetracePreDwellMs = 20;
+            cfg.endRetracePostDwellMs = 12;
+            cfg.endRetraceMinSegPx = 18.0;
+            cfg.endRetraceIndependentOnly = true;
+        }
         return cfg;
     }
 
@@ -472,6 +538,17 @@ bool saveConfig(const AppConfig& cfg) {
     writeIniInt(L"Timing", L"CornerPauseMs", cfg.timing.cornerPauseMs, path);
     writeIniInt(L"Timing", L"ReversalPauseMs", cfg.timing.reversalPauseMs, path);
     writeIniInt(L"Timing", L"EndDwellMs", cfg.timing.endDwellMs, path);
+    writeIniDouble(L"Timing", L"EndLandingZonePx", cfg.timing.endLandingZonePx, path);
+    writeIniDouble(L"Timing", L"EndCoreZonePx", cfg.timing.endCoreZonePx, path);
+    writeIniDouble(L"Timing", L"EndApproachStepPx", cfg.timing.endApproachStepPx, path);
+    writeIniInt(L"Timing", L"EndApproachStepMs", cfg.timing.endApproachStepMs, path);
+    writeIniDouble(L"Timing", L"EndRetracePx", cfg.timing.endRetracePx, path);
+    writeIniDouble(L"Timing", L"EndRetraceStepPx", cfg.timing.endRetraceStepPx, path);
+    writeIniInt(L"Timing", L"EndRetraceStepMs", cfg.timing.endRetraceStepMs, path);
+    writeIniInt(L"Timing", L"EndRetracePreDwellMs", cfg.timing.endRetracePreDwellMs, path);
+    writeIniInt(L"Timing", L"EndRetracePostDwellMs", cfg.timing.endRetracePostDwellMs, path);
+    writeIniDouble(L"Timing", L"EndRetraceMinSegPx", cfg.timing.endRetraceMinSegPx, path);
+    writeIniInt(L"Timing", L"EndRetraceIndependentOnly", cfg.timing.endRetraceIndependentOnly ? 1 : 0, path);
     writeIniInt(L"Timing", L"ReleaseGapMs", cfg.timing.releaseGapMs, path);
     writeIniInt(L"Timing", L"PostReleaseSettleMs", cfg.timing.postReleaseSettleMs, path);
     writeIniInt(L"Timing", L"FinalSettleMs", cfg.timing.finalSettleMs, path);

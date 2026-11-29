@@ -68,18 +68,22 @@ enum class TimingProfile {
     ExpVel830 = 4,      // Historical control 1.0.18: ~830px/s (5.1px/6ms) cruise + asymmetric decel
     ExpVel830Step8 = 5, // Historical control 1.0.18: ~830px/s (6.7px/8ms, 125Hz) cruise + asymmetric decel
     ExpVel830Safe = 6,  // Historical control 1.0.18: ~830px/s (5.1px/6ms) cruise + 52/42/26ms transitions
-    Fidelity1019 = 7,   // 1.0.19 High-Speed Fidelity: short-segment full precision (mode 5) + Targeted1019 glyphs
-    Fidelity1019Env = 8,// 1.0.19 Envelope-only A/B control: mode 5 precision envelope on 1.0.14 glyphs
-    Custom = 9
+    Fidelity1019 = 7,       // 1.0.19 High-Speed Fidelity: short-segment full precision (mode 5) + Targeted1019 glyphs
+    Fidelity1019Env = 8,    // 1.0.19 Envelope-only A/B control: mode 5 precision envelope on 1.0.14 glyphs
+    Fidelity1020 = 9,       // 1.0.20 Endpoint Fidelity Combined: 14px landing + 36ms dwell + conditional 3.5px retrace
+    Fidelity1020Land = 10,  // Experimental 1.0.20 control: 15px adaptive endpoint landing zone only
+    Fidelity1020Dwell = 11, // Experimental 1.0.20 control: 42ms extended endpoint dwell only
+    Fidelity1020Retrace = 12,// Experimental 1.0.20 control: 4.0px stroke-aligned endpoint retrace only
+    Custom = 13
 };
 
 struct TimingConfig {
-    int version = 19;
+    int version = 20;
     ExecutionMode executionMode = ExecutionMode::ScheduleQpc;
     TimingProfile profile = TimingProfile::Reference1014;
     TimingProfile appliedProfile = TimingProfile::Reference1014;
     GlyphSet glyphSet = GlyphSet::Reference1014;
-    int interpolationMode = 2; // 0 = sparse, 1 = vertex-only, 2 = dense (Reference), 3 = 1.0.14 adaptive, 4 = 1.0.18 envelope, 5 = 1.0.19 precision envelope
+    int interpolationMode = 2; // 0 = sparse, 1 = vertex-only, 2 = dense (Reference), 3 = 1.0.14 adaptive, 4 = 1.0.18 envelope, 5 = 1.0.19 precision, 6 = 1.0.20 endpoint-hardened
     bool holdCtrlThroughout = false;
     int initialSettleMs = 70;
     int ctrlSettleMs = 35;
@@ -103,6 +107,17 @@ struct TimingConfig {
     int cornerPauseMs = 40;
     int reversalPauseMs = 40;
     int endDwellMs = 40;
+    double endLandingZonePx = 8.0;     // dedicated terminal endpoint landing shoulder in mode 6
+    double endCoreZonePx = 4.0;        // dedicated terminal endpoint inner core zone in mode 6
+    double endApproachStepPx = 3.8;    // terminal approach shoulder step in mode 6
+    int endApproachStepMs = 9;         // terminal approach shoulder interval in mode 6
+    double endRetracePx = 0.0;         // optional backtrack distance along terminal segment (0 = disabled)
+    double endRetraceStepPx = 2.0;     // retrace step size along existing stroke geometry
+    int endRetraceStepMs = 10;         // delay between multi-step retrace moves
+    int endRetracePreDwellMs = 18;     // stationary hold at endpoint before retracing
+    int endRetracePostDwellMs = 12;    // stationary hold after retrace before LEFTUP
+    double endRetraceMinSegPx = 18.0;  // minimum terminal segment length eligible for retrace
+    bool endRetraceIndependentOnly = false; // restrict retrace to 2-vertex straight strokes
     int releaseGapMs = 15;
     int postReleaseSettleMs = 45;
     int finalSettleMs = 30;

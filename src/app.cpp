@@ -44,6 +44,10 @@ constexpr UINT MENU_PROFILE_EXP_VEL_830_SAFE = 1015;
 constexpr UINT MENU_PROFILE_EXP_FAST_400 = 1016;
 constexpr UINT MENU_PROFILE_FIDELITY_1019 = 1017;
 constexpr UINT MENU_PROFILE_FIDELITY_1019_ENV = 1018;
+constexpr UINT MENU_PROFILE_FIDELITY_1020 = 1019;
+constexpr UINT MENU_PROFILE_FIDELITY_1020_LAND = 1020;
+constexpr UINT MENU_PROFILE_FIDELITY_1020_DWELL = 1021;
+constexpr UINT MENU_PROFILE_FIDELITY_1020_RETRACE = 1022;
 
 struct ProfileMenuEntry {
     UINT id;
@@ -56,8 +60,12 @@ constexpr ProfileMenuEntry kProfileMenuEntries[] = {
     {MENU_PROFILE_REFERENCE_1014, TimingProfile::Reference1014, L"1.0.14 Reference (Safe Default, 3px/10ms)", false},
     {MENU_PROFILE_LEGACY_109_EXACT, TimingProfile::Legacy109Exact, L"1.0.9 Historical Control (Exact GTC 5px/6ms Engine)", false},
     {MENU_PROFILE_QUALITY_1014, TimingProfile::Quality1014, L"1.0.14 Historical Adaptive Fast (7.5px Cruise)", true},
-    {MENU_PROFILE_FIDELITY_1019, TimingProfile::Fidelity1019, L"Experimental 1.0.19: 830px/s Fidelity (Precision + 2-Stroke A)", false},
-    {MENU_PROFILE_FIDELITY_1019_ENV, TimingProfile::Fidelity1019Env, L"Experimental 1.0.19: 830px/s Envelope Only (1.0.14 Glyphs)", true},
+    {MENU_PROFILE_FIDELITY_1020, TimingProfile::Fidelity1020, L"Experimental 1.0.20: Endpoint Fidelity Combined (Land+Dwell+Retrace)", false},
+    {MENU_PROFILE_FIDELITY_1020_LAND, TimingProfile::Fidelity1020Land, L"Experimental 1.0.20: Endpoint Landing Zone Only (15px, 25ms)", false},
+    {MENU_PROFILE_FIDELITY_1020_DWELL, TimingProfile::Fidelity1020Dwell, L"Experimental 1.0.20: Endpoint Dwell Only (42ms)", false},
+    {MENU_PROFILE_FIDELITY_1020_RETRACE, TimingProfile::Fidelity1020Retrace, L"Experimental 1.0.20: Endpoint Retrace Only (4px)", true},
+    {MENU_PROFILE_FIDELITY_1019, TimingProfile::Fidelity1019, L"1.0.19 Control: 830px/s Fidelity (Precision + 2-Stroke A)", false},
+    {MENU_PROFILE_FIDELITY_1019_ENV, TimingProfile::Fidelity1019Env, L"1.0.19 Control: 830px/s Envelope Only (1.0.14 Glyphs)", true},
     {MENU_PROFILE_EXP_VEL_830, TimingProfile::ExpVel830, L"1.0.18 Control: 830px/s Adaptive (5.1px/6ms, 100ms Trans)", false},
     {MENU_PROFILE_EXP_VEL_830_STEP8, TimingProfile::ExpVel830Step8, L"1.0.18 Control: 830px/s Step-8ms (6.7px/8ms, 125Hz)", false},
     {MENU_PROFILE_EXP_VEL_830_SAFE, TimingProfile::ExpVel830Safe, L"1.0.18 Control: 830px/s + Extra-Safe 120ms Trans", false},

@@ -2,6 +2,20 @@
 
 All notable releases and engineering iterations for **MapDrawer** use semantic versioning (`1.0.x`).
 
+## 1.0.20 — Stroke Endpoint Fidelity (`InterpolationMode=6` + Controlled Experimental Matrix)
+- **Root Causes Diagnosed in `1.0.19` Endpoint Truncation (`I`, `H` stems, `K` stem, `T` vs `C`, `D`, `G`)**:
+  - **Exit-Shoulder Overshoot (`clampStep < 1.5`)**: On `50 px`, `54 px`, and `60 px` vertical stems (`STOP FEEDING MID`, `I HAVE A BIG DICK`, `BUY BKB`, `UNDERSTAND`), `emitVelocityEnvelopeSegment` rejected clamping `shoulderEntryStart - d` whenever `0 < clampStep < 1.5` (`0.2–1.3 px`), executing an `850 px/s` (`5.1 px / 6 ms`) cruise hop deep past the `8 px` exit shoulder down to `~3–4 px` before the terminal endpoint.
+  - **Insufficient Endpoint Approach Time & Dwell Before `LEFTUP`**: Continuous glyphs (`C`, `D`, `G`) dwell `24 ms` at their lower vertical corner and keep `LEFTDOWN` held for `100+ ms` along their horizontal leg so every intermediate corner vertex commits. Independent straight stems (`I`, `H`, `K`, `T`) covered their final `16 px` in only `~54–56 ms` (`4` moves including `25 ms` `endDwellMs`) before releasing `LEFTUP`, leaving too little time and too few slow post-arrival samples before release.
+- **Endpoint Fidelity Engine (`InterpolationMode=6`, `~830 px/s` Cruise Preserved)**:
+  - **Terminal Overshoot Fix**: When approaching `shoulderEntryStart` (`clampStep < 2.0`), transitions cleanly into deceleration instead of blasting a `5.1 px / 6 ms` cruise hop past the boundary.
+  - **Adaptive Terminal Endpoint Landing Zone**: Extends deceleration strictly at actual terminal endpoints (`EndLandingZonePx`, `EndCoreZonePx`, `EndApproachStepPx/Ms`, `EndpointStepPx/Ms`) scaled cleanly to segment length without shrinking internal corners/bevels or forcing short strokes (`12 px`) into cruise.
+  - **Extended Terminal Dwell & Stroke-Aligned Endpoint Retrace (`emitEndpointRetrace`)**: Supports independent stationary dwell (`EndDwellMs`) and optional convex-bounded backtracking strictly along the existing final stroke segment (`maxSafeRetrace = min(EndRetracePx, segLen * 0.35)` with `<= 1 px` rounding tolerance, zero overshoot, zero off-stroke geometry, and optional restriction to 2-vertex independent strokes via `EndRetraceIndependentOnly`).
+- **Four Experimental `1.0.20` Profiles (`Reference1014` Default Retained, `1.0.19` Unchanged)**:
+  - **`Fidelity1020Land`**: `15 px` adaptive landing zone (`7.5 px` core @ `2.1 px / 11 ms`, `3.2 px / 10 ms` shoulder, `25 ms` dwell).
+  - **`Fidelity1020Dwell`**: `42 ms` terminal endpoint dwell (`8 px` landing zone + overshoot fix).
+  - **`Fidelity1020Retrace`**: `4.0 px` stroke-aligned backtrack (`18 ms` hold -> `2 x 2.0 px` @ `10 ms` -> `12 ms` post-hold, on terminal segments `>= 18 px`).
+  - **`Fidelity1020`** *(Combined)*: `14 px` landing zone + `36 ms` continuous-stroke dwell + conditional `3.5 px` retrace (`20 ms` hold -> `1.8 px / 10 ms` hops -> `12 ms` post-hold) restricted strictly to independent 2-vertex straight strokes (`I`, `H`, `K` stem, `T`, crossbars), preserving `843–862 px/s` cruise and adding `+4.8% to +10.1%` across standard messages vs `Fidelity1019` (`BUY BKB` `+8.6%`, `I HAVE A BIG DICK` `+10.0%`, `STOP FEEDING MID` `+9.5%`).
+
 ## 1.0.19 — High-Speed Drawing Fidelity (`~830 px/s` Envelope + Targeted Glyph Fixes)
 - **Root Causes Diagnosed in `1.0.18` `ExpVel830`**:
   - **Forced 65% Cruise Bug on Short Segments**: `emitVelocityEnvelopeSegment` scaled deceleration zones whenever `entryShoulderPx + exitShoulderPx > segLen * 0.65`, forcing the middle `35%` of short segments (`~6.5–17 px`: `'B'`'s 8 bevels, `'D'` chamfers, `'G'` spur, `'?'` hook & dot, `'P'`/`'R'` seam overlaps) into `850 px/s` (`5.1 px / 6 ms`) cruise hops and abrupt vertex arrivals.

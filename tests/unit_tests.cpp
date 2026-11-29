@@ -788,7 +788,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
     // 1. Verify safe 1.0.14 Reference default, historical controls (1.0.9, 1.0.14, 1.0.18),
     // and 1.0.19 High-Speed Fidelity profiles.
     const md::TimingConfig defCfg;
-    CHECK(defCfg.version == 19);
+    CHECK(defCfg.version == 20);
     CHECK(defCfg.profile == md::TimingProfile::Reference1014);
     CHECK(defCfg.executionMode == md::ExecutionMode::ScheduleQpc);
     CHECK(defCfg.glyphSet == md::GlyphSet::Reference1014);
@@ -856,6 +856,32 @@ void testAdaptiveVelocityAndTimingProfiles() {
     CHECK(fid1019EnvProf.interpolationMode == 5);
     CHECK(fid1019EnvProf.glyphSet == md::GlyphSet::Reference1014);
 
+    const md::TimingConfig fid1020Prof = md::makeTimingPreset(md::TimingProfile::Fidelity1020);
+    CHECK(fid1020Prof.interpolationMode == 6);
+    CHECK(fid1020Prof.glyphSet == md::GlyphSet::Targeted1019);
+    CHECK(std::abs(fid1020Prof.endLandingZonePx - 14.0) < 1e-6);
+    CHECK(fid1020Prof.endDwellMs == 36);
+    CHECK(std::abs(fid1020Prof.endRetracePx - 3.5) < 1e-6);
+    CHECK(fid1020Prof.endRetraceIndependentOnly);
+
+    const md::TimingConfig fid1020LandProf = md::makeTimingPreset(md::TimingProfile::Fidelity1020Land);
+    CHECK(fid1020LandProf.interpolationMode == 6);
+    CHECK(std::abs(fid1020LandProf.endLandingZonePx - 15.0) < 1e-6);
+    CHECK(fid1020LandProf.endDwellMs == 25);
+    CHECK(fid1020LandProf.endRetracePx == 0.0);
+
+    const md::TimingConfig fid1020DwellProf = md::makeTimingPreset(md::TimingProfile::Fidelity1020Dwell);
+    CHECK(fid1020DwellProf.interpolationMode == 6);
+    CHECK(std::abs(fid1020DwellProf.endLandingZonePx - 8.0) < 1e-6);
+    CHECK(fid1020DwellProf.endDwellMs == 42);
+    CHECK(fid1020DwellProf.endRetracePx == 0.0);
+
+    const md::TimingConfig fid1020RetraceProf = md::makeTimingPreset(md::TimingProfile::Fidelity1020Retrace);
+    CHECK(fid1020RetraceProf.interpolationMode == 6);
+    CHECK(std::abs(fid1020RetraceProf.endLandingZonePx - 8.0) < 1e-6);
+    CHECK(std::abs(fid1020RetraceProf.endRetracePx - 4.0) < 1e-6);
+    CHECK(!fid1020RetraceProf.endRetraceIndependentOnly);
+
     // 2. Verify velocity envelope behavior, straight-segment speed metrics, and 1.0.19 short-segment precision.
     {
         md::DrawingPlan longPlan;
@@ -866,7 +892,8 @@ void testAdaptiveVelocityAndTimingProfiles() {
         longPlan.totalInkPx = 200.0;
 
         for (const auto& prof : {defCfg, leg109Prof, qualProf, fast400Prof, vel830Prof,
-                                 vel830Step8Prof, vel830SafeProf, fid1019Prof, fid1019EnvProf}) {
+                                 vel830Step8Prof, vel830SafeProf, fid1019Prof, fid1019EnvProf,
+                                 fid1020Prof, fid1020LandProf, fid1020DwellProf, fid1020RetraceProf}) {
             const auto est = md::estimateExecution(longPlan, prof);
             const auto ins = md::collectDrawingInputsForTest(longPlan, prof, POINT{10, 10}, false);
             CHECK(est.inputEvents == ins.size());
@@ -996,7 +1023,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
         WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"Balanced1016", cfgPath.c_str());
         md::AppConfig recovered = md::loadConfig();
         CHECK(recovered.calib.valid);
-        CHECK(recovered.timing.version == 19);
+        CHECK(recovered.timing.version == 20);
         CHECK(recovered.timing.profile == md::TimingProfile::Reference1014);
         CHECK(recovered.timing.interpolationMode == 2);
 
@@ -1045,6 +1072,25 @@ void testAdaptiveVelocityAndTimingProfiles() {
         CHECK(fid19EnvIni.timing.profile == md::TimingProfile::Fidelity1019Env);
         CHECK(fid19EnvIni.timing.interpolationMode == 5);
         CHECK(fid19EnvIni.timing.glyphSet == md::GlyphSet::Reference1014);
+
+        // Preserve existing Version=19 user Fidelity1019 selection without overwriting.
+        WritePrivateProfileStringW(L"Timing", L"Version", L"19", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Timing", L"Profile", L"Fidelity1019", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"Fidelity1019", cfgPath.c_str());
+        md::AppConfig stay19 = md::loadConfig();
+        CHECK(stay19.timing.profile == md::TimingProfile::Fidelity1019);
+        CHECK(stay19.timing.interpolationMode == 5);
+
+        // Explicit 1.0.20 profile selection in INI.
+        for (auto pair : {std::pair<const wchar_t*, md::TimingProfile>{L"Fidelity1020", md::TimingProfile::Fidelity1020},
+                          {L"Fidelity1020Land", md::TimingProfile::Fidelity1020Land},
+                          {L"Fidelity1020Dwell", md::TimingProfile::Fidelity1020Dwell},
+                          {L"Fidelity1020Retrace", md::TimingProfile::Fidelity1020Retrace}}) {
+            WritePrivateProfileStringW(L"Timing", L"Profile", pair.first, cfgPath.c_str());
+            md::AppConfig loaded20 = md::loadConfig();
+            CHECK(loaded20.timing.profile == pair.second);
+            CHECK(loaded20.timing.interpolationMode == 6);
+        }
 
         if (hadBackup) {
             HANDLE h = CreateFileW(cfgPath.c_str(), GENERIC_WRITE, 0, nullptr,
@@ -1101,6 +1147,170 @@ void testAdaptiveVelocityAndTimingProfiles() {
     }
 }
 
+void testEndpointFidelityDiagnostics() {
+    const auto pRef = md::makeTimingPreset(md::TimingProfile::Reference1014);
+    const auto p19 = md::makeTimingPreset(md::TimingProfile::Fidelity1019);
+    const auto pLand = md::makeTimingPreset(md::TimingProfile::Fidelity1020Land);
+    const auto pDwell = md::makeTimingPreset(md::TimingProfile::Fidelity1020Dwell);
+    const auto pRetrace = md::makeTimingPreset(md::TimingProfile::Fidelity1020Retrace);
+    const auto p20 = md::makeTimingPreset(md::TimingProfile::Fidelity1020);
+
+    const int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    const int vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    const int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    const int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+
+    auto verifyStrokeEndpointsAndRetrace = [&](const md::DrawingPlan& plan, const md::TimingConfig& cfg, bool expectRetrace) {
+        const auto ins = md::collectDrawingInputsForTest(plan, cfg, POINT{0, 0}, false);
+        size_t sIdx = 0;
+        bool inStroke = false;
+        std::vector<POINT> pts;
+        size_t retracedStrokes = 0;
+
+        for (size_t i = 0; i < ins.size(); ++i) {
+            const INPUT& in = ins[i];
+            if (in.type == INPUT_MOUSE && (in.mi.dwFlags & MOUSEEVENTF_LEFTDOWN)) {
+                inStroke = true;
+                pts.clear();
+                for (size_t k = i; k > 0; --k) {
+                    if (ins[k - 1].type == INPUT_MOUSE && (ins[k - 1].mi.dwFlags & MOUSEEVENTF_MOVE)) {
+                        int px = vx + static_cast<int>(std::lround(ins[k - 1].mi.dx * (vw - 1) / 65535.0));
+                        int py = vy + static_cast<int>(std::lround(ins[k - 1].mi.dy * (vh - 1) / 65535.0));
+                        pts.push_back(POINT{px, py});
+                        break;
+                    }
+                }
+            } else if (in.type == INPUT_MOUSE && (in.mi.dwFlags & MOUSEEVENTF_MOVE) && inStroke) {
+                int px = vx + static_cast<int>(std::lround(in.mi.dx * (vw - 1) / 65535.0));
+                int py = vy + static_cast<int>(std::lround(in.mi.dy * (vh - 1) / 65535.0));
+                pts.push_back(POINT{px, py});
+            } else if (in.type == INPUT_MOUSE && (in.mi.dwFlags & MOUSEEVENTF_LEFTUP) && inStroke) {
+                inStroke = false;
+                const auto& stroke = plan.strokes[sIdx++];
+                const double x0 = stroke[stroke.size() - 2].x;
+                const double y0 = stroke[stroke.size() - 2].y;
+                const double x1 = stroke.back().x;
+                const double y1 = stroke.back().y;
+                const int expEndX = static_cast<int>(std::lround(x1));
+                const int expEndY = static_cast<int>(std::lround(y1));
+
+                // Intended endpoint MUST be reached while LEFTDOWN is held (search backward so
+                // closed-path overlaps reaching the end coordinate earlier don't mask the terminal arrival).
+                size_t endPosIdx = pts.size();
+                for (size_t pi = pts.size(); pi-- > 0;) {
+                    if (pts[pi].x == expEndX && pts[pi].y == expEndY) {
+                        endPosIdx = pi;
+                        break;
+                    }
+                }
+                CHECK(endPosIdx < pts.size());
+
+                if (endPosIdx + 1 < pts.size()) {
+                    ++retracedStrokes;
+                    // Verify zero overshoot and strict containment along the final stroke segment during retrace.
+                    const double segLen = std::hypot(x1 - x0, y1 - y0);
+                    const double ux = (x1 - x0) / segLen;
+                    const double uy = (y1 - y0) / segLen;
+                    double prevProj = 0.0;
+                    for (size_t pi = endPosIdx + 1; pi < pts.size(); ++pi) {
+                        const double dx = static_cast<double>(pts[pi].x) - x1;
+                        const double dy = static_cast<double>(pts[pi].y) - y1;
+                        const double projBack = -(dx * ux + dy * uy);
+                        const double perpDist = std::abs(dx * (-uy) + dy * ux);
+                        CHECK(projBack > prevProj - 0.1 && projBack <= segLen * 0.36 + 1.0);
+                        CHECK(perpDist <= 1.05);
+                        prevProj = projBack;
+                    }
+                }
+            }
+        }
+        CHECK(sIdx == plan.strokes.size());
+        if (!expectRetrace) {
+            CHECK(retracedStrokes == 0);
+        } else {
+            CHECK(retracedStrokes > 0);
+        }
+    };
+
+    // 1. Controlled diagnostic pattern suite (Section 3):
+    // Vertical T->B & B->T, Horizontal L->R & R->L, Diagonal both ways, Continuous L, Repeated ||||
+    // tested at short (12px), medium (24px), and long stem (54px, 68px) scales.
+    const md::ScreenRect diagRect{15, 847, 232, 1065};
+    for (double len : {12.0, 24.0, 54.0, 68.0}) {
+        md::DrawingPlan diagPlan;
+        diagPlan.targetRect = diagRect;
+        const double diagD = std::round(len * 0.7071);
+        diagPlan.strokes = {
+            {{40.0, 880.0}, {40.0, 880.0 + len}},                   // Vertical T->B
+            {{55.0, 880.0 + len}, {55.0, 880.0}},                   // Vertical B->T
+            {{70.0, 890.0}, {70.0 + len, 890.0}},                   // Horizontal L->R
+            {{70.0 + len, 905.0}, {70.0, 905.0}},                   // Horizontal R->L
+            {{70.0, 920.0}, {70.0 + diagD, 920.0 + diagD}},         // Diagonal TL->BR
+            {{70.0 + diagD, 985.0}, {70.0, 985.0 - diagD}},         // Diagonal BR->TL
+            {{160.0, 880.0}, {160.0, 880.0 + len}, {160.0 + std::min(40.0, len), 880.0 + len}}, // Continuous L
+            {{180.0, 880.0}, {180.0, 880.0 + len}},                 // Repeated independent 1
+            {{190.0, 880.0}, {190.0, 880.0 + len}},                 // Repeated independent 2
+        };
+        for (const auto& s : diagPlan.strokes) {
+            for (size_t vi = 1; vi < s.size(); ++vi) {
+                diagPlan.totalInkPx += std::hypot(s[vi].x - s[vi - 1].x, s[vi].y - s[vi - 1].y);
+            }
+        }
+
+        verifyStrokeEndpointsAndRetrace(diagPlan, p19, false);
+        verifyStrokeEndpointsAndRetrace(diagPlan, pLand, false);
+        verifyStrokeEndpointsAndRetrace(diagPlan, pDwell, false);
+        verifyStrokeEndpointsAndRetrace(diagPlan, pRetrace, len >= 18.0);
+        verifyStrokeEndpointsAndRetrace(diagPlan, p20, len >= 18.0);
+
+        const auto estShortCheck = md::estimateExecution(diagPlan, p20);
+        if (len <= 12.0) {
+            CHECK(estShortCheck.cruiseInkPx == 0.0); // never force 12px short strokes into high-speed cruise
+        } else if (len >= 54.0) {
+            CHECK(estShortCheck.expectedStraightPxPerSec >= 810.0 && estShortCheck.expectedStraightPxPerSec <= 900.0);
+        }
+    }
+
+    // Verify selective retrace in Fidelity1020 leaves continuous strokes ('C', 'D', 'G', 'O', 'B') untraced
+    // while cleanly protecting independent stems ('I', 'H', 'K', 'T').
+    verifyStrokeEndpointsAndRetrace(md::planDrawing(L"CDGOBL", diagRect, p20.glyphSet), p20, false);
+    verifyStrokeEndpointsAndRetrace(md::planDrawing(L"IHKT", diagRect, p20.glyphSet), p20, true);
+
+    // 2. Full 14-phrase 1.0.20 Regression Matrix vs Fidelity1019 (217x218 px, 1080p).
+    const wchar_t* reg14[] = {
+        L"IIII", L"HHHH", L"KKKK", L"TTTT", L"LLLL", L"CCCC", L"OOOO",
+        L"AAAA", L"BBBB", L"BUY BKB", L"I HAVE A BIG DICK", L"DO U GET IT?",
+        L"UNDERSTAND", L"STOP FEEDING MID"
+    };
+    std::printf("\n=== 1.0.20 Endpoint Fidelity Matrix vs Fidelity1019 (217x218 px, 1080p) ===\n");
+    std::printf("Input              | Ref1014 | Fid1019      | LandOnly(+%%)  | Dwell42(+%%)   | Retrace4(+%%)  | Fid1020 (+%%, M+D+T, Str px/s)\n");
+    for (const wchar_t* s : reg14) {
+        md::DrawingPlan plan19 = md::planDrawing(s, diagRect, p19.glyphSet);
+        auto eRef = md::estimateExecution(md::planDrawing(s, diagRect, pRef.glyphSet), pRef);
+        auto e19 = md::estimateExecution(plan19, p19);
+        auto eLand = md::estimateExecution(plan19, pLand);
+        auto eDwell = md::estimateExecution(plan19, pDwell);
+        auto eRetr = md::estimateExecution(plan19, pRetrace);
+        auto e20 = md::estimateExecution(plan19, p20);
+
+        CHECK(e20.durationMs < eRef.durationMs);
+        CHECK(e20.expectedStraightPxPerSec >= 800.0);
+        CHECK(eLand.expectedStraightPxPerSec >= 800.0);
+
+        auto pctOf19 = [&](double ms) { return (ms - e19.durationMs) * 100.0 / e19.durationMs; };
+        std::printf("%-18ls | %5.2fs | %5.2fs(%3zu) | %4.2fs(+%4.1f%%) | %4.2fs(+%4.1f%%) | %4.2fs(+%4.1f%%) | %4.2fs (+%4.1f%%, %4.2f+%4.2f+%4.2f, %3.0f)\n",
+                    s,
+                    eRef.durationMs / 1000.0,
+                    e19.durationMs / 1000.0, e19.inputEvents,
+                    eLand.durationMs / 1000.0, pctOf19(eLand.durationMs),
+                    eDwell.durationMs / 1000.0, pctOf19(eDwell.durationMs),
+                    eRetr.durationMs / 1000.0, pctOf19(eRetr.durationMs),
+                    e20.durationMs / 1000.0, pctOf19(e20.durationMs),
+                    e20.moveDurationMs / 1000.0, e20.dwellDurationMs / 1000.0, e20.transitionDurationMs / 1000.0,
+                    e20.expectedStraightPxPerSec);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1116,6 +1326,7 @@ int main() {
     testSimulatedCanvasExecution();
     testRemoteAndInjectedInputHandling();
     testAdaptiveVelocityAndTimingProfiles();
+    testEndpointFidelityDiagnostics();
 
     Gdiplus::GdiplusShutdown(token);
 

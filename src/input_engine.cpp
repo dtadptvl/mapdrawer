@@ -399,8 +399,9 @@ void classifyEnvelopeBoundary(bool isStrokeEndpoint,
     outStepMs = std::max(1, timing.moveStepMs);
 }
 
-// 1.0.18/1.0.19 continuous velocity envelope: brief vertex takeoff, ~830 px/s interior cruise,
-// proportional approach deceleration shoulder, and optional short-segment full precision (mode 5).
+// 1.0.18/1.0.19/1.0.20 continuous velocity envelope: brief vertex takeoff, ~830 px/s interior cruise,
+// proportional corner/end deceleration shoulders, optional short-segment full precision (mode 5/6),
+// and dedicated terminal endpoint landing zone + overshoot fix (mode 6).
 template <typename OnMove, typename OnWait>
 bool emitVelocityEnvelopeSegment(const Stroke& stroke,
                                  size_t vi,
@@ -411,10 +412,12 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
                                  double segLen,
                                  const TimingConfig& timing,
                                  bool fullPrecisionShortSegments,
+                                 bool endpointHardened,
                                  int& lastSentX,
                                  int& lastSentY,
                                  OnMove& onMove,
                                  OnWait& onWait) {
+    const bool isTerminalEndpoint = (vi + 1 >= stroke.size());
     double entryCorePx = 0.0, entryShoulderPx = 0.0, entryStepPx = 2.5;
     int entryStepMs = 10;
     double exitCorePx = 0.0, exitShoulderPx = 0.0, exitStepPx = 2.5;
@@ -424,13 +427,19 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
         vi == 1, (vi == 1) ? 1.0 : vertexTurnCosine(stroke, vi - 1), false,
         timing, entryCorePx, entryShoulderPx, entryStepPx, entryStepMs);
     classifyEnvelopeBoundary(
-        vi + 1 >= stroke.size(), (vi + 1 >= stroke.size()) ? 1.0 : vertexTurnCosine(stroke, vi), true,
+        isTerminalEndpoint, isTerminalEndpoint ? 1.0 : vertexTurnCosine(stroke, vi), true,
         timing, exitCorePx, exitShoulderPx, exitStepPx, exitStepMs);
 
     const double cruisePx = std::max(1.0, timing.cruiseStepPx);
     const int cruiseMs = std::max(1, timing.moveStepMs);
-    const double approachPx = std::max(1.0, timing.approachStepPx);
-    const int approachMs = std::max(1, timing.approachStepMs);
+    const double baseApproachPx = std::max(1.0, timing.approachStepPx);
+    const int baseApproachMs = std::max(1, timing.approachStepMs);
+
+    if (endpointHardened && isTerminalEndpoint && timing.endLandingZonePx > 8.0) {
+        // Adapt extended endpoint landing zone strictly on stroke endpoints without shrinking entry or forcing cruise on short segments.
+        exitShoulderPx = std::min(timing.endLandingZonePx, std::max(8.0, segLen * 0.38));
+        exitCorePx = std::min(timing.endCoreZonePx, exitShoulderPx * 0.55);
+    }
 
     const double totalBoundary = entryShoulderPx + exitShoulderPx;
     const bool isShortPrecisionSegment =
@@ -451,6 +460,14 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
         exitShoulderPx *= scale;
     }
 
+    const double approachPx = (endpointHardened && isTerminalEndpoint && !isShortPrecisionSegment &&
+                               timing.endApproachStepPx > 0.0)
+                                  ? std::max(1.0, timing.endApproachStepPx)
+                                  : baseApproachPx;
+    const int approachMs = (endpointHardened && isTerminalEndpoint && !isShortPrecisionSegment &&
+                            timing.endApproachStepMs > 0)
+                               ? std::max(1, timing.endApproachStepMs)
+                               : baseApproachMs;
     const double shoulderEntryStart = std::max(0.0, segLen - exitShoulderPx);
 
     double d = 0.0;
@@ -474,7 +491,7 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
                     stepPx = exitStepPx;
                     stepMs = exitStepMs;
                 }
-            } else if (approachPx < stepPx) {
+            } else if (approachPx < stepPx || (std::abs(approachPx - stepPx) < 1e-6 && approachMs > stepMs)) {
                 stepPx = approachPx;
                 stepMs = approachMs;
             }
@@ -483,9 +500,14 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
                    d < shoulderEntryStart &&
                    d + stepPx > shoulderEntryStart) {
             const double clampStep = shoulderEntryStart - d;
-            if (clampStep >= 1.5) {
+            if (clampStep >= (endpointHardened ? 2.0 : 1.5)) {
                 stepPx = clampStep;
                 stepMs = std::max(3, static_cast<int>(std::lround(static_cast<double>(cruiseMs) * (stepPx / cruisePx))));
+            } else if (endpointHardened) {
+                // Avoid blasting a full 850 px/s cruise hop deep into the exit landing zone when < 2 px from shoulderEntryStart.
+                isCruiseStep = false;
+                stepPx = approachPx;
+                stepMs = approachMs;
             }
         }
 
@@ -527,6 +549,42 @@ int computeStepsForSegment(double segLen, const TimingConfig& timing) {
         return 1;
     }
     return std::max(2, static_cast<int>(std::ceil(segLen / stepLimit)));
+}
+
+// Retraces strictly backward along existing final stroke geometry while LEFTDOWN remains held
+// so additional movement deltas register at/near the endpoint without creating visible off-stroke lines.
+template <typename OnMove, typename OnWait>
+bool emitEndpointRetrace(double x0,
+                         double y0,
+                         double x1,
+                         double y1,
+                         double segLen,
+                         const TimingConfig& timing,
+                         int& lastSentX,
+                         int& lastSentY,
+                         OnMove& onMove,
+                         OnWait& onWait) {
+    if (!onWait(timing.endRetracePreDwellMs, WaitPhase::Dwell, 0.0)) return false;
+
+    const double maxSafeRetrace = std::min(timing.endRetracePx, segLen * 0.35);
+    const double stepPx = std::max(1.0, timing.endRetraceStepPx);
+    const double ux = (x1 - x0) / segLen;
+    const double uy = (y1 - y0) / segLen;
+    double b = 0.0;
+    while (b < maxSafeRetrace - 1e-6) {
+        b = std::min(maxSafeRetrace, b + stepPx);
+        const int rx = static_cast<int>(std::lround(x1 - ux * b));
+        const int ry = static_cast<int>(std::lround(y1 - uy * b));
+        if (rx != lastSentX || ry != lastSentY) {
+            if (!onMove(rx, ry)) return false;
+            lastSentX = rx;
+            lastSentY = ry;
+            if (b < maxSafeRetrace - 1e-6) {
+                if (!onWait(timing.endRetraceStepMs, WaitPhase::Move, 0.0)) return false;
+            }
+        }
+    }
+    return onWait(timing.endRetracePostDwellMs, WaitPhase::Dwell, 0.0);
 }
 
 int classifyVertexDwellMs(const Stroke& stroke, size_t vi,
@@ -614,10 +672,11 @@ bool runSchedule(const DrawingPlan& plan,
                 continue;
             }
 
-            if (timing.interpolationMode == 4 || timing.interpolationMode == 5) {
-                const bool fullPrecisionShort = (timing.interpolationMode == 5);
+            if (timing.interpolationMode == 4 || timing.interpolationMode == 5 || timing.interpolationMode == 6) {
+                const bool fullPrecisionShort = (timing.interpolationMode >= 5);
+                const bool endpointHardened = (timing.interpolationMode == 6);
                 if (!emitVelocityEnvelopeSegment(stroke, vi, x0, y0, x1, y1, segLen,
-                                                 timing, fullPrecisionShort,
+                                                 timing, fullPrecisionShort, endpointHardened,
                                                  lastSentX, lastSentY, onMove, onWait)) {
                     return false;
                 }
@@ -645,8 +704,18 @@ bool runSchedule(const DrawingPlan& plan,
                 }
             }
 
-            const int dwellMs = classifyVertexDwellMs(stroke, vi, x0, y0, x1, y1, timing);
-            if (!onWait(dwellMs, WaitPhase::Dwell, 0.0)) return false;
+            if (vi + 1 >= stroke.size() &&
+                timing.interpolationMode == 6 &&
+                timing.endRetracePx > 0.0 &&
+                segLen >= timing.endRetraceMinSegPx &&
+                (!timing.endRetraceIndependentOnly || stroke.size() == 2)) {
+                if (!emitEndpointRetrace(x0, y0, x1, y1, segLen, timing, lastSentX, lastSentY, onMove, onWait)) {
+                    return false;
+                }
+            } else {
+                const int dwellMs = classifyVertexDwellMs(stroke, vi, x0, y0, x1, y1, timing);
+                if (!onWait(dwellMs, WaitPhase::Dwell, 0.0)) return false;
+            }
         }
 
         if (!onMouse(MOUSEEVENTF_LEFTUP)) return false;
@@ -889,7 +958,8 @@ ExecutionEstimate estimateExecution(const DrawingPlan& plan, const TimingConfig&
     const double stepPxNom = (timing.executionMode != ExecutionMode::Legacy109Gtc &&
                               (timing.interpolationMode == 3 ||
                                timing.interpolationMode == 4 ||
-                               timing.interpolationMode == 5))
+                               timing.interpolationMode == 5 ||
+                               timing.interpolationMode == 6))
                                  ? timing.cruiseStepPx
                                  : timing.moveStepPx;
     if (timing.moveStepMs > 0) {
