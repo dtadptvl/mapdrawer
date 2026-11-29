@@ -2,6 +2,19 @@
 
 All notable releases and engineering iterations for **MapDrawer** use semantic versioning (`1.0.x`).
 
+## 1.0.25 — Stabilization & Speed Optimization (`SamplingFastSafeTrans` Promoted to `Balanced` Default)
+- **Live Dota 2 `1.0.24` A/B Acceptance — Promoted `Profile D` to `Balanced`**:
+  - Live Dota 2 testing confirmed all four `1.0.24` profiles (`A`, `B: 1100`, `C: 1300`, `D: Fast + Robust Transitions`) rendered cleanly, and **Profile D** (`SamplingFastSafeTrans`: `Mode 10`, `9.5 px / 6 ms`, `MinPrecisionSegPx=18`, `EndLandingZonePx=7`, `EndCoreZonePx=2.8`, `VertexPreSplitMs=10`, `CornerBudgetMs=51`, `BevelBudgetMs=38`, `EndBudgetMs=56`, selective seam optimization) eliminated the `1.0.23` unintended diagonal connectors while matching `SamplingRobust` quality at `5.88s` on `I HAVE A BIG DICK`.
+  - Promoted `SamplingFastSafeTrans` to **`Balanced`** and default for fresh installations (`timingVersion == 0`), matching the exact `1.0.24 Profile D` scheduled event stream byte-for-byte.
+  - Preserved validated transition timing across `Balanced`, `Fast 1800`, and `Fast 2000` (`InitialSettleMs=52`, `PrePressSettleMs=22`, `CtrlSettleMs=15`, `PostPressSettleMs=24`, `ReleaseGapMs=12`, `PostReleaseSettleMs=36`, `FinalSettleMs=14`, `HoldCtrlThroughout=false`), plus `Version=21..24` INI compatibility (`Profile=Fidelity1020` / legacy `Profile=Balanced` retained as `Fidelity1020` legacy fallback).
+- **Two Controlled Cruise-Only Experimental Profiles + Simplified Menu**:
+  - **`Experimental 1.0.25: Fast 1800`** (`SamplingFast1800`, `CruiseStepPx=10.8 / 6 ms`) and **`Experimental 1.0.25: Fast 2000`** (`SamplingFast2000`, `CruiseStepPx=12.0 / 6 ms`) derive directly from `Balanced` (`Mode 10`), changing only cruise step size while keeping transitions (`2.08s` on `I HAVE A BIG DICK`), corner/endpoint protection, retrace, and seam optimization identical.
+  - Primary tray menu simplified cleanly to **`Balanced`**, **`High Quality`**, **`Experimental 1.0.25: Fast 1800`**, **`Experimental 1.0.25: Fast 2000`**, and **`Advanced / Diagnostics`** (which preserves `1.0.20 Balanced` legacy fallback, `1.0.24 A/B` controls, `1.0.22 Stroke-Relative`, `1.0.21`, `1.0.23 Control` clearly marked as having a known live regression, and `1.0.9–1.0.20` historical profiles).
+- **Audit, Diminishing Returns & Verification (`14` Phrases + Cross-Resolution)**:
+  - **Envelope Audit (`768p`, `1080p`, `1440p`)**: Because `shortCeilingPx` in `emitVelocityEnvelopeSegment()` computes `totalBoundary + max(cruisePx, 3.0)`, raising `CruiseStepPx` to `12.0` flips `1` segment in `FEEDER` at `1080p` (`2.2 + 4.5 + 12.0 = 18.7 > 18.0`, short count `5 -> 6`), while all other 13 phrases across `768p`, `1080p`, and `1440p` retain identical short-segment classification.
+  - **Diminishing-Returns Limit Documented**: On `I HAVE A BIG DICK` (`5.88s`), validated transitions (`2.08s`) and dwells + boundary deceleration (`~3.07s`) consume `87.5%` of total time, leaving only `~0.73s` (`12.5%`) in straight cruise. Consequently, `Fast 1800` reduces total time only to **`5.81s`** (`-70 ms`, `1,767 px/s` effective cruise) and `Fast 2000` to **`5.75s`** (`-130 ms`, `1,939 px/s`), rather than forcing `~5.0s` by weakening transitions.
+  - Full-stream synthetic delayed-state checks confirm **`0` unintended connectors**, `0.7 px` max off-path (`1.5 px` polled), `0` missing starts/endpoints across `Balanced`, `Fast 1800`, and `Fast 2000` (`6/6` CTest suites passing; live Dota 2 validation of `Fast 1800/2000` awaits in-game user testing).
+
 ## 1.0.24 — Live Regression Diagnosis & Controlled A/B Recovery Profiles (`Balanced` Default Preserved)
 - **Live `1.0.23 SamplingFast` Regression Root-Cause Analysis**:
   - Live Dota 2 testing of `1.0.23 SamplingFast` revealed severe unintended diagonal connectors across strokes/lines, distorted `H`, `A`, `B`, `G`, `K` glyphs, and missing corners despite passing offline tests.
