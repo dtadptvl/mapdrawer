@@ -357,6 +357,34 @@ bool emitAdaptiveSegment(const Stroke& stroke,
     return true;
 }
 
+double pointToSegmentDistSq(Vec2 p, Vec2 a, Vec2 b) {
+    const double dx = b.x - a.x;
+    const double dy = b.y - a.y;
+    const double l2 = dx * dx + dy * dy;
+    if (l2 <= 1e-12) {
+        const double ex = p.x - a.x;
+        const double ey = p.y - a.y;
+        return ex * ex + ey * ey;
+    }
+    const double u = std::clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / l2, 0.0, 1.0);
+    const double px = a.x + dx * u - p.x;
+    const double py = a.y + dy * u - p.y;
+    return px * px + py * py;
+}
+
+bool isSeamOverlapEndpoint(const Stroke& stroke, size_t vi, double segLen) {
+    if (stroke.size() < 4 || vi + 1 < stroke.size() || segLen > 16.0) {
+        return false;
+    }
+    const Vec2& endPt = stroke[vi];
+    for (size_t j = 0; j + 2 < vi; ++j) {
+        if (pointToSegmentDistSq(endPt, stroke[j], stroke[j + 1]) <= 1.44) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void classifyEnvelopeBoundary(bool isStrokeEndpoint,
                               double turnCos,
                               bool isExitSide,
@@ -365,6 +393,49 @@ void classifyEnvelopeBoundary(bool isStrokeEndpoint,
                               double& outShoulderZonePx,
                               double& outStepPx,
                               int& outStepMs) {
+    if (timing.interpolationMode == 10) {
+        if (isStrokeEndpoint && !isExitSide) {
+            outCoreZonePx = 2.2;
+            outShoulderZonePx = 2.2;
+            outStepPx = std::max(1.0, (timing.startTakeoffStepPx > 0.0) ? timing.startTakeoffStepPx : timing.endpointStepPx);
+            outStepMs = std::max(1, (timing.startTakeoffStepMs > 0) ? timing.startTakeoffStepMs : timing.endpointStepMs);
+            return;
+        }
+        if (isStrokeEndpoint) {
+            outCoreZonePx = 2.6;
+            outShoulderZonePx = 5.5;
+            outStepPx = std::max(1.0, timing.endpointStepPx);
+            outStepMs = std::max(1, timing.endpointStepMs);
+            return;
+        }
+        if (turnCos < -0.75) {
+            outCoreZonePx = isExitSide ? 2.6 : 1.8;
+            outShoulderZonePx = isExitSide ? 4.0 : 1.8;
+            outStepPx = std::max(1.0, timing.cornerStepPx);
+            outStepMs = std::max(1, timing.cornerStepMs);
+            return;
+        }
+        if (turnCos < timing.cornerCosThreshold) {
+            outCoreZonePx = isExitSide ? 2.6 : 1.6;
+            outShoulderZonePx = isExitSide ? 3.5 : 1.6;
+            outStepPx = std::max(1.0, timing.cornerStepPx);
+            outStepMs = std::max(1, timing.cornerStepMs);
+            return;
+        }
+        if (turnCos < 0.90) {
+            outCoreZonePx = isExitSide ? 1.8 : 1.2;
+            outShoulderZonePx = isExitSide ? 2.2 : 1.2;
+            outStepPx = std::max(1.0, timing.nearCornerStepPx);
+            outStepMs = std::max(1, timing.bevelStepMs);
+            return;
+        }
+        outCoreZonePx = 0.0;
+        outShoulderZonePx = 0.0;
+        outStepPx = std::max(1.0, timing.cruiseStepPx);
+        outStepMs = std::max(1, timing.moveStepMs);
+        return;
+    }
+
     if (isStrokeEndpoint) {
         outCoreZonePx = isExitSide ? 4.0 : 3.0;
         outShoulderZonePx = isExitSide ? 8.0 : 3.0;
@@ -426,7 +497,8 @@ int computePreArrivalSplitMs(const TimingConfig& timing,
     if (isTerminalEndpoint) {
         return base + 2;
     }
-    return (exitTurnCos < timing.cornerCosThreshold) ? base : std::max(0, base - 5);
+    const int bevelTrim = (timing.interpolationMode == 10) ? 4 : 5;
+    return (exitTurnCos < timing.cornerCosThreshold) ? base : std::max(0, base - bevelTrim);
 }
 
 // 1.0.18..1.0.22 continuous velocity envelope: brief vertex takeoff, ~830-855 px/s interior cruise,
@@ -453,6 +525,8 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
     outApproachNearMs = 0.0;
     const bool isTerminalEndpoint = (vi + 1 >= stroke.size());
     const bool isSamplingAware = (timing.interpolationMode >= 8);
+    const bool isFastSampling = (timing.interpolationMode == 10);
+    const bool isSeam = timing.selectiveSeamRetrace && isTerminalEndpoint && isSeamOverlapEndpoint(stroke, vi, segLen);
     const double exitTurnCos = isTerminalEndpoint ? 1.0 : vertexTurnCosine(stroke, vi);
 
     double entryCorePx = 0.0, entryShoulderPx = 0.0, entryStepPx = 2.5;
@@ -463,7 +537,7 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
     classifyEnvelopeBoundary(
         vi == 1, (vi == 1) ? 1.0 : vertexTurnCosine(stroke, vi - 1), false,
         timing, entryCorePx, entryShoulderPx, entryStepPx, entryStepMs);
-    if (isSamplingAware && vi == 1) {
+    if ((timing.interpolationMode == 8 || timing.interpolationMode == 9) && vi == 1) {
         entryCorePx = 3.5;
         entryShoulderPx = 4.0;
     }
@@ -476,14 +550,17 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
     const double baseApproachPx = std::max(1.0, timing.approachStepPx);
     const int baseApproachMs = std::max(1, timing.approachStepMs);
 
-    if (endpointHardened && isTerminalEndpoint && timing.endLandingZonePx > 8.0) {
+    if (endpointHardened && isTerminalEndpoint && !isSeam &&
+        timing.endLandingZonePx > (isFastSampling ? exitShoulderPx : 8.0)) {
         // Adapt extended endpoint landing zone strictly on stroke endpoints without shrinking entry or forcing cruise on short segments.
-        exitShoulderPx = std::min(timing.endLandingZonePx, std::max(8.0, segLen * 0.38));
+        const double floorPx = isFastSampling ? 4.5 : 8.0;
+        const double frac = isFastSampling ? 0.20 : 0.38;
+        exitShoulderPx = std::min(timing.endLandingZonePx, std::max(floorPx, segLen * frac));
         exitCorePx = std::min(timing.endCoreZonePx, exitShoulderPx * 0.55);
     }
 
     const double totalBoundary = entryShoulderPx + exitShoulderPx;
-    const double shortCeilingPx = std::max(totalBoundary + std::max(cruisePx, 6.0),
+    const double shortCeilingPx = std::max(totalBoundary + std::max(cruisePx, isFastSampling ? 3.0 : 6.0),
                                            endpointHardened ? timing.minPrecisionSegPx : 0.0);
     const bool isShortPrecisionSegment =
         fullPrecisionShortSegments &&
@@ -496,16 +573,19 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
             exitCorePx *= scale;
             exitShoulderPx *= scale;
         }
-    } else if (totalBoundary > segLen * 0.65 && totalBoundary > 1e-6) {
-        const double scale = (segLen * 0.65) / totalBoundary;
-        entryShoulderPx *= scale;
-        exitCorePx *= scale;
-        exitShoulderPx *= scale;
+    } else {
+        const double nonShortFrac = isFastSampling ? 0.55 : 0.65;
+        if (totalBoundary > segLen * nonShortFrac && totalBoundary > 1e-6) {
+            const double scale = (segLen * nonShortFrac) / totalBoundary;
+            entryShoulderPx *= scale;
+            exitCorePx *= scale;
+            exitShoulderPx *= scale;
+        }
     }
 
     double approachPx = baseApproachPx;
     int approachMs = baseApproachMs;
-    if (endpointHardened && isTerminalEndpoint && !isShortPrecisionSegment && timing.endApproachStepPx > 0.0) {
+    if (endpointHardened && isTerminalEndpoint && !isSeam && !isShortPrecisionSegment && timing.endApproachStepPx > 0.0) {
         approachPx = std::max(1.0, timing.endApproachStepPx);
         approachMs = std::max(1, timing.endApproachStepMs);
     } else if (endpointHardened && isShortPrecisionSegment && timing.shortApproachStepPx > 0.0) {
@@ -547,9 +627,10 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
             const double clampStep = shoulderEntryStart - d;
             if (clampStep >= (endpointHardened ? 2.0 : 1.5)) {
                 stepPx = clampStep;
-                stepMs = std::max(3, static_cast<int>(std::lround(static_cast<double>(cruiseMs) * (stepPx / cruisePx))));
+                stepMs = std::max(isFastSampling ? 2 : 3,
+                                  static_cast<int>(std::lround(static_cast<double>(cruiseMs) * (stepPx / cruisePx))));
             } else if (endpointHardened) {
-                // Avoid blasting a full 850 px/s cruise hop deep into the exit landing zone when < 2 px from shoulderEntryStart.
+                // Avoid blasting a full high-speed cruise hop deep into the exit landing zone when < 2 px from shoulderEntryStart.
                 isCruiseStep = false;
                 stepPx = approachPx;
                 stepMs = approachMs;
@@ -565,7 +646,18 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
             }
         }
 
-        if (isSamplingAware && nextD >= segLen - 1e-6 && rem >= 0.8 && (isTerminalEndpoint || exitTurnCos < 0.90)) {
+        if (isFastSampling && (isTerminalEndpoint || exitTurnCos < 0.90) && !isSeam &&
+            nextD >= segLen - 1e-6 && rem > 2.3) {
+            // Anchor final approach step 1.6 px before non-seam corners and endpoints so pre-arrival split lands cleanly inside core precision.
+            nextD = segLen - 1.6;
+            isCruiseStep = false;
+            stepMs = std::min(stepMs, std::max(1, timing.cornerStepMs));
+        }
+
+        if (isFastSampling && nearVertexEnterMs < 0.0 && (segLen - d) <= 2.2) {
+            nearVertexEnterMs = onNowMs();
+        }
+        if (isSamplingAware && !isSeam && nextD >= segLen - 1e-6 && rem >= 0.8 && (isTerminalEndpoint || exitTurnCos < 0.90)) {
             const int preMs = computePreArrivalSplitMs(timing, isTerminalEndpoint, exitTurnCos, onNowMs(), strokeDownMs);
             if (preMs > 0) {
                 if (!onWait(preMs, WaitPhase::Dwell, 0.0)) return false;
@@ -573,7 +665,7 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
         }
 
         d = nextD;
-        if (isSamplingAware && nearVertexEnterMs < 0.0 && (segLen - d) <= 2.3) {
+        if (isSamplingAware && nearVertexEnterMs < 0.0 && (segLen - d) <= (isFastSampling ? 2.2 : 2.3)) {
             nearVertexEnterMs = onNowMs();
         }
 
@@ -695,27 +787,34 @@ bool finishSamplingAwareBoundary(const Stroke& stroke,
     const bool isTerm = (vi + 1 >= stroke.size());
     const double exitCos = isTerm ? 1.0 : vertexTurnCosine(stroke, vi);
     const int nearInt = static_cast<int>(std::floor(std::max(0.0, approachNearMs)));
-    const bool allowRetrace = (timing.endRetracePx > 0.0) &&
+    const bool isFast = (timing.interpolationMode == 10);
+    const bool isSeam = timing.selectiveSeamRetrace && isTerm && isSeamOverlapEndpoint(stroke, vi, segLen);
+    const bool allowRetrace = !isSeam &&
+                              (timing.endRetracePx > 0.0) &&
                               (segLen >= timing.endRetraceMinSegPx) &&
                               (!timing.endRetraceIndependentOnly || stroke.size() == 2);
 
-    if (timing.interpolationMode == 8) {
+    if (timing.interpolationMode == 8 || isFast) {
         if (isTerm) {
+            if (isSeam) {
+                return onWait(std::max(8, timing.seamEndDwellMs), WaitPhase::Dwell, 0.0);
+            }
             const int remBudget = std::max(16, timing.endBudgetMs - nearInt);
             if (allowRetrace) {
-                const int preD = std::clamp(remBudget - 12, 18, 30);
+                const int preD = std::clamp(remBudget - (isFast ? 11 : 12), 18, 30);
                 const int postD = std::max(11, timing.endBudgetMs - nearInt - preD);
                 return emitEndpointRetrace(x0, y0, x1, y1, segLen, timing, preD, postD, lastSentX, lastSentY, onMove, onWait);
             }
             return onWait(std::max(28, remBudget), WaitPhase::Dwell, 0.0);
         }
         if (exitCos >= 0.90) {
-            return onWait(std::min(4, timing.bevelPauseMs), WaitPhase::Dwell, 0.0);
+            return onWait(std::min(isFast ? 3 : 4, timing.bevelPauseMs), WaitPhase::Dwell, 0.0);
         }
         const int targetTotal = (exitCos < -0.75)
                                     ? (timing.cornerBudgetMs + 4)
                                     : (exitCos < timing.cornerCosThreshold ? timing.cornerBudgetMs : timing.bevelBudgetMs);
-        const int dwell = std::clamp(targetTotal - nearInt - 5, 13, 40);
+        const int minDw = isFast ? ((exitCos < timing.cornerCosThreshold) ? 16 : 9) : 13;
+        const int dwell = std::clamp(targetTotal - nearInt - (isFast ? 4 : 5), minDw, 40);
         return onWait(dwell, WaitPhase::Dwell, 0.0);
     }
 
@@ -803,7 +902,7 @@ bool runSchedule(const DrawingPlan& plan,
             }
 
             double approachNearMs = 0.0;
-            if (timing.interpolationMode >= 4 && timing.interpolationMode <= 9) {
+            if (timing.interpolationMode >= 4 && timing.interpolationMode <= 10) {
                 const bool fullPrecisionShort = (timing.interpolationMode >= 5);
                 const bool endpointHardened = (timing.interpolationMode >= 6);
                 if (!emitVelocityEnvelopeSegment(stroke, vi, x0, y0, x1, y1, segLen,
@@ -1105,7 +1204,7 @@ ExecutionEstimate estimateExecution(const DrawingPlan& plan, const TimingConfig&
         });
 
     const double stepPxNom = (timing.executionMode != ExecutionMode::Legacy109Gtc &&
-                              (timing.interpolationMode >= 3 && timing.interpolationMode <= 9))
+                              (timing.interpolationMode >= 3 && timing.interpolationMode <= 10))
                                  ? timing.cruiseStepPx
                                  : timing.moveStepPx;
     if (timing.moveStepMs > 0) {

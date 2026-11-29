@@ -77,16 +77,17 @@ enum class TimingProfile {
     Fidelity1021 = 13,       // Experimental 1.0.21: Mode 7 localized bevel/corner/spur/crossbar polish + trimmed endpoint dwells
     SamplingRobust = 14,     // Experimental 1.0.22: Mode 8 phase-independent corner/bevel/endpoint sampling protection (~850 px/s)
     SamplingStrokeRel = 15,  // Experimental 1.0.22: Mode 9 QPC stroke-relative timing (~49.5ms origin at LMB down)
-    Custom = 16
+    SamplingFast = 16,       // Experimental 1.0.23: Mode 10 Sampling-Aware Fast (~1550 px/s cruise + selective/compact protection)
+    Custom = 17
 };
 
 struct TimingConfig {
-    int version = 22;
+    int version = 23;
     ExecutionMode executionMode = ExecutionMode::ScheduleQpc;
     TimingProfile profile = TimingProfile::Reference1014;
     TimingProfile appliedProfile = TimingProfile::Reference1014;
     GlyphSet glyphSet = GlyphSet::Reference1014;
-    int interpolationMode = 2; // 0..7 preserved; 8 = SamplingRobust, 9 = SamplingStrokeRel
+    int interpolationMode = 2; // 0..7 preserved; 8 = SamplingRobust, 9 = SamplingStrokeRel, 10 = SamplingFast
     bool holdCtrlThroughout = false;
     int initialSettleMs = 70;
     int ctrlSettleMs = 35;
@@ -125,7 +126,11 @@ struct TimingConfig {
     int endRetracePostDwellMs = 12;    // stationary hold after retrace before LEFTUP
     double endRetraceMinSegPx = 18.0;  // minimum terminal segment length eligible for retrace
     bool endRetraceIndependentOnly = false; // restrict retrace to 2-vertex straight strokes
-    int vertexPreSplitMs = 0;          // pre-arrival pause (ms) just before final <=2.3px landing step (mode 8/9)
+    bool selectiveSeamRetrace = false; // skip heavy retrace/preSplit on closed seam-overlap stubs (mode 10)
+    int seamEndDwellMs = 20;           // compact closure hold on seam-overlap stubs when selectiveSeamRetrace is true
+    double startTakeoffStepPx = 0.0;   // optional stroke-start core step ceiling (0 = use endpointStepPx)
+    int startTakeoffStepMs = 0;        // optional stroke-start core step wait (0 = use endpointStepMs)
+    int vertexPreSplitMs = 0;          // pre-arrival pause (ms) just before final <=2.3px landing step (mode 8-10)
     int cornerBudgetMs = 45;           // target near-vertex residence budget for sharp corners (mode 8; +4 reversal)
     int bevelBudgetMs = 29;            // target near-vertex residence budget for polygon bevels (mode 8)
     int endBudgetMs = 50;              // target terminal endpoint residence budget (mode 8)

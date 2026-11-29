@@ -64,7 +64,7 @@ TimingConfig readNumericTimingFields(const std::wstring& path, TimingConfig base
                                                static_cast<int>(base.executionMode), path), 0, 1) == 1)
                              ? ExecutionMode::Legacy109Gtc
                              : ExecutionMode::ScheduleQpc;
-    base.interpolationMode = std::clamp(getIniInt(L"Timing", L"InterpolationMode", base.interpolationMode, path), 0, 9);
+    base.interpolationMode = std::clamp(getIniInt(L"Timing", L"InterpolationMode", base.interpolationMode, path), 0, 10);
     base.glyphSet = (std::clamp(getIniInt(L"Timing", L"GlyphSet", static_cast<int>(base.glyphSet), path), 0, 1) == 1)
                         ? GlyphSet::Targeted1019
                         : GlyphSet::Reference1014;
@@ -106,6 +106,10 @@ TimingConfig readNumericTimingFields(const std::wstring& path, TimingConfig base
     base.endRetracePostDwellMs = std::clamp(getIniInt(L"Timing", L"EndRetracePostDwellMs", base.endRetracePostDwellMs, path), 0, 100);
     base.endRetraceMinSegPx = std::clamp(getIniDouble(L"Timing", L"EndRetraceMinSegPx", base.endRetraceMinSegPx, path), 4.0, 60.0);
     base.endRetraceIndependentOnly = (getIniInt(L"Timing", L"EndRetraceIndependentOnly", base.endRetraceIndependentOnly ? 1 : 0, path) != 0);
+    base.selectiveSeamRetrace = (getIniInt(L"Timing", L"SelectiveSeamRetrace", base.selectiveSeamRetrace ? 1 : 0, path) != 0);
+    base.seamEndDwellMs = std::clamp(getIniInt(L"Timing", L"SeamEndDwellMs", base.seamEndDwellMs, path), 5, 60);
+    base.startTakeoffStepPx = std::clamp(getIniDouble(L"Timing", L"StartTakeoffStepPx", base.startTakeoffStepPx, path), 0.0, 20.0);
+    base.startTakeoffStepMs = std::clamp(getIniInt(L"Timing", L"StartTakeoffStepMs", base.startTakeoffStepMs, path), 0, 50);
     base.vertexPreSplitMs = std::clamp(getIniInt(L"Timing", L"VertexPreSplitMs", base.vertexPreSplitMs, path), 0, 40);
     base.cornerBudgetMs = std::clamp(getIniInt(L"Timing", L"CornerBudgetMs", base.cornerBudgetMs, path), 10, 90);
     base.bevelBudgetMs = std::clamp(getIniInt(L"Timing", L"BevelBudgetMs", base.bevelBudgetMs, path), 5, 80);
@@ -139,6 +143,7 @@ const wchar_t* timingProfileKeyName(TimingProfile profile) {
     case TimingProfile::Fidelity1021:       return L"Fidelity1021";
     case TimingProfile::SamplingRobust:     return L"SamplingRobust";
     case TimingProfile::SamplingStrokeRel:  return L"SamplingStrokeRel";
+    case TimingProfile::SamplingFast:       return L"SamplingFast";
     case TimingProfile::Custom:             return L"Custom";
     }
     return L"Reference1014";
@@ -203,6 +208,11 @@ TimingProfile parseTimingProfileName(const std::wstring& name) {
         equalsInsensitive(name, L"StrokeRelative1022") ||
         equalsInsensitive(name, L"StrokeRel1022")) {
         return TimingProfile::SamplingStrokeRel;
+    }
+    if (equalsInsensitive(name, L"SamplingFast") ||
+        equalsInsensitive(name, L"SamplingAwareFast") ||
+        equalsInsensitive(name, L"Fast1023")) {
+        return TimingProfile::SamplingFast;
     }
     if (equalsInsensitive(name, L"Custom")) {
         return TimingProfile::Custom;
@@ -341,15 +351,19 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
         profile == TimingProfile::Fidelity1020Retrace ||
         profile == TimingProfile::Fidelity1021 ||
         profile == TimingProfile::SamplingRobust ||
-        profile == TimingProfile::SamplingStrokeRel) {
-        cfg = makeVelocityEnvelopePreset(profile, 5.1, 6, false);
+        profile == TimingProfile::SamplingStrokeRel ||
+        profile == TimingProfile::SamplingFast) {
+        const bool isFast1023 = (profile == TimingProfile::SamplingFast);
+        cfg = makeVelocityEnvelopePreset(profile, isFast1023 ? 9.5 : 5.1, 6, false);
         cfg.interpolationMode = (profile == TimingProfile::Fidelity1019 || profile == TimingProfile::Fidelity1019Env)
                                     ? 5
                                     : (profile == TimingProfile::Fidelity1021
                                            ? 7
                                            : (profile == TimingProfile::SamplingRobust
                                                   ? 8
-                                                  : (profile == TimingProfile::SamplingStrokeRel ? 9 : 6)));
+                                                  : (profile == TimingProfile::SamplingStrokeRel
+                                                         ? 9
+                                                         : (profile == TimingProfile::SamplingFast ? 10 : 6))));
         cfg.glyphSet = (profile == TimingProfile::Fidelity1019Env) ? GlyphSet::Reference1014 : GlyphSet::Targeted1019;
         cfg.nearCornerStepPx = 3.0;
         cfg.bevelStepMs = 9;
@@ -460,6 +474,49 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
                 cfg.postPressSettleMs = 21;
                 cfg.vertexPreSplitMs = 10;
             }
+        } else if (profile == TimingProfile::SamplingFast) {
+            cfg.cornerCosThreshold = 0.48;
+            cfg.minPrecisionSegPx = 18.0;
+            cfg.approachStepPx = 5.5;
+            cfg.approachStepMs = 7;
+            cfg.shortApproachStepPx = 3.8;
+            cfg.shortApproachStepMs = 8;
+            cfg.nearCornerStepPx = 3.2;
+            cfg.bevelStepMs = 8;
+            cfg.cornerStepPx = 2.1;
+            cfg.cornerStepMs = 8;
+            cfg.reversalStepPx = 2.0;
+            cfg.reversalStepMs = 8;
+            cfg.endLandingZonePx = 7.0;
+            cfg.endCoreZonePx = 2.8;
+            cfg.endApproachStepPx = 5.5;
+            cfg.endApproachStepMs = 7;
+            cfg.endpointStepPx = 2.1;
+            cfg.endpointStepMs = 8;
+            cfg.startTakeoffStepPx = 2.0;
+            cfg.startTakeoffStepMs = 10;
+            cfg.endRetracePx = 2.0;
+            cfg.endRetraceStepPx = 2.0;
+            cfg.endRetraceStepMs = 9;
+            cfg.endRetraceMinSegPx = 4.5;
+            cfg.endRetraceIndependentOnly = false;
+            cfg.selectiveSeamRetrace = true;
+            cfg.seamEndDwellMs = 15;
+            cfg.vertexPreSplitMs = 10;
+            cfg.cornerBudgetMs = 51;
+            cfg.bevelBudgetMs = 38;
+            cfg.endBudgetMs = 56;
+            cfg.initialSettleMs = 36;
+            cfg.releaseGapMs = 12;
+            cfg.postReleaseSettleMs = 36;
+            cfg.prePressSettleMs = 9;
+            cfg.ctrlSettleMs = 8;
+            cfg.postPressSettleMs = 23;
+            cfg.finalSettleMs = 8;
+            cfg.bevelPauseMs = 12;
+            cfg.cornerPauseMs = 20;
+            cfg.reversalPauseMs = 24;
+            cfg.endDwellMs = 28;
         }
         return cfg;
     }
@@ -660,6 +717,10 @@ bool saveConfig(const AppConfig& cfg) {
     writeIniInt(L"Timing", L"EndRetracePostDwellMs", cfg.timing.endRetracePostDwellMs, path);
     writeIniDouble(L"Timing", L"EndRetraceMinSegPx", cfg.timing.endRetraceMinSegPx, path);
     writeIniInt(L"Timing", L"EndRetraceIndependentOnly", cfg.timing.endRetraceIndependentOnly ? 1 : 0, path);
+    writeIniInt(L"Timing", L"SelectiveSeamRetrace", cfg.timing.selectiveSeamRetrace ? 1 : 0, path);
+    writeIniInt(L"Timing", L"SeamEndDwellMs", cfg.timing.seamEndDwellMs, path);
+    writeIniDouble(L"Timing", L"StartTakeoffStepPx", cfg.timing.startTakeoffStepPx, path);
+    writeIniInt(L"Timing", L"StartTakeoffStepMs", cfg.timing.startTakeoffStepMs, path);
     writeIniInt(L"Timing", L"VertexPreSplitMs", cfg.timing.vertexPreSplitMs, path);
     writeIniInt(L"Timing", L"CornerBudgetMs", cfg.timing.cornerBudgetMs, path);
     writeIniInt(L"Timing", L"BevelBudgetMs", cfg.timing.bevelBudgetMs, path);

@@ -12,18 +12,19 @@ Use **`MapDrawerSamplingLab.exe`**, not the production tray utility, to run a sa
 - **Focus-Safe Non-Activating Overlays**: Every overlay uses `WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED` so Dota 2 never loses focus, minimizes, or triggers Alt-Tab.
 - **On-Screen Drag Calibration**: Supports both left-sided and right-sided minimaps, persists calibration to `%LOCALAPPDATA%\Dota2MinimapDrawer\config.ini`, and adapts automatically when resolution or window dimensions change.
 - **Real-Time Input Preview**: Intercepts typing cleanly via a temporary `WH_KEYBOARD_LL` hook while open (preventing unintended in-game actions), automatically uppercases Latin letters/digits, and renders the exact stroke geometry used for execution.
-- **Velocity-Aware & Sampling-Aware Engine (`1.0.22`)**:
+- **Velocity-Aware & Sampling-Aware Engine (`1.0.23`)**:
   - **Glyph Sets**: Clean `1.0.14` geometric glyph set (`13`-point rounded-bevel `'B'`, separated multi-stroke `E, F, H, K, R, T, Y, 3`, rectangular `O`/`0`, `0.16` seam overlaps on `O, D, Q, 0, 8, B`), plus **`Targeted1019`** (`GlyphSet=1`) adding 2-stroke `'A'`, `0.16` `'P'`/`'R'` seams + `{0.33, 0.48}` `'R'` leg anchor, and a `0.16`-height `'?'` dot while keeping identical proportions and smart word wrapping (`UNDERSTAND` -> `UNDER / STAND`, `FEEDER` intact).
   - **Standard & Experimental Profiles**:
     - **Balanced (`Fidelity1020`, default for new configs)**: Unchanged user-validated `1.0.20` Combined engine (`~849–862 px/s` cruise, short-segment precision, `14 px` endpoint landing zone, `36 ms` dwell, conditional `3.5 px` stroke-aligned retrace on 2-vertex stems).
     - **High Quality (`Reference1014`)**: Conservative `3.0 px / 10 ms` baseline for maximum reliability.
     - **Fast (`Fidelity1020Retrace`)**: Faster stroke-aligned `4.0 px` endpoint retrace option (`~850 px/s`).
-    - **Experimental `1.0.22`: Sampling-Aware Robust (`SamplingRobust`, `InterpolationMode=8`)**: Phase-independent protection informed by [Sampling Lab v0.3.1](docs/sampling-research.md): adds pre-arrival split dwell (`VertexPreSplitMs=13`) right before final `~2 px` landing onto corners/endpoints, near-vertex budgeted holds (`CornerBudgetMs=45`, `BevelBudgetMs=29`, `EndBudgetMs=50`), and compact single-step `2.0 px` endpoint retrace across all segments `>= 6.5 px` (`~850 px/s` straight speed, `48 ms` transition guard) without fixed `50 ms` waits everywhere.
-    - **Experimental `1.0.22`: Sampling-Aware Stroke-Relative (`SamplingStrokeRel`, `InterpolationMode=9`)**: QPC/virtual stroke-relative timing origin anchored at `MOUSEEVENTF_LEFTDOWN` (`StrokePeriodMs=49.5`, `StrokePhaseMarginMs=6.5`), pacing corner approach/dwells and holding endpoints across predicted sample boundaries before compact `2.0 px` backtrack, with safe min/max floor bounds if a non-stroke-relative sampler applies.
+    - **Experimental `1.0.23`: Sampling-Aware Fast (`SamplingFast`, `InterpolationMode=10`)**: High-speed derivation from `SamplingRobust`: accelerates straight segments (`9.5 px / 6 ms`, `~1,550–1,595 px/s`), anchors `1.6 px` pre-split landings, protects curves with `MinPrecisionSegPx=18.0` and budgeted holds (`Corner=51`, `Bevel=38`, `End=56`), skips redundant retrace on short closing seam stubs (`<= 16 px`, `SeamEndDwellMs=15`) while retracing exposed endpoints `>= 4.5 px`, and keeps strict `48 ms` stroke isolation (`I HAVE A BIG DICK`: `5.47s` vs `7.07s` Robust / `6.53s` Balanced).
+    - **Experimental `1.0.22`: Sampling-Aware Robust (`SamplingRobust`, `InterpolationMode=8`)**: Phase-independent protection informed by [Sampling Lab v0.3.1](docs/sampling-research.md) (`VertexPreSplitMs=13`, `CornerBudgetMs=45`, `BevelBudgetMs=29`, `EndBudgetMs=50`, `2.0 px` retrace `>= 6.5 px`, `~850 px/s`).
+    - **Experimental `1.0.22`: Sampling-Aware Stroke-Relative (`SamplingStrokeRel`, `InterpolationMode=9`)**: QPC/virtual stroke-relative timing origin anchored at `MOUSEEVENTF_LEFTDOWN` (`StrokePeriodMs=49.5`, `StrokePhaseMarginMs=6.5`).
     - **Experimental `1.0.21` (`Fidelity1021`, `InterpolationMode=7`)**: Retained for A/B comparison alongside **`Balanced`**.
     - **Advanced / Diagnostics Submenu**: Preserves all historical and isolated A/B controls (`Fidelity1020Land`, `Fidelity1020Dwell`, `Fidelity1019`, `Fidelity1019Env`, `ExpVel830*`, `Quality1014`, `Legacy109Exact`, `ExpFast400`) without silently overwriting existing user `config.ini` profiles.
   - Cached `DrawingPlan` + `ExecutionEstimate` across caret blinks (`GlyphSet`-aware), estimated duration (`~X.XXs`) & phase/velocity diagnostics, `dwExtraInfo`-tagged `SendInput` compatible with Parsec/DeskIn, original cursor restoration, and instant focus-loss abort.
-  - See [CHANGELOG.md](CHANGELOG.md) for full version history (`1.0.9`–`1.0.22`).
+  - See [CHANGELOG.md](CHANGELOG.md) for full version history (`1.0.9`–`1.0.23`).
 
 ## Hotkeys & Controls
 
@@ -89,14 +90,14 @@ build\Release\mapdrawer_tests.exe
 
 - `src/font.*`: Geometric glyph vector table (`A-Z`, `0-9`, punctuation) supporting both `GlyphSet::Reference1014` and `GlyphSet::Targeted1019` (2-stroke `'A'` avoiding `180°` crossbar retrace, `0.16` `'P'`/`'R'` seams + `{0.33, 0.48}` `'R'` leg anchor, `0.16`-height `'?'` dot), `13`-point rounded-bevel `'B'`, rectangular `'O'`/`'0'`, and uppercase text normalization.
 - `src/layout.*`: Smart readability-aware word wrapping (`UNDER / STAND`, `UNBELI / EVABLE`, short/medium words intact), piecewise binary-search sizing across the `26.0 px` threshold, bounded vertical scaling (`<= 1.45x`), readable time-budget height ceilings (`{68, 60, 54} px` on 1080p), `GlyphSet` forwarding, near-collinear cleanup, sequential reading order, and bounds clamping.
-- `src/config.*`: INI config persistence (`Version=22`, friendly aliases `Balanced`/`HighQuality`/`Fast`), initializing fresh installs (`Version=0` / missing `[Timing]`) to validated **`Balanced` (`Fidelity1020`)** while preserving existing `Version=13..21` user configs untouched, rescuing broken `1.0.16` defaults, and persisting resolution-relative `[Calibration]` plus `1.0.22` `SamplingRobust`/`SamplingStrokeRel` parameters.
+- `src/config.*`: INI config persistence (`Version=23`, friendly aliases `Balanced`/`HighQuality`/`Fast`), initializing fresh installs (`Version=0` / missing `[Timing]`) to validated **`Balanced` (`Fidelity1020`)** while preserving existing `Version=13..22` user configs untouched, rescuing broken `1.0.16` defaults, and persisting resolution-relative `[Calibration]` plus `1.0.22` (`SamplingRobust`/`SamplingStrokeRel`) and `1.0.23` (`SamplingFast`: `SelectiveSeamRetrace`, `SeamEndDwellMs`, `StartTakeoffStepPx/Ms`) parameters.
 - `src/dota_window.*`: Foreground `dota2.exe` identification and client-area tracking.
 - `src/hook_input.*`: `dwExtraInfo` self-input tagging (`selfInputExtraInfo`), external/remote-injected hook acceptance, hook-level `ModifierTracker`, and `VK_PACKET`/zero-scancode translation.
-- `src/input_engine.*`: `SendInput` (`MOUSEEVENTF_MOVE_NOCOALESCE`) stroke injector supporting `Balanced` (`Mode 6`), `Experimental 1.0.21` (`Mode 7`), **`Experimental 1.0.22 SamplingRobust`** (`Mode 8`: pre-arrival split + budgeted vertex/endpoint protection + compact `2.0 px` retrace), **`Experimental 1.0.22 SamplingStrokeRel`** (`Mode 9`: QPC `LEFTDOWN`-relative tick alignment), historical modes `0–5`, and restored `1.0.9` `GetTickCount()` (`ExecutionMode::Legacy109Gtc`).
+- `src/input_engine.*`: `SendInput` (`MOUSEEVENTF_MOVE_NOCOALESCE`) stroke injector supporting `Balanced` (`Mode 6`), `Experimental 1.0.21` (`Mode 7`), **`Experimental 1.0.22 SamplingRobust`** (`Mode 8`), **`Experimental 1.0.22 SamplingStrokeRel`** (`Mode 9`), **`Experimental 1.0.23 SamplingFast`** (`Mode 10`: `9.5 px / 6 ms` cruise, `1.6 px` pre-split anchor, `MinPrecisionSegPx=18.0`, controlled `2.0 px / 10 ms` takeoff, selective seam-overlap skipping), historical modes `0–5`, and restored `1.0.9` `GetTickCount()` (`ExecutionMode::Legacy109Gtc`).
 - `src/overlay_windows.*`: Per-pixel alpha GDI+ `UpdateLayeredWindow` overlays with reusable `LayeredSurface` buffers released on hide/destroy, `GlyphSet`-aware cached preview plans across caret blinks, and estimated duration display.
-- `src/app.*`: Tray icon (`TaskbarCreated`-aware) with focused **Timing Profile** switcher (**Balanced**, **High Quality**, **Fast**, **Experimental 1.0.22: Sampling-Aware Robust**, **Experimental 1.0.22: Sampling-Aware Stroke-Relative**, **Experimental 1.0.21**, and **Advanced / Diagnostics** submenu), `SetWinEventHook` listeners, dynamic `RegisterHotKey` (with `WH_KEYBOARD_LL` hotkey fallback), `dwExtraInfo`-filtered calibration/input hooks, and input interception.
+- `src/app.*`: Tray icon (`TaskbarCreated`-aware) with focused **Timing Profile** switcher (**Balanced**, **High Quality**, **Fast**, **Experimental 1.0.23: Sampling-Aware Fast**, **Experimental 1.0.22: Sampling-Aware Robust**, **Experimental 1.0.22: Sampling-Aware Stroke-Relative**, **Experimental 1.0.21**, and **Advanced / Diagnostics** submenu), `SetWinEventHook` listeners, dynamic `RegisterHotKey` (with `WH_KEYBOARD_LL` hotkey fallback), `dwExtraInfo`-filtered calibration/input hooks, and input interception.
 
-### Engineering Findings (`1.0.9` / `1.0.20` – `1.0.22` & Sampling Lab `v0.3.1`)
+### Engineering Findings (`1.0.9` / `1.0.20` – `1.0.23` & Sampling Lab `v0.3.1`)
 
 1. **`1.0.9` real wall-clock speed (`~320 px/s`)**: `GetTickCount()` quantized consecutive waits onto `15.625 ms` OS ticks (`6.48s` wall time on `I HAVE A BIG DICK` vs nominal `3.19s`).
 2. **`1.0.20` live Dota 2 confirmation**: Among the four endpoint profiles tested interactively (`Fidelity1020` Combined, `Landing Zone Only`, `Dwell Only`, `Retrace Only`), **Combined** produced complete vertical stems and best overall glyph quality, while **Dwell Only** truncated endpoints — confirming controlled near-endpoint movement (`landing + retrace`) matters more than stationary dwell alone.
@@ -104,7 +105,10 @@ build\Release\mapdrawer_tests.exe
 4. **`1.0.22` Sampling Lab `v0.3.1` insights (`40/40` usable zigzag trials)**:
    - Zigzag visible completeness rose steeply between `<= 45 ms` (`0.26–0.40`, `<= 5.71%` retained vertices) and `>= 50–60 ms` (`0.59–0.68`, `80.62%` peak amplitude at `55–60 ms`), while minimap ink survived past `6500 ms` and faded by `8000 ms`.
    - Descriptive fits ranked **`stroke-relative-period`** (`49.500 ms`, trial holdout `4.413 px`) and **`elapsed-time-gate`** (`46.000 ms`, `4.610 px`) ahead of `displacement-gate` (`18.0 px`, `4.797 px`) and `trailing-event-coalescing` (`50.0 ms`, `5.120 px`); however, paired holdouts across `33.33 / 38–40 / 49–50 ms` do not yet prove a single fixed clock constant.
-   - `SamplingRobust` (`Mode 8`) uses pre-arrival split dwell (`VertexPreSplitMs=13`) + budgeted vertex/endpoint holds + `2.0 px` continuous/stem retrace (`EndRetraceMinSegPx=6.5`) to survive periodic (`33.3–49.5 ms`), elapsed-gate (`46 ms`), and coalescing (`50 ms`) paths simultaneously without losing `~850 px/s` straight speed. `SamplingStrokeRel` (`Mode 9`) tests QPC `LEFTDOWN`-origin alignment around `49.5 ms` while keeping safe fallback floors.
+   - `SamplingRobust` (`Mode 8`) uses pre-arrival split dwell (`VertexPreSplitMs=13`) + budgeted vertex/endpoint holds + `2.0 px` continuous/stem retrace (`EndRetraceMinSegPx=6.5`) to survive periodic (`33.3–49.5 ms`), elapsed-gate (`46 ms`), and coalescing (`50 ms`) paths simultaneously without losing `~850 px/s` straight speed.
+5. **`1.0.23` Sampling-Aware Fast profiling & speedup (`7.07s -> 5.47s`)**:
+   - Profiling `1.0.22 SamplingRobust` on `I HAVE A BIG DICK` (`1,582 px`, `19` strokes, `48` segments) showed straight cruise was only `15%` (`1052 ms` at `856 px/s`); `85%` came from deceleration shoulders + short-segment crawls (`2301 ms`), `preSplit + dwells` (`1635 ms`), and transitions (`2079 ms`).
+   - Raising straight cruise to `9.5 px / 6 ms` (`~1,567 px/s`), anchoring `1.6 px` pre-split landings, keeping `MinPrecisionSegPx=18.0` for `B`/`D`/`R`/`S` curves, skipping redundant holds/retrace on interior closing seams (`<= 16 px`, `SeamEndDwellMs=15`), and retaining full `48 ms` stroke isolation cuts `I HAVE A BIG DICK` to `5.47s` (`-22.6%` vs `SamplingRobust`, `-16.3%` vs `Balanced`) while outperforming `SamplingRobust` in both corner capture and shape RMSE on 5 of 6 offline hypotheses.
 
 ### Timing Profiles & Tray Organization (`config.ini`)
 
@@ -113,6 +117,7 @@ build\Release\mapdrawer_tests.exe
 | **Standard** *(Default for fresh installs)* | **`Fidelity1020`** (`Balanced`) | `Mode 6`, `GlyphSet=1`, `~850 px/s` cruise, `14 px` landing (`2.2 px / 11 ms` core), `36 ms` dwell, cond. `3.5 px` stem retrace (`20+10+12 ms`) | User-verified `1.0.20` Combined baseline |
 | **Standard** | **`Reference1014`** (`HighQuality`) | `Mode 2` (`3.0 px / 10 ms`), `GlyphSet=0`, `HoldCtrlThroughout=0`, `70/35/35/40/.../45/30 ms` | Conservative `1.0.14` reference fallback |
 | **Standard** | **`Fidelity1020Retrace`** (`Fast`) | `Mode 6`, `GlyphSet=1`, `8 px` landing, `4.0 px` retrace (`18+10+12 ms`) on segments `>= 18 px` | Fastest validated `~850 px/s` endpoint protection |
+| **Experimental `1.0.23`** | **`SamplingFast`** (`SamplingAwareFast`) | `Mode 10`, `GlyphSet=1`, `9.5 px / 6 ms` (`~1,567 px/s`), `MinPrecisionSegPx=18`, `PreSplit=10ms` @ `1.6 px` anchor, `Corner=51ms`, `Bevel=38ms`, `End=56ms`, `2.0 px` retrace (`>= 4.5 px`), seam skip `15ms` | High-speed sampling-aware engine targeting fade-margin relief |
 | **Experimental `1.0.22`** | **`SamplingRobust`** (`SamplingAwareRobust`) | `Mode 8`, `GlyphSet=1`, `~850 px/s`, `MinPrecisionSegPx=21`, `PreSplit=13ms`, `Corner=45ms`, `Bevel=29ms`, `End=50ms`, `2.0 px` retrace (`>= 6.5 px`, all strokes) | Phase-independent protection across `33.3–50 ms` models |
 | **Experimental `1.0.22`** | **`SamplingStrokeRel`** (`SamplingAwareStrokeRel`) | `Mode 9`, `GlyphSet=1`, `~850 px/s`, QPC `LEFTDOWN` period `49.5 ms`, margin `6.5 ms`, `PreSplit=10ms`, `2.0 px` retrace (`>= 6.5 px`) | Experimental stroke-relative timing testbed |
 | **Experimental `1.0.21`** | **`Fidelity1021`** | `Mode 7`, `GlyphSet=1`, `~850 px/s` cruise, `MinPrecisionSegPx=20.0`, `CornerCosThreshold=0.48`, trimmed endpoint dwells | Candidate localized polish + trimmed endpoint dwells |
@@ -124,47 +129,47 @@ Verified offline on Windows x64 Release (`/O1 /Os /GL /MT`, static CRT):
 
 | Metric | Measured Result |
 |---|---|
-| Deliverable executable (`MapDrawer.exe`, matching `build\Release\MapDrawer.exe`) | **414,720 bytes (~405.0 KB)**, PE `1.0.22.0`, SHA-256 `BEB918F6067CCB8951DFD538F266B422CD595A655A2D9240C0A3516104D2A581` |
+| Deliverable executable (`MapDrawer.exe`, matching `build\Release\MapDrawer.exe`) | **418,304 bytes (~408.5 KB)**, PE `1.0.23.0`, SHA-256 `6A88D3E92B8BC628E6E41FF24C79F2C090E6B9384D57649710379010BED11D91` |
 | Static CRT verification (`dumpbin /dependents`) | Standard Windows DLLs only (`SHELL32.dll`, `gdiplus.dll`, `USER32.dll`, `GDI32.dll`, `WINMM.dll`, `KERNEL32.dll`) |
-| Standalone idle footprint (3s sample) | **`0%` CPU**, **1.32 MB** private memory (**0.14 MB** working set) |
-| Overlay activation & render latency | **1.07 ms** (hint) / **2.91 ms** (input + preview) |
-| Full CTest + offline sampling verification | **6/6 CTest passed** (`unit_tests` + all 5 Sampling Lab tests; `mapdrawer_tests.exe`: `ALL UNIT TESTS PASSED`) |
+| Standalone idle footprint (3s sample) | **0.0156s CPU**, **1.3 MB** private memory (**0.13 MB** working set) |
+| Overlay activation & render latency | **0.99 ms** (hint) / **1.98 ms** (input + preview) |
+| Full CTest + offline sampling verification | **6/6 CTest passed** (`unit_tests`, `sampling_lab_tests`, `lab_visual_fixture`, `lab_sampling_fixture`, `replay_zip_fixture`, `sampling_session_archive`; `mapdrawer_tests.exe`: `ALL UNIT TESTS PASSED`) |
 
-Offline 18-phrase duration & multi-hypothesis sampling comparison (`217x218 px`, 1080p):
+Offline 18-phrase duration & velocity comparison (`217x218 px`, 1080p):
 
-| Input | `Balanced` (`Fidelity1020`) | `Exp1021` | `SamplingRobust` (`1.0.22`, `+% vs Bal`) | `SamplingStrokeRel` (`1.0.22`, `+%`, Str `px/s`) |
+| Input | `1.0.9` | `Balanced` (`1.0.20`) | `SamplingRobust` (`1.0.22`) | `SamplingFast` (`1.0.23`, `vs Bal`, `vs Rob`, Str `px/s`) |
 |---|---:|---:|---:|---|
-| `IIII` | `1.09s` | `1.05s` | `1.11s` (`+1.7%`) | `1.07s` (`-1.7%`, `847`) |
-| `HHHH` | `3.12s` | `3.00s` | `3.17s` (`+1.5%`) | `3.14s` (`+0.7%`, `847`) |
-| `KKKK` | `2.54s` | `2.49s` | `2.62s` (`+3.2%`) | `2.68s` (`+5.3%`, `851`) |
-| `TTTT` | `2.04s` | `1.96s` | `2.07s` (`+1.5%`) | `2.08s` (`+2.1%`, `846`) |
-| `LLLL` | `1.43s` | `1.41s` | `1.50s` (`+5.2%`) | `1.56s` (`+9.1%`, `843`) |
-| `AAAA` | `2.59s` | `2.53s` | `2.64s` (`+1.6%`) | `2.56s` (`-1.5%`, `851`) |
-| `BBBB` | `3.23s` | `3.48s` | `3.93s` (`+21.7%`) | `4.01s` (`+24.1%`, `853`) |
-| `DDDD` | `2.50s` | `2.52s` | `2.82s` (`+12.9%`) | `3.00s` (`+19.9%`, `869`) |
-| `OOOO` | `2.59s` | `2.59s` | `2.78s` (`+7.3%`) | `2.80s` (`+8.3%`, `855`) |
-| `RRRR` | `3.26s` | `3.27s` | `3.48s` (`+6.8%`) | `3.48s` (`+6.7%`, `854`) |
-| `SSSS` | `2.31s` | `2.31s` | `2.49s` (`+8.1%`) | `2.75s` (`+19.2%`, `859`) |
-| `GGGG` | `2.36s` | `2.41s` | `2.63s` (`+11.6%`) | `2.80s` (`+18.7%`, `859`) |
-| `FEEDER` | `3.65s` | `3.66s` | `3.96s` (`+8.7%`) | `4.18s` (`+14.5%`, `846`) |
-| `BUY BKB` | `4.05s` | `4.23s` | `4.56s` (`+12.7%`) | `4.69s` (`+15.7%`, `851`) |
-| `UNDERSTAND` | `5.72s` | `5.75s` | `6.27s` (`+9.6%`) | `6.49s` (`+13.6%`, `852`) |
-| `STOP FEEDING MID` | `6.85s` | `6.97s` | `7.53s` (`+9.9%`) | `7.69s` (`+12.3%`, `859`) |
-| `DO U GET IT?` | `4.66s` | `4.68s` | `5.08s` (`+9.2%`) | `5.32s` (`+14.2%`, `854`) |
-| `I HAVE A BIG DICK` | `6.53s` | `6.50s` | `7.07s` (`+8.2%`) | `7.30s` (`+11.7%`, `856`) |
+| `IIII` | `1.25s` | `1.09s` | `1.11s` | **`0.83s`** (`-24.1%`, `-25.4%`, `1583`) |
+| `HHHH` | `3.25s` | `3.12s` | `3.17s` | **`2.41s`** (`-22.9%`, `-24.0%`, `1590`) |
+| `KKKK` | `2.94s` | `2.54s` | `2.62s` | **`1.95s`** (`-23.4%`, `-25.8%`, `1586`) |
+| `TTTT` | `2.06s` | `2.04s` | `2.07s` | **`1.58s`** (`-22.5%`, `-23.6%`, `1594`) |
+| `LLLL` | `1.75s` | `1.43s` | `1.50s` | **`1.13s`** (`-21.2%`, `-25.1%`, `1589`) |
+| `AAAA` | `2.94s` | `2.59s` | `2.64s` | **`1.93s`** (`-25.6%`, `-26.7%`, `1567`) |
+| `BBBB` | `3.75s` | `3.23s` | `3.93s` | **`3.19s`** (`-1.3%`, `-18.9%`, `1586`) |
+| `DDDD` | `3.25s` | `2.50s` | `2.82s` | **`2.17s`** (`-13.1%`, `-23.0%`, `1550`) |
+| `OOOO` | `3.25s` | `2.59s` | `2.78s` | **`2.05s`** (`-20.8%`, `-26.3%`, `1570`) |
+| `RRRR` | `3.62s` | `3.26s` | `3.48s` | **`2.60s`** (`-20.1%`, `-25.2%`, `1564`) |
+| `SSSS` | `2.69s` | `2.31s` | `2.49s` | **`1.89s`** (`-18.2%`, `-24.3%`, `1573`) |
+| `GGGG` | `2.94s` | `2.36s` | `2.63s` | **`1.98s`** (`-16.2%`, `-25.0%`, `1583`) |
+| `FEEDER` | `3.58s` | `3.65s` | `3.96s` | **`3.10s`** (`-15.0%`, `-21.8%`, `1567`) |
+| `BUY BKB` | `4.56s` | `4.05s` | `4.56s` | **`3.70s`** (`-8.7%`, `-19.0%`, `1550`) |
+| `UNDERSTAND` | `6.33s` | `5.72s` | `6.27s` | **`4.72s`** (`-17.5%`, `-24.7%`, `1564`) |
+| `STOP FEEDING MID` | `7.03s` | `6.85s` | `7.53s` | **`5.92s`** (`-13.5%`, `-21.3%`, `1582`) |
+| `DO U GET IT?` | `4.94s` | `4.66s` | `5.08s` | **`3.95s`** (`-15.1%`, `-22.3%`, `1595`) |
+| `I HAVE A BIG DICK` | `6.86s` | `6.53s` | `7.07s` | **`5.47s`** (`-16.3%`, `-22.6%`, `1567`) |
 
-Offline multi-hypothesis summary across all 18 inputs (Corner% within `2.5 px` / End% within `2.5 px` / WorstTip / Shape RMSE):
+Offline multi-hypothesis summary across all 18 inputs (Start% / Corner% / ExposedEnd% within `2.5 px` / Shape RMSE):
 
-| Candidate Hypothesis | `Balanced` (`Fidelity1020`) | `SamplingRobust` (`1.0.22`) | `SamplingStrokeRel` (`1.0.22`) |
+| Candidate Hypothesis | `Balanced` (`Fidelity1020`) | `SamplingRobust` (`1.0.22`) | `SamplingFast` (`1.0.23`) |
 |---|---|---|---|
-| `Global 33.3 ms` (10 phases) | `85.2%` / `100.0%` / `2.3 px` / `0.32 px` | **`95.3%` / `100.0%` / `2.5 px` / `0.30 px`** | `93.9%` / `100.0%` / `2.4 px` / `0.30 px` |
-| `Global 38.0 ms` (10 phases) | `78.9%` / `100.0%` / `2.4 px` / `0.38 px` | **`92.4%` / `100.0%` / `2.5 px` / `0.34 px`** | `91.4%` / `100.0%` / `2.4 px` / `0.35 px` |
-| `Global 40.0 ms` (10 phases) | `77.7%` / `100.0%` / `2.4 px` / `0.41 px` | **`91.5%` / `100.0%` / `2.5 px` / `0.36 px`** | `90.6%` / `100.0%` / `2.4 px` / `0.37 px` |
-| `StrokeRel 49.5 ms` | `66.9%` / `96.8%` / `3.3 px` / `0.42 px` | `87.4%` / `100.0%` / `2.5 px` / `0.34 px` | **`98.7%` / `100.0%` / `2.5 px` / `0.24 px`** |
-| `Elapsed 46.0 ms` | `48.9%` / `71.6%` / `14.9 px` / `0.69 px` | **`77.3%` / `100.0%` / `2.4 px` / `0.33 px`** | `69.7%` / `100.0%` / `2.5 px` / `0.40 px` |
-| `Coalesce 50.0 ms` | `59.9%` / `77.4%` / `5.0 px` / `0.54 px` | **`82.3%` / `100.0%` / `2.5 px` / `0.40 px`** | `75.1%` / `85.8%` / `4.0 px` / `0.42 px` |
+| `Global 33.3 ms` (10 phases) | `93.9%` / `85.2%` / `100.0%` / `0.32 px` | `97.9%` / `95.3%` / `100.0%` / `0.30 px` | **`99.2%` / `99.5%` / `100.0%` (`2.1 px`) / `0.27 px`** |
+| `Global 38.0 ms` (10 phases) | `85.2%` / `78.9%` / `100.0%` / `0.38 px` | `91.6%` / `92.4%` / `100.0%` / `0.34 px` | **`88.9%` / `96.4%` / `100.0%` (`2.1 px`) / `0.32 px`** |
+| `Global 40.0 ms` (10 phases) | `81.5%` / `77.7%` / `100.0%` / `0.41 px` | `87.4%` / `91.5%` / `100.0%` / `0.36 px` | **`85.4%` / `95.0%` / `100.0%` (`2.5 px`) / `0.34 px`** |
+| `StrokeRel 49.5 ms` | `100.0%` / `66.9%` / `96.8%` / `0.42 px` | `100.0%` / `87.4%` / `100.0%` / `0.34 px` | **`100.0%` / `91.2%` / `100.0%` (`2.5 px`) / `0.32 px`** |
+| `Elapsed 46.0 ms` | `100.0%` / `48.9%` / `71.6%` / `0.69 px` | **`100.0%` / `77.3%` / `100.0%` / `0.33 px`** | `100.0%` / `68.1%` / `100.0%` (`2.4 px`) / `0.46 px` |
+| `Coalesce 50.0 ms` | `100.0%` / `59.9%` / `77.4%` / `0.54 px` | `100.0%` / `82.3%` / `100.0%` / `0.40 px` | **`100.0%` / `89.9%` / `100.0%` (`2.1 px`) / `0.38 px`** |
 
-> **Verification scope note**: Offline Release compilation (`/W4 /WX`, static `/MT`), `6/6` CTest suites (`unit_tests`, `sampling_lab_tests`, `lab_visual_fixture`, `lab_sampling_fixture`, `replay_zip_fixture`, `sampling_session_archive`), PE/SHA-256 verification of `build\Release\MapDrawer.exe` and `MapDrawer.exe`, `dumpbin /dependents`, and a 3-second standalone idle process footprint check (`0%` CPU, `1.32 MB` private memory) were directly observed in this session. Because this headless automation environment has no foreground `dota2.exe` window or active remote desktop session, **live in-game Dota 2 rendering of `SamplingRobust` and `SamplingStrokeRel`**, **live fade-margin validation at `~7.0–7.5s`**, and **interactive Parsec/DeskIn runtime checks remain unverified until user in-game testing** — hence **`Balanced` (`Fidelity1020`)** remains the default profile unchanged.
+> **Verification scope note**: Offline Release compilation (`/W4 /WX`, static `/MT`), `6/6` CTest suites (`unit_tests`, `sampling_lab_tests`, `lab_visual_fixture`, `lab_sampling_fixture`, `replay_zip_fixture`, `sampling_session_archive`), PE/SHA-256 verification of `build\Release\MapDrawer.exe` and `MapDrawer.exe`, `dumpbin /dependents`, and a 3-second standalone idle process footprint check (`0.0156s` CPU, `1.3 MB` private memory) were directly observed in this session. Because this headless automation environment has no foreground `dota2.exe` window or active remote desktop session, **live in-game Dota 2 rendering and visual fade checks of `SamplingFast` (`1.0.23`)**, as well as **interactive Parsec/DeskIn runtime checks, remain unverified until user in-game testing** — hence **`Balanced` (`Fidelity1020`)** remains the default profile unchanged.
 
 ## Display Mode Compatibility & Limitations
 

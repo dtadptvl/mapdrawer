@@ -790,7 +790,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
     // 1. Verify safe 1.0.14 Reference default, historical controls (1.0.9, 1.0.14, 1.0.18),
     // and 1.0.19 High-Speed Fidelity profiles.
     const md::TimingConfig defCfg;
-    CHECK(defCfg.version == 22);
+    CHECK(defCfg.version == 23);
     CHECK(defCfg.profile == md::TimingProfile::Reference1014);
     CHECK(defCfg.executionMode == md::ExecutionMode::ScheduleQpc);
     CHECK(defCfg.glyphSet == md::GlyphSet::Reference1014);
@@ -930,6 +930,28 @@ void testAdaptiveVelocityAndTimingProfiles() {
     CHECK(std::abs(sampStrRelProf.strokePhaseMarginMs - 6.5) < 1e-6);
     CHECK(sampStrRelProf.releaseGapMs + sampStrRelProf.postReleaseSettleMs >= 48);
 
+    const md::TimingConfig sampFastProf = md::makeTimingPreset(md::TimingProfile::SamplingFast);
+    CHECK(sampFastProf.executionMode == md::ExecutionMode::ScheduleQpc);
+    CHECK(sampFastProf.interpolationMode == 10);
+    CHECK(sampFastProf.glyphSet == md::GlyphSet::Targeted1019);
+    CHECK(std::abs(sampFastProf.cruiseStepPx - 9.5) < 1e-6);
+    CHECK(sampFastProf.moveStepMs == 6);
+    CHECK(std::abs(sampFastProf.minPrecisionSegPx - 18.0) < 1e-6);
+    CHECK(std::abs(sampFastProf.endLandingZonePx - 7.0) < 1e-6);
+    CHECK(std::abs(sampFastProf.endRetracePx - 2.0) < 1e-6);
+    CHECK(std::abs(sampFastProf.endRetraceMinSegPx - 4.5) < 1e-6);
+    CHECK(!sampFastProf.endRetraceIndependentOnly);
+    CHECK(sampFastProf.selectiveSeamRetrace);
+    CHECK(sampFastProf.seamEndDwellMs == 15);
+    CHECK(std::abs(sampFastProf.startTakeoffStepPx - 2.0) < 1e-6);
+    CHECK(sampFastProf.startTakeoffStepMs == 10);
+    CHECK(sampFastProf.vertexPreSplitMs == 10);
+    CHECK(sampFastProf.cornerBudgetMs == 51);
+    CHECK(sampFastProf.bevelBudgetMs == 38);
+    CHECK(sampFastProf.endBudgetMs == 56);
+    CHECK(sampFastProf.releaseGapMs + sampFastProf.postReleaseSettleMs >= 48);
+    CHECK(sampFastProf.prePressSettleMs + sampFastProf.ctrlSettleMs >= 17);
+
     // 2. Verify velocity envelope behavior, straight-segment speed metrics, and 1.0.19 short-segment precision.
     {
         md::DrawingPlan longPlan;
@@ -942,7 +964,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
         for (const auto& prof : {defCfg, leg109Prof, qualProf, fast400Prof, vel830Prof,
                                  vel830Step8Prof, vel830SafeProf, fid1019Prof, fid1019EnvProf,
                                  fid1020Prof, fid1020LandProf, fid1020DwellProf, fid1020RetraceProf,
-                                 fid1021Prof, sampRobustProf, sampStrRelProf}) {
+                                 fid1021Prof, sampRobustProf, sampStrRelProf, sampFastProf}) {
             const auto est = md::estimateExecution(longPlan, prof);
             const auto ins = md::collectDrawingInputsForTest(longPlan, prof, POINT{10, 10}, false);
             CHECK(est.inputEvents == ins.size());
@@ -1072,7 +1094,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
         WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"Balanced1016", cfgPath.c_str());
         md::AppConfig recovered = md::loadConfig();
         CHECK(recovered.calib.valid);
-        CHECK(recovered.timing.version == 22);
+        CHECK(recovered.timing.version == 23);
         CHECK(recovered.timing.profile == md::TimingProfile::Reference1014);
         CHECK(recovered.timing.interpolationMode == 2);
 
@@ -1142,15 +1164,26 @@ void testAdaptiveVelocityAndTimingProfiles() {
                           {L"SamplingRobust", md::TimingProfile::SamplingRobust},
                           {L"SamplingAwareRobust", md::TimingProfile::SamplingRobust},
                           {L"SamplingStrokeRel", md::TimingProfile::SamplingStrokeRel},
-                          {L"SamplingAwareStrokeRel", md::TimingProfile::SamplingStrokeRel}}) {
-            WritePrivateProfileStringW(L"Timing", L"Version", L"22", cfgPath.c_str());
+                          {L"SamplingAwareStrokeRel", md::TimingProfile::SamplingStrokeRel},
+                          {L"SamplingFast", md::TimingProfile::SamplingFast},
+                          {L"SamplingAwareFast", md::TimingProfile::SamplingFast},
+                          {L"Fast1023", md::TimingProfile::SamplingFast}}) {
+            WritePrivateProfileStringW(L"Timing", L"Version", L"23", cfgPath.c_str());
             WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"", cfgPath.c_str());
             WritePrivateProfileStringW(L"Timing", L"Profile", pair.first, cfgPath.c_str());
-            md::AppConfig loaded22 = md::loadConfig();
-            CHECK(loaded22.timing.profile == pair.second);
+            md::AppConfig loaded23 = md::loadConfig();
+            CHECK(loaded23.timing.profile == pair.second);
         }
 
-        // Preserve existing Version=21 Balanced (Fidelity1020) and custom numeric tweaks without overwriting or promoting 1.0.22.
+        // Preserve existing Version=21 Balanced (Fidelity1020) and Version=22 SamplingRobust without silent promotion.
+        WritePrivateProfileStringW(L"Timing", L"Version", L"22", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Timing", L"Profile", L"SamplingRobust", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"SamplingRobust", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Timing", L"InterpolationMode", L"8", cfgPath.c_str());
+        md::AppConfig preserved22 = md::loadConfig();
+        CHECK(preserved22.timing.profile == md::TimingProfile::SamplingRobust);
+        CHECK(preserved22.timing.interpolationMode == 8);
+
         WritePrivateProfileStringW(L"Timing", L"Version", L"21", cfgPath.c_str());
         WritePrivateProfileStringW(L"Timing", L"Profile", L"Fidelity1020", cfgPath.c_str());
         WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"Fidelity1020", cfgPath.c_str());
@@ -1161,7 +1194,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
         CHECK(preserved21.timing.interpolationMode == 6);
         CHECK(preserved21.timing.endDwellMs == 37);
 
-        // Save/load round-trip of explicit SamplingStrokeRel profile & 1.0.22 numeric fields.
+        // Save/load round-trip of explicit SamplingStrokeRel & SamplingFast profiles + 1.0.22/1.0.23 numeric fields.
         md::AppConfig srCfg = preserved21;
         md::applyTimingPreset(srCfg.timing, md::TimingProfile::SamplingStrokeRel);
         srCfg.timing.strokePeriodMs = 48.75;
@@ -1172,6 +1205,21 @@ void testAdaptiveVelocityAndTimingProfiles() {
         CHECK(srLoaded.timing.interpolationMode == 9);
         CHECK(std::abs(srLoaded.timing.strokePeriodMs - 48.75) < 1e-4);
         CHECK(std::abs(srLoaded.timing.strokePhaseMarginMs - 7.25) < 1e-4);
+
+        md::AppConfig sfCfg = srLoaded;
+        md::applyTimingPreset(sfCfg.timing, md::TimingProfile::SamplingFast);
+        sfCfg.timing.selectiveSeamRetrace = false;
+        sfCfg.timing.seamEndDwellMs = 24;
+        sfCfg.timing.startTakeoffStepPx = 2.5;
+        sfCfg.timing.startTakeoffStepMs = 11;
+        CHECK(md::saveConfig(sfCfg));
+        md::AppConfig sfLoaded = md::loadConfig();
+        CHECK(sfLoaded.timing.profile == md::TimingProfile::SamplingFast);
+        CHECK(sfLoaded.timing.interpolationMode == 10);
+        CHECK(!sfLoaded.timing.selectiveSeamRetrace);
+        CHECK(sfLoaded.timing.seamEndDwellMs == 24);
+        CHECK(std::abs(sfLoaded.timing.startTakeoffStepPx - 2.5) < 1e-4);
+        CHECK(sfLoaded.timing.startTakeoffStepMs == 11);
 
         // Fresh install (no config.ini) must default cleanly to Balanced (Fidelity1020, accepted 1.0.20 Combined).
         DeleteFileW(cfgPath.c_str());
@@ -1554,7 +1602,7 @@ struct HypothesisMetrics {
     double worstTipPx = 0.0;
 };
 
-HypothesisMetrics evaluateHypothesis(const std::vector<StrokeTrace>& traces, TestHypothesis h) {
+HypothesisMetrics evaluateHypothesis(const std::vector<StrokeTrace>& traces, TestHypothesis h, bool ignoreSeamTips = false) {
     const bool mp = (h == TestHypothesis::Global33 || h == TestHypothesis::Global38 || h == TestHypothesis::Global40);
     const int nPh = mp ? 10 : 1;
     double sumRmse = 0.0, worstTip = 0.0;
@@ -1613,10 +1661,26 @@ HypothesisMetrics evaluateHypothesis(const std::vector<StrokeTrace>& traces, Tes
                 for (const auto& p : pred) b = std::min(b, traceDist(p, s.intended[vi]));
                 if (b <= 2.5) ++hitC;
             }
-            ++nE;
-            const double etp = tracePolyDist(s.intended.back(), pred);
-            worstTip = std::max(worstTip, etp);
-            if (etp <= 2.5) ++hitE;
+            bool isSeam = false;
+            if (ignoreSeamTips && s.intended.size() >= 4) {
+                const size_t vi = s.intended.size() - 1;
+                const double segLen = traceDist(s.intended[vi - 1], s.intended[vi]);
+                if (segLen <= 16.0) {
+                    const md::Vec2& endPt = s.intended.back();
+                    for (size_t j = 0; j + 2 < vi; ++j) {
+                        if (traceSegDist(endPt, s.intended[j], s.intended[j + 1]) <= 1.2) {
+                            isSeam = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!isSeam) {
+                ++nE;
+                const double etp = tracePolyDist(s.intended.back(), pred);
+                worstTip = std::max(worstTip, etp);
+                if (etp <= 2.5) ++hitE;
+            }
         }
     }
 
@@ -1746,6 +1810,111 @@ void testSamplingAwareEngine1022() {
     logH("Coales50.0", balC50, robC50, evaluateHypothesis(trStr, TestHypothesis::Coalesce50));
 }
 
+void testSamplingFastEngine1023() {
+    const md::ScreenRect rect217{25, 838, 242, 1056}; // 217x218 px at 1080p
+    const md::TimingConfig p109 = md::makeTimingPreset(md::TimingProfile::Legacy109Exact);
+    const md::TimingConfig pBal = md::makeTimingPreset(md::TimingProfile::Fidelity1020);
+    const md::TimingConfig pRob = md::makeTimingPreset(md::TimingProfile::SamplingRobust);
+    const md::TimingConfig pStr = md::makeTimingPreset(md::TimingProfile::SamplingStrokeRel);
+    const md::TimingConfig pFast = md::makeTimingPreset(md::TimingProfile::SamplingFast);
+
+    const wchar_t* reg18[] = {
+        L"IIII", L"HHHH", L"KKKK", L"TTTT", L"LLLL", L"AAAA",
+        L"BBBB", L"DDDD", L"OOOO", L"RRRR", L"SSSS", L"GGGG",
+        L"FEEDER", L"BUY BKB", L"UNDERSTAND", L"STOP FEEDING MID",
+        L"DO U GET IT?", L"I HAVE A BIG DICK"
+    };
+
+    double minGapFast = 1e9;
+    std::vector<StrokeTrace> trBal, trRob, trFast;
+
+    std::printf("\n=== 1.0.23 Sampling-Aware Fast Matrix (217x218 px, 1080p) ===\n");
+    std::printf("Input              |  1.0.9 | Bal(20)| Rob(22)| StrRel | Fast(23) (vsBal, vsRob, StrPx/s, M+D+T)\n");
+    for (const wchar_t* s : reg18) {
+        const auto plan109 = md::planDrawing(s, rect217, p109.glyphSet);
+        const auto plan = md::planDrawing(s, rect217, pFast.glyphSet);
+
+        const auto e109 = md::estimateExecution(plan109, p109);
+        const auto eBal = md::estimateExecution(plan, pBal);
+        const auto eRob = md::estimateExecution(plan, pRob);
+        const auto eStr = md::estimateExecution(plan, pStr);
+        const auto eFast = md::estimateExecution(plan, pFast);
+
+        CHECK(eFast.durationMs < eBal.durationMs);
+        CHECK(eFast.durationMs < eRob.durationMs);
+        if (std::wcscmp(s, L"I HAVE A BIG DICK") == 0) {
+            CHECK(eFast.durationMs < 5550.0);
+            CHECK(eFast.durationMs < e109.durationMs * 0.82);
+            CHECK(eFast.expectedStraightPxPerSec >= 1400.0 && eFast.expectedStraightPxPerSec <= 1700.0);
+        }
+        if (std::wcscmp(s, L"IIII") == 0 || std::wcscmp(s, L"LLLL") == 0) {
+            CHECK(eFast.expectedStraightPxPerSec >= 1400.0 && eFast.expectedStraightPxPerSec <= 1700.0);
+        }
+
+        double gB = 1e9, gR = 1e9, gF = 1e9;
+        for (auto& st : extractStrokeTraces(plan, pBal, gB)) trBal.push_back(std::move(st));
+        for (auto& st : extractStrokeTraces(plan, pRob, gR)) trRob.push_back(std::move(st));
+        auto fTraces = extractStrokeTraces(plan, pFast, gF);
+        CHECK(fTraces.size() == plan.strokes.size());
+        if (fTraces.size() > 1) {
+            minGapFast = std::min(minGapFast, gF);
+        }
+        for (auto& st : fTraces) trFast.push_back(std::move(st));
+
+        const double pctBal = (eFast.durationMs - eBal.durationMs) * 100.0 / eBal.durationMs;
+        const double pctRob = (eFast.durationMs - eRob.durationMs) * 100.0 / eRob.durationMs;
+        std::printf("%-18ls | %5.2fs | %5.2fs | %5.2fs | %5.2fs | %5.2fs (%+5.1f%%, %+5.1f%%, %4.0f, %4.2f+%4.2f+%4.2f)\n",
+                    s,
+                    e109.durationMs / 1000.0,
+                    eBal.durationMs / 1000.0,
+                    eRob.durationMs / 1000.0,
+                    eStr.durationMs / 1000.0,
+                    eFast.durationMs / 1000.0,
+                    pctBal, pctRob,
+                    eFast.expectedStraightPxPerSec,
+                    eFast.moveDurationMs / 1000.0,
+                    eFast.dwellDurationMs / 1000.0,
+                    eFast.transitionDurationMs / 1000.0);
+    }
+
+    // Strict connector-line isolation must be preserved (>= 48ms release-to-move gap).
+    CHECK(minGapFast >= 48.0);
+
+    // Verify exposed-tip completeness and multi-hypothesis quality via evaluateHypothesis(..., ignoreSeamTips=true)
+    // alongside unmasked start/corner/RMSE invariants.
+    const TestHypothesis hyps[] = {
+        TestHypothesis::Global33, TestHypothesis::Global38, TestHypothesis::Global40,
+        TestHypothesis::Stroke495, TestHypothesis::Elapsed46, TestHypothesis::Coalesce50
+    };
+    const char* hypNames[] = {
+        "Global33.3", "Global38.0", "Global40.0", "StrRel49.5", "Elapsd46.0", "Coales50.0"
+    };
+    std::printf("--- 1.0.23 Multi-Hypothesis Check (Start / Corner / AllEnd / ExpEnd / RMSE) ---\n");
+    for (size_t hi = 0; hi < 6; ++hi) {
+        const auto mBal = evaluateHypothesis(trBal, hyps[hi]);
+        const auto mRob = evaluateHypothesis(trRob, hyps[hi]);
+        const auto mFast = evaluateHypothesis(trFast, hyps[hi]);
+        const auto mFastExp = evaluateHypothesis(trFast, hyps[hi], true);
+        std::printf("%-10s | Bal: St=%4.1f%% Cr=%4.1f%% End=%5.1f%% RMSE=%.2f | Rob: St=%4.1f%% Cr=%4.1f%% End=%5.1f%% RMSE=%.2f | Fast: St=%4.1f%% Cr=%4.1f%% End=%5.1f%% ExpEnd=%5.1f%%(w=%.1f) RMSE=%.2f\n",
+                    hypNames[hi],
+                    mBal.start25Pct, mBal.corner25Pct, mBal.end25Pct, mBal.rmsePx,
+                    mRob.start25Pct, mRob.corner25Pct, mRob.end25Pct, mRob.rmsePx,
+                    mFast.start25Pct, mFast.corner25Pct, mFast.end25Pct,
+                    mFastExp.end25Pct, mFastExp.worstTipPx, mFast.rmsePx);
+        CHECK(mFast.start25Pct >= mBal.start25Pct);
+        if (hi == 0 || hi >= 3) {
+            CHECK(mFast.start25Pct >= 98.0);
+        }
+        CHECK(mFast.corner25Pct > mBal.corner25Pct + 10.0);
+        if (hi != 4) {
+            CHECK(mFast.corner25Pct >= mRob.corner25Pct);
+            CHECK(mFast.rmsePx <= mRob.rmsePx);
+        }
+        CHECK(mFast.rmsePx < mBal.rmsePx * 0.90);
+        CHECK(mFastExp.end25Pct >= 99.5);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1763,6 +1932,7 @@ int main() {
     testAdaptiveVelocityAndTimingProfiles();
     testEndpointFidelityDiagnostics();
     testSamplingAwareEngine1022();
+    testSamplingFastEngine1023();
 
     Gdiplus::GdiplusShutdown(token);
 
