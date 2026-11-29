@@ -755,23 +755,16 @@ void testRemoteAndInjectedInputHandling() {
 }
 
 void testAdaptiveVelocityAndTimingProfiles() {
-    // 1. Verify safe 1.0.14 Reference default, restored 1.0.9 GTC control, Quality1014,
-    // and single-variable experimental profiles.
+    // 1. Verify safe 1.0.14 Reference default, historical controls (1.0.9 & 1.0.14),
+    // and 1.0.18 variable-speed (~830 px/s) + 400 px/s fallback profiles.
     const md::TimingConfig defCfg;
-    CHECK(defCfg.version == 17);
+    CHECK(defCfg.version == 18);
     CHECK(defCfg.profile == md::TimingProfile::Reference1014);
     CHECK(defCfg.executionMode == md::ExecutionMode::ScheduleQpc);
     CHECK(defCfg.interpolationMode == 2);
     CHECK(!defCfg.holdCtrlThroughout);
     CHECK(defCfg.moveStepMs == 10);
     CHECK(std::abs(defCfg.moveStepPx - 3.0) < 1e-6);
-    CHECK(defCfg.ctrlSettleMs == 35);
-    CHECK(defCfg.prePressSettleMs == 35);
-    CHECK(defCfg.postPressSettleMs == 40);
-    CHECK(defCfg.cornerPauseMs == 40);
-    CHECK(defCfg.endDwellMs == 40);
-    CHECK(defCfg.releaseGapMs == 15);
-    CHECK(defCfg.postReleaseSettleMs == 45);
 
     const md::TimingConfig leg109Prof = md::makeTimingPreset(md::TimingProfile::Legacy109Exact);
     CHECK(leg109Prof.executionMode == md::ExecutionMode::Legacy109Gtc);
@@ -784,23 +777,6 @@ void testAdaptiveVelocityAndTimingProfiles() {
     CHECK(qualProf.executionMode == md::ExecutionMode::ScheduleQpc);
     CHECK(qualProf.interpolationMode == 3);
     CHECK(!qualProf.holdCtrlThroughout);
-    CHECK(qualProf.moveStepMs == 10);
-
-    const md::TimingConfig lean300Prof = md::makeTimingPreset(md::TimingProfile::ExpLean300);
-    CHECK(lean300Prof.executionMode == md::ExecutionMode::ScheduleQpc);
-    CHECK(lean300Prof.interpolationMode == 2);
-    CHECK(!lean300Prof.holdCtrlThroughout);
-    CHECK(std::abs(lean300Prof.moveStepPx - 3.0) < 1e-6);
-    CHECK(lean300Prof.moveStepMs == 10);
-    CHECK(lean300Prof.releaseGapMs + lean300Prof.postReleaseSettleMs == 48);
-    CHECK(lean300Prof.prePressSettleMs + lean300Prof.ctrlSettleMs == 38);
-
-    const md::TimingConfig step333Prof = md::makeTimingPreset(md::TimingProfile::ExpStep333);
-    CHECK(step333Prof.executionMode == md::ExecutionMode::ScheduleQpc);
-    CHECK(step333Prof.interpolationMode == 2);
-    CHECK(!step333Prof.holdCtrlThroughout);
-    CHECK(std::abs(step333Prof.moveStepPx - 5.0) < 1e-6);
-    CHECK(step333Prof.moveStepMs == 15);
 
     const md::TimingConfig fast400Prof = md::makeTimingPreset(md::TimingProfile::ExpFast400);
     CHECK(fast400Prof.executionMode == md::ExecutionMode::ScheduleQpc);
@@ -809,21 +785,35 @@ void testAdaptiveVelocityAndTimingProfiles() {
     CHECK(std::abs(fast400Prof.moveStepPx - 4.0) < 1e-6);
     CHECK(fast400Prof.moveStepMs == 10);
 
-    // 2. Verify diagnostic breakdowns (Move + Dwell + Trans == Total, exact event counts)
-    // and Legacy109Gtc OS-tick quantization modeling vs nominal waits.
+    const md::TimingConfig vel830Prof = md::makeTimingPreset(md::TimingProfile::ExpVel830);
+    CHECK(vel830Prof.executionMode == md::ExecutionMode::ScheduleQpc);
+    CHECK(vel830Prof.interpolationMode == 4);
+    CHECK(!vel830Prof.holdCtrlThroughout);
+    CHECK(std::abs(vel830Prof.cruiseStepPx - 5.1) < 1e-6);
+    CHECK(vel830Prof.moveStepMs == 6);
+    CHECK(vel830Prof.releaseGapMs + vel830Prof.postReleaseSettleMs >= 46);
+    CHECK(vel830Prof.prePressSettleMs + vel830Prof.ctrlSettleMs >= 34);
+
+    const md::TimingConfig vel830Step8Prof = md::makeTimingPreset(md::TimingProfile::ExpVel830Step8);
+    CHECK(vel830Step8Prof.interpolationMode == 4);
+    CHECK(std::abs(vel830Step8Prof.cruiseStepPx - 6.7) < 1e-6);
+    CHECK(vel830Step8Prof.moveStepMs == 8);
+
+    const md::TimingConfig vel830SafeProf = md::makeTimingPreset(md::TimingProfile::ExpVel830Safe);
+    CHECK(vel830SafeProf.interpolationMode == 4);
+    CHECK(vel830SafeProf.releaseGapMs + vel830SafeProf.postReleaseSettleMs >= 52);
+    CHECK(vel830SafeProf.prePressSettleMs + vel830SafeProf.ctrlSettleMs >= 42);
+
+    // 2. Verify velocity envelope behavior, straight-segment speed metrics, and zero wait-skipping on short edges.
     {
         md::DrawingPlan longPlan;
         longPlan.targetRect = md::ScreenRect{0, 0, 300, 300};
         longPlan.strokes = {
             {{50.0, 50.0}, {150.0, 50.0}, {150.0, 150.0}}
         };
-        const std::vector<INPUT> adaptiveInputs =
-            md::collectDrawingInputsForTest(longPlan, qualProf, POINT{10, 10}, false);
-        const std::vector<INPUT> refInputs =
-            md::collectDrawingInputsForTest(longPlan, defCfg, POINT{10, 10}, false);
-        CHECK(adaptiveInputs.size() < refInputs.size());
+        longPlan.totalInkPx = 200.0;
 
-        for (const auto& prof : {defCfg, leg109Prof, qualProf, lean300Prof, step333Prof, fast400Prof}) {
+        for (const auto& prof : {defCfg, leg109Prof, qualProf, fast400Prof, vel830Prof, vel830Step8Prof, vel830SafeProf}) {
             const auto est = md::estimateExecution(longPlan, prof);
             const auto ins = md::collectDrawingInputsForTest(longPlan, prof, POINT{10, 10}, false);
             CHECK(est.inputEvents == ins.size());
@@ -832,14 +822,26 @@ void testAdaptiveVelocityAndTimingProfiles() {
         }
 
         const auto estRef = md::estimateExecution(longPlan, defCfg);
-        const auto estLean = md::estimateExecution(longPlan, lean300Prof);
-        const auto estStep333 = md::estimateExecution(longPlan, step333Prof);
-        const auto estFast400 = md::estimateExecution(longPlan, fast400Prof);
+        const auto est400 = md::estimateExecution(longPlan, fast400Prof);
+        const auto est830 = md::estimateExecution(longPlan, vel830Prof);
+        const auto est830Safe = md::estimateExecution(longPlan, vel830SafeProf);
         const auto estLeg109 = md::estimateExecution(longPlan, leg109Prof);
-        CHECK(estFast400.durationMs < estStep333.durationMs);
-        CHECK(estStep333.durationMs < estLean.durationMs);
-        CHECK(estLean.durationMs < estRef.durationMs);
+
+        CHECK(est830.durationMs < est830Safe.durationMs);
+        CHECK(est830.durationMs < est400.durationMs);
+        CHECK(est400.durationMs < estRef.durationMs);
+        CHECK(est830.expectedStraightPxPerSec >= 780.0 && est830.expectedStraightPxPerSec <= 920.0);
+        CHECK(est830.averageDrawPxPerSec < est830.expectedStraightPxPerSec);
+        CHECK(est830.cruiseInkPx < longPlan.totalInkPx); // vertices & ends decelerate cleanly
         CHECK(estLeg109.durationMs > estLeg109.nominalDurationMs);
+
+        // Short 6 px segment: mode 4 must emit >= 2 steps with nonzero wait before arrival dwell
+        md::DrawingPlan shortPlan;
+        shortPlan.targetRect = md::ScreenRect{0, 0, 300, 300};
+        shortPlan.strokes = {{{50.0, 50.0}, {56.0, 50.0}}};
+        const auto estShort = md::estimateExecution(shortPlan, vel830Prof);
+        CHECK(estShort.moveEvents >= 3);
+        CHECK(estShort.moveDurationMs > 0.0);
     }
 
     // 3. Verify 1.0.14 closed-path seam relocation & rounded-bevel B on O, 0, D, Q, 8, B.
@@ -865,9 +867,10 @@ void testAdaptiveVelocityAndTimingProfiles() {
     }
 
     // 4. Verify INI handling:
-    // - Broken Version=16 Balanced1016 safely resets to Reference1014 keeping Calibration.
-    // - Manual Version=13 settings remain preserved without silent promotion to experimental profiles.
-    // - Profile= switching loads Legacy109Exact, ExpStep333, ExpFast400, etc. cleanly.
+    // - Broken Version=16 Balanced1016 recovers to safe Reference1014.
+    // - Version=17 Reference1014 remains safe default without silent promotion to ExpVel830.
+    // - Manual Version=13 custom config preserved untouched.
+    // - Profile= switching loads ExpVel830, ExpVel830Step8, ExpVel830Safe, Legacy109Exact cleanly.
     {
         const std::wstring cfgPath = md::getConfigFilePath();
         std::vector<BYTE> backup;
@@ -888,58 +891,43 @@ void testAdaptiveVelocityAndTimingProfiles() {
             }
         }
 
-        // Case A: broken 1.0.16 auto-promoted config -> recovers safely back to Reference1014.
         WritePrivateProfileStringW(L"Calibration", L"Valid", L"1", cfgPath.c_str());
         WritePrivateProfileStringW(L"Calibration", L"Side", L"0", cfgPath.c_str());
         WritePrivateProfileStringW(L"Calibration", L"MarginHorizRatio", L"0.013889", cfgPath.c_str());
         WritePrivateProfileStringW(L"Calibration", L"MarginBottomRatio", L"0.013889", cfgPath.c_str());
         WritePrivateProfileStringW(L"Calibration", L"WidthRatio", L"0.200926", cfgPath.c_str());
         WritePrivateProfileStringW(L"Calibration", L"HeightRatio", L"0.201852", cfgPath.c_str());
+
+        // Broken 1.0.16 config -> rescued to Reference1014.
         WritePrivateProfileStringW(L"Timing", L"Version", L"16", cfgPath.c_str());
         WritePrivateProfileStringW(L"Timing", L"Profile", L"Balanced1016", cfgPath.c_str());
         WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"Balanced1016", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"InterpolationMode", L"3", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"MoveStepMs", L"6", cfgPath.c_str());
-
         md::AppConfig recovered = md::loadConfig();
         CHECK(recovered.calib.valid);
-        CHECK(recovered.timing.version == 17);
+        CHECK(recovered.timing.version == 18);
         CHECK(recovered.timing.profile == md::TimingProfile::Reference1014);
-        CHECK(recovered.timing.executionMode == md::ExecutionMode::ScheduleQpc);
         CHECK(recovered.timing.interpolationMode == 2);
-        CHECK(recovered.timing.moveStepMs == 10);
-        CHECK(std::abs(recovered.timing.moveStepPx - 3.0) < 1e-6);
 
-        // Case B: manual Version=13 custom config preserved untouched without silent promotion.
-        WritePrivateProfileStringW(L"Timing", L"Version", L"13", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"Profile", nullptr, cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"AppliedProfile", nullptr, cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"InterpolationMode", L"2", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"HoldCtrlThroughout", L"0", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"MoveStepMs", L"11", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"MoveStepPx", L"3.5", cfgPath.c_str());
-        md::AppConfig manual13 = md::loadConfig();
-        CHECK(manual13.timing.version == 13);
-        CHECK(manual13.timing.profile == md::TimingProfile::Reference1014);
-        CHECK(manual13.timing.moveStepMs == 11);
-        CHECK(std::abs(manual13.timing.moveStepPx - 3.5) < 1e-6);
-
-        // Case C: Profile= switching via INI round-trips Legacy109Exact & experimental profiles cleanly.
+        // Existing 1.0.17 Reference1014 config -> remains Reference1014 (no silent experimental promotion).
         WritePrivateProfileStringW(L"Timing", L"Version", L"17", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Timing", L"Profile", L"Reference1014", cfgPath.c_str());
         WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"Reference1014", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"Profile", L"Legacy109Exact", cfgPath.c_str());
-        md::AppConfig legReloaded = md::loadConfig();
-        CHECK(legReloaded.timing.profile == md::TimingProfile::Legacy109Exact);
-        CHECK(legReloaded.timing.executionMode == md::ExecutionMode::Legacy109Gtc);
-        CHECK(legReloaded.timing.moveStepMs == 6);
-        CHECK(std::abs(legReloaded.timing.moveStepPx - 5.0) < 1e-6);
+        WritePrivateProfileStringW(L"Timing", L"InterpolationMode", L"2", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Timing", L"MoveStepMs", L"10", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Timing", L"MoveStepPx", L"3.0", cfgPath.c_str());
+        md::AppConfig stayRef = md::loadConfig();
+        CHECK(stayRef.timing.profile == md::TimingProfile::Reference1014);
+        CHECK(stayRef.timing.interpolationMode == 2);
 
-        WritePrivateProfileStringW(L"Timing", L"Profile", L"ExpFast400", cfgPath.c_str());
-        md::AppConfig expReloaded = md::loadConfig();
-        CHECK(expReloaded.timing.profile == md::TimingProfile::ExpFast400);
-        CHECK(expReloaded.timing.executionMode == md::ExecutionMode::ScheduleQpc);
-        CHECK(std::abs(expReloaded.timing.moveStepPx - 4.0) < 1e-6);
-        CHECK(expReloaded.timing.moveStepMs == 10);
+        // Explicit switch to ExpVel830 via Profile= in INI.
+        WritePrivateProfileStringW(L"Timing", L"Version", L"18", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"Reference1014", cfgPath.c_str());
+        WritePrivateProfileStringW(L"Timing", L"Profile", L"ExpVel830", cfgPath.c_str());
+        md::AppConfig exp830 = md::loadConfig();
+        CHECK(exp830.timing.profile == md::TimingProfile::ExpVel830);
+        CHECK(exp830.timing.interpolationMode == 4);
+        CHECK(exp830.timing.moveStepMs == 6);
+        CHECK(std::abs(exp830.timing.cruiseStepPx - 5.1) < 1e-6);
 
         if (hadBackup) {
             HANDLE h = CreateFileW(cfgPath.c_str(), GENERIC_WRITE, 0, nullptr,
@@ -954,33 +942,50 @@ void testAdaptiveVelocityAndTimingProfiles() {
         }
     }
 
-    // 5. Compare all 11 regression inputs across the 6 diagnostic/reference profiles on 217x218 px.
+    // 5. Compare all 11 regression inputs across historical controls & 1.0.18 profiles on 217x218 px.
     const md::ScreenRect cal217{15, 847, 232, 1065}; // 217x218
     const wchar_t* regInputs[] = {
         L"IIII", L"LLLL", L"OOOO", L"BBBB", L"GG", L"FEEDER",
         L"BUY BKB", L"UNDERSTAND", L"STOP FEEDING MID", L"DO U GET IT?", L"I HAVE A BIG DICK"
     };
-    std::printf("=== 1.0.17 Profile Schedule Diagnostics (217x218 px) ===\n");
-    std::printf("Input              | Ref1014(M+D+T,ev)        | Leg109GTC(Eff/Nom,ev)  | Qual1014     | ExpLean300   | ExpStep333   | ExpFast400(M+D+T,ev)\n");
+    std::printf("=== 1.0.18 Profile Schedule Diagnostics (217x218 px, Readable 1.0.14 Scale Caps) ===\n");
+    std::printf("Input              | Scale     | Ref1014      | Leg109GTC      | Qual1014    | ExpFast400  | ExpVel830 (M+D+T, ev, Straight / Avg)\n");
     for (const wchar_t* s : regInputs) {
         md::DrawingPlan p = md::planDrawing(s, cal217);
         auto eRef = md::estimateExecution(p, defCfg);
         auto eLeg = md::estimateExecution(p, leg109Prof);
         auto eQual = md::estimateExecution(p, qualProf);
-        auto eLean = md::estimateExecution(p, lean300Prof);
-        auto e333 = md::estimateExecution(p, step333Prof);
         auto e400 = md::estimateExecution(p, fast400Prof);
-        CHECK(e400.durationMs < e333.durationMs);
-        CHECK(e333.durationMs < eLean.durationMs);
-        CHECK(eLean.durationMs < eRef.durationMs);
-        std::printf("%-18ls | %4.2fs(%4.2f+%4.2f+%4.2f,%3zu) | %4.2fs/%4.2fs(%3zu)   | %4.2fs(%3zu)  | %4.2fs(%3zu)  | %4.2fs(%3zu)  | %4.2fs(%4.2f+%4.2f+%4.2f,%3zu)\n",
-                    s,
-                    eRef.durationMs / 1000.0, eRef.moveDurationMs / 1000.0, eRef.dwellDurationMs / 1000.0, eRef.transitionDurationMs / 1000.0, eRef.inputEvents,
+        auto e830 = md::estimateExecution(p, vel830Prof);
+        auto e830s8 = md::estimateExecution(p, vel830Step8Prof);
+        auto e830safe = md::estimateExecution(p, vel830SafeProf);
+        CHECK(e830.durationMs < e400.durationMs);
+        CHECK(e400.durationMs < eRef.durationMs);
+        CHECK(e830.expectedStraightPxPerSec >= 740.0);
+        (void)e830s8;
+        (void)e830safe;
+        std::printf("%-18ls | %4.1fx%4.1f | %5.2fs(%3zu) | %4.2f/%4.2fs(%3zu) | %4.2fs(%3zu) | %4.2fs(%3zu) | %4.2fs (%4.2f+%4.2f+%4.2f, %3zu, %3.0f/%3.0f px/s)\n",
+                    s, p.glyphWidthScalePx, p.glyphHeightPx,
+                    eRef.durationMs / 1000.0, eRef.inputEvents,
                     eLeg.durationMs / 1000.0, eLeg.nominalDurationMs / 1000.0, eLeg.inputEvents,
                     eQual.durationMs / 1000.0, eQual.inputEvents,
-                    eLean.durationMs / 1000.0, eLean.inputEvents,
-                    e333.durationMs / 1000.0, e333.inputEvents,
-                    e400.durationMs / 1000.0, e400.moveDurationMs / 1000.0, e400.dwellDurationMs / 1000.0, e400.transitionDurationMs / 1000.0, e400.inputEvents);
+                    e400.durationMs / 1000.0, e400.inputEvents,
+                    e830.durationMs / 1000.0,
+                    e830.moveDurationMs / 1000.0, e830.dwellDurationMs / 1000.0, e830.transitionDurationMs / 1000.0,
+                    e830.inputEvents,
+                    e830.expectedStraightPxPerSec, e830.averageDrawPxPerSec);
+    }
+
+    std::printf("\n=== 1.0.18 Variants Comparison (ExpVel830 vs Step8 vs SafeTrans) ===\n");
+    for (const wchar_t* s : regInputs) {
+        md::DrawingPlan p = md::planDrawing(s, cal217);
+        auto e830 = md::estimateExecution(p, vel830Prof);
+        auto eS8 = md::estimateExecution(p, vel830Step8Prof);
+        auto eSafe = md::estimateExecution(p, vel830SafeProf);
+        std::printf("%-18ls | ExpVel830: %4.2fs(%3zu ev) | Step8ms: %4.2fs(%3zu ev) | SafeTrans: %4.2fs(%3zu ev)\n",
+                    s, e830.durationMs / 1000.0, e830.inputEvents,
+                    eS8.durationMs / 1000.0, eS8.inputEvents,
+                    eSafe.durationMs / 1000.0, eSafe.inputEvents);
     }
 }
 

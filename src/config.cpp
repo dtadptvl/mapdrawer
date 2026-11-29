@@ -64,7 +64,7 @@ TimingConfig readNumericTimingFields(const std::wstring& path, TimingConfig base
                                                static_cast<int>(base.executionMode), path), 0, 1) == 1)
                              ? ExecutionMode::Legacy109Gtc
                              : ExecutionMode::ScheduleQpc;
-    base.interpolationMode = std::clamp(getIniInt(L"Timing", L"InterpolationMode", base.interpolationMode, path), 0, 3);
+    base.interpolationMode = std::clamp(getIniInt(L"Timing", L"InterpolationMode", base.interpolationMode, path), 0, 4);
     base.holdCtrlThroughout = (getIniInt(L"Timing", L"HoldCtrlThroughout", base.holdCtrlThroughout ? 1 : 0, path) != 0);
     base.initialSettleMs = std::clamp(getIniInt(L"Timing", L"InitialSettleMs", base.initialSettleMs, path), 5, 300);
     base.ctrlSettleMs = std::clamp(getIniInt(L"Timing", L"CtrlSettleMs", base.ctrlSettleMs, path), 1, 150);
@@ -73,11 +73,16 @@ TimingConfig readNumericTimingFields(const std::wstring& path, TimingConfig base
     base.moveStepMs = std::clamp(getIniInt(L"Timing", L"MoveStepMs", base.moveStepMs, path), 0, 50);
     base.moveStepPx = std::clamp(getIniDouble(L"Timing", L"MoveStepPx", base.moveStepPx, path), 1.0, 100.0);
     base.cruiseStepPx = std::clamp(getIniDouble(L"Timing", L"CruiseStepPx", base.cruiseStepPx, path), 1.5, 40.0);
+    base.approachStepPx = std::clamp(getIniDouble(L"Timing", L"ApproachStepPx", base.approachStepPx, path), 1.0, 20.0);
+    base.approachStepMs = std::clamp(getIniInt(L"Timing", L"ApproachStepMs", base.approachStepMs, path), 1, 50);
     base.nearCornerStepPx = std::clamp(getIniDouble(L"Timing", L"NearCornerStepPx", base.nearCornerStepPx, path), 1.0, 20.0);
+    base.bevelStepMs = std::clamp(getIniInt(L"Timing", L"BevelStepMs", base.bevelStepMs, path), 1, 50);
     base.cornerStepPx = std::clamp(getIniDouble(L"Timing", L"CornerStepPx", base.cornerStepPx, path), 1.0, 20.0);
+    base.cornerStepMs = std::clamp(getIniInt(L"Timing", L"CornerStepMs", base.cornerStepMs, path), 1, 50);
     base.reversalStepPx = std::clamp(getIniDouble(L"Timing", L"ReversalStepPx", base.reversalStepPx, path), 1.0, 20.0);
     base.reversalStepMs = std::clamp(getIniInt(L"Timing", L"ReversalStepMs", base.reversalStepMs, path), 1, 50);
     base.endpointStepPx = std::clamp(getIniDouble(L"Timing", L"EndpointStepPx", base.endpointStepPx, path), 1.0, 20.0);
+    base.endpointStepMs = std::clamp(getIniInt(L"Timing", L"EndpointStepMs", base.endpointStepMs, path), 1, 50);
     base.precisionZonePx = std::clamp(getIniDouble(L"Timing", L"PrecisionZonePx", base.precisionZonePx, path), 2.0, 30.0);
     base.bevelPauseMs = std::clamp(getIniInt(L"Timing", L"BevelPauseMs", base.bevelPauseMs, path), 0, 100);
     base.cornerPauseMs = std::clamp(getIniInt(L"Timing", L"CornerPauseMs", base.cornerPauseMs, path), 0, 100);
@@ -97,9 +102,10 @@ const wchar_t* timingProfileKeyName(TimingProfile profile) {
     case TimingProfile::Reference1014:  return L"Reference1014";
     case TimingProfile::Legacy109Exact: return L"Legacy109Exact";
     case TimingProfile::Quality1014:    return L"Quality1014";
-    case TimingProfile::ExpLean300:     return L"ExpLean300";
-    case TimingProfile::ExpStep333:     return L"ExpStep333";
     case TimingProfile::ExpFast400:     return L"ExpFast400";
+    case TimingProfile::ExpVel830:      return L"ExpVel830";
+    case TimingProfile::ExpVel830Step8: return L"ExpVel830Step8";
+    case TimingProfile::ExpVel830Safe:  return L"ExpVel830Safe";
     case TimingProfile::Custom:         return L"Custom";
     }
     return L"Reference1014";
@@ -119,48 +125,81 @@ TimingProfile parseTimingProfileName(const std::wstring& name) {
         equalsInsensitive(name, L"AdaptiveVelocity")) {
         return TimingProfile::Quality1014;
     }
-    if (equalsInsensitive(name, L"ExpLean300")) {
-        return TimingProfile::ExpLean300;
-    }
-    if (equalsInsensitive(name, L"ExpStep333")) {
-        return TimingProfile::ExpStep333;
-    }
     if (equalsInsensitive(name, L"ExpFast400")) {
         return TimingProfile::ExpFast400;
+    }
+    if (equalsInsensitive(name, L"ExpVel830")) {
+        return TimingProfile::ExpVel830;
+    }
+    if (equalsInsensitive(name, L"ExpVel830Step8")) {
+        return TimingProfile::ExpVel830Step8;
+    }
+    if (equalsInsensitive(name, L"ExpVel830Safe")) {
+        return TimingProfile::ExpVel830Safe;
     }
     if (equalsInsensitive(name, L"Custom")) {
         return TimingProfile::Custom;
     }
-    // Deprecated 1.0.15/1.0.16 experimental presets map back to safe Reference1014.
+    // Deprecated 1.0.15/1.0.16/1.0.17 intermediate names fall back safely to Reference1014.
     return TimingProfile::Reference1014;
 }
 
-TimingConfig makeLeanExperimentPreset(TimingProfile profile, double moveStepPx, int moveStepMs) {
+TimingConfig makeVelocityEnvelopePreset(TimingProfile profile,
+                                        double cruiseStepPx,
+                                        int moveStepMs,
+                                        bool extraSafeTransitions) {
     TimingConfig cfg;
     cfg.executionMode = ExecutionMode::ScheduleQpc;
     cfg.profile = profile;
     cfg.appliedProfile = profile;
-    cfg.interpolationMode = 2; // dense linear QPC stepping
+    cfg.interpolationMode = 4; // 1.0.18 asymmetric velocity envelope
     cfg.holdCtrlThroughout = false;
-    cfg.initialSettleMs = 50;
-    cfg.releaseGapMs = 12;        // 12 + 36 = 48 ms strictly before cursor teleport (> 1 Dota 30Hz tick)
-    cfg.postReleaseSettleMs = 36;
-    cfg.prePressSettleMs = 22;    // 22 + 16 = 38 ms after teleport before LEFTDOWN
-    cfg.ctrlSettleMs = 16;
-    cfg.postPressSettleMs = 22;   // settle before first drag step
-    cfg.moveStepPx = moveStepPx;
+    cfg.moveStepPx = cruiseStepPx;
     cfg.moveStepMs = moveStepMs;
-    cfg.bevelPauseMs = 12;
-    cfg.cornerPauseMs = 18;
-    cfg.reversalPauseMs = 20;
-    cfg.endDwellMs = 18;
-    cfg.finalSettleMs = 15;
+    cfg.cruiseStepPx = cruiseStepPx;
+    cfg.approachStepPx = 3.8;
+    cfg.approachStepMs = 9;
+    cfg.nearCornerStepPx = 3.5;
+    cfg.bevelStepMs = 8;
+    cfg.cornerStepPx = 2.5;
+    cfg.cornerStepMs = 10;
+    cfg.endpointStepPx = 2.5;
+    cfg.endpointStepMs = 10;
+    cfg.reversalStepPx = 2.0;
+    cfg.reversalStepMs = 10;
+    cfg.precisionZonePx = 4.0;
+
+    if (extraSafeTransitions) {
+        cfg.initialSettleMs = 60;
+        cfg.releaseGapMs = 14;        // 52 ms strictly before cursor move
+        cfg.postReleaseSettleMs = 38;
+        cfg.prePressSettleMs = 24;    // 42 ms after move before LEFTDOWN
+        cfg.ctrlSettleMs = 18;
+        cfg.postPressSettleMs = 26;
+        cfg.bevelPauseMs = 10;
+        cfg.cornerPauseMs = 22;
+        cfg.reversalPauseMs = 26;
+        cfg.endDwellMs = 22;
+        cfg.finalSettleMs = 15;
+    } else {
+        cfg.initialSettleMs = 50;
+        cfg.releaseGapMs = 10;        // 46 ms strictly before cursor move (> 30Hz Dota tick)
+        cfg.postReleaseSettleMs = 36;
+        cfg.prePressSettleMs = 20;    // 34 ms after move before LEFTDOWN
+        cfg.ctrlSettleMs = 14;
+        cfg.postPressSettleMs = 20;
+        cfg.bevelPauseMs = 8;
+        cfg.cornerPauseMs = 18;
+        cfg.reversalPauseMs = 24;
+        cfg.endDwellMs = 20;
+        cfg.finalSettleMs = 12;
+    }
     cfg.waitModifiersMs = 150;
     return cfg;
 }
 
 TimingConfig makeTimingPreset(TimingProfile profile) {
-    TimingConfig cfg; // starts at verified 1.0.14 Reference1014 default (Version=17)
+    TimingConfig cfg; // starts at verified 1.0.14 Reference1014 default (Version=18)
     if (profile == TimingProfile::Reference1014 || profile == TimingProfile::Custom) {
         cfg.profile = profile;
         cfg.appliedProfile = profile;
@@ -191,19 +230,40 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
         return cfg;
     }
 
-    if (profile == TimingProfile::ExpLean300) {
-        // Isolates lean transitions/dwells at proven 3.0px/10ms (300px/s) velocity.
-        return makeLeanExperimentPreset(TimingProfile::ExpLean300, 3.0, 10);
-    }
-
-    if (profile == TimingProfile::ExpStep333) {
-        // Isolates 5.0px/15ms (333px/s) deterministic QPC cadence matching 1.0.9 real effective speed.
-        return makeLeanExperimentPreset(TimingProfile::ExpStep333, 5.0, 15);
-    }
-
     if (profile == TimingProfile::ExpFast400) {
-        // Isolates +33% velocity bump to 4.0px/10ms (400px/s) with lean verified transitions.
-        return makeLeanExperimentPreset(TimingProfile::ExpFast400, 4.0, 10);
+        // Uniform 4.0px/10ms (400px/s) dense fallback candidate with verified 48/38/22ms transitions.
+        cfg.executionMode = ExecutionMode::ScheduleQpc;
+        cfg.profile = TimingProfile::ExpFast400;
+        cfg.appliedProfile = TimingProfile::ExpFast400;
+        cfg.interpolationMode = 2;
+        cfg.holdCtrlThroughout = false;
+        cfg.initialSettleMs = 50;
+        cfg.releaseGapMs = 12;
+        cfg.postReleaseSettleMs = 36;
+        cfg.prePressSettleMs = 22;
+        cfg.ctrlSettleMs = 16;
+        cfg.postPressSettleMs = 22;
+        cfg.moveStepPx = 4.0;
+        cfg.moveStepMs = 10;
+        cfg.bevelPauseMs = 12;
+        cfg.cornerPauseMs = 18;
+        cfg.reversalPauseMs = 20;
+        cfg.endDwellMs = 18;
+        cfg.finalSettleMs = 15;
+        cfg.waitModifiersMs = 150;
+        return cfg;
+    }
+
+    if (profile == TimingProfile::ExpVel830) {
+        return makeVelocityEnvelopePreset(TimingProfile::ExpVel830, 5.1, 6, false);
+    }
+
+    if (profile == TimingProfile::ExpVel830Step8) {
+        return makeVelocityEnvelopePreset(TimingProfile::ExpVel830Step8, 6.7, 8, false);
+    }
+
+    if (profile == TimingProfile::ExpVel830Safe) {
+        return makeVelocityEnvelopePreset(TimingProfile::ExpVel830Safe, 5.1, 6, true);
     }
 
     // Quality1014: exact historical 1.0.14 AdaptiveFast control.
@@ -280,14 +340,13 @@ AppConfig loadConfig() {
     }
 
     const int timingVersion = getIniInt(L"Timing", L"Version", 1, path);
-    if (timingVersion >= 17) {
+    if (timingVersion >= 18) {
         const std::wstring profStr = getIniString(L"Timing", L"Profile", L"Reference1014", path);
         const std::wstring appliedStr = getIniString(L"Timing", L"AppliedProfile", L"", path);
 
         const TimingProfile requested = parseTimingProfileName(profStr);
         const TimingProfile applied = appliedStr.empty() ? requested : parseTimingProfileName(appliedStr);
         if (!appliedStr.empty() && requested != TimingProfile::Custom && requested != applied) {
-            // User switched Profile= in config.ini: apply the newly chosen preset cleanly.
             applyTimingPreset(cfg.timing, requested);
             cfg.timing.version = std::max(cfg.timing.version, timingVersion);
             if (cfg.calib.valid) {
@@ -309,7 +368,6 @@ AppConfig loadConfig() {
              equalsInsensitive(profStr, L"Speed") ||
              equalsInsensitive(profStr, L"AdaptiveHoldCtrl"));
         if (wasBrokenExperimentalDefault) {
-            // Recover cleanly from broken 1.0.16 experimental auto-promotion back to safe Reference1014.
             applyTimingPreset(cfg.timing, TimingProfile::Reference1014);
             if (cfg.calib.valid) {
                 saveConfig(cfg);
@@ -317,14 +375,21 @@ AppConfig loadConfig() {
             return cfg;
         }
 
-        // Preserve existing manual V13/V14/V15 timing numbers without silently promoting experimental defaults.
+        // Keep Reference1014 as safe default and preserve explicit user presets/custom numbers without silent promotion.
         const TimingProfile requested = profStr.empty() ? TimingProfile::Reference1014 : parseTimingProfileName(profStr);
+        if (requested == TimingProfile::Reference1014 && !profStr.empty() &&
+            (equalsInsensitive(profStr, L"ExpLean300") || equalsInsensitive(profStr, L"ExpStep333"))) {
+            applyTimingPreset(cfg.timing, TimingProfile::Reference1014);
+            if (cfg.calib.valid) {
+                saveConfig(cfg);
+            }
+            return cfg;
+        }
         cfg.timing = readNumericTimingFields(path, makeTimingPreset(requested));
         cfg.timing.version = timingVersion;
         cfg.timing.profile = requested;
         cfg.timing.appliedProfile = requested;
     } else if (cfg.calib.valid) {
-        // Pre-1.0.12 configs initialize to verified Reference1014 defaults while preserving calibration.
         saveConfig(cfg);
     }
 
@@ -357,11 +422,16 @@ bool saveConfig(const AppConfig& cfg) {
     writeIniInt(L"Timing", L"MoveStepMs", cfg.timing.moveStepMs, path);
     writeIniDouble(L"Timing", L"MoveStepPx", cfg.timing.moveStepPx, path);
     writeIniDouble(L"Timing", L"CruiseStepPx", cfg.timing.cruiseStepPx, path);
+    writeIniDouble(L"Timing", L"ApproachStepPx", cfg.timing.approachStepPx, path);
+    writeIniInt(L"Timing", L"ApproachStepMs", cfg.timing.approachStepMs, path);
     writeIniDouble(L"Timing", L"NearCornerStepPx", cfg.timing.nearCornerStepPx, path);
+    writeIniInt(L"Timing", L"BevelStepMs", cfg.timing.bevelStepMs, path);
     writeIniDouble(L"Timing", L"CornerStepPx", cfg.timing.cornerStepPx, path);
+    writeIniInt(L"Timing", L"CornerStepMs", cfg.timing.cornerStepMs, path);
     writeIniDouble(L"Timing", L"ReversalStepPx", cfg.timing.reversalStepPx, path);
     writeIniInt(L"Timing", L"ReversalStepMs", cfg.timing.reversalStepMs, path);
     writeIniDouble(L"Timing", L"EndpointStepPx", cfg.timing.endpointStepPx, path);
+    writeIniInt(L"Timing", L"EndpointStepMs", cfg.timing.endpointStepMs, path);
     writeIniDouble(L"Timing", L"PrecisionZonePx", cfg.timing.precisionZonePx, path);
     writeIniInt(L"Timing", L"BevelPauseMs", cfg.timing.bevelPauseMs, path);
     writeIniInt(L"Timing", L"CornerPauseMs", cfg.timing.cornerPauseMs, path);

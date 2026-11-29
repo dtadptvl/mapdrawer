@@ -2,6 +2,17 @@
 
 All notable releases and engineering iterations for **MapDrawer** use semantic versioning (`1.0.x`).
 
+## 1.0.18 — High-Speed Velocity Envelope (~830 px/s) & 1.0.14 Proportion Restoration
+- **Why `1.0.17` Looked Slightly Worse Than `1.0.14` + Timer Overshoot Findings**:
+  - `1.0.15`–`1.0.17` enforced aggressive height ceilings (`{58, 52, 48} px` on 1080p) vs `1.0.14`'s larger natural proportions (`84 px` / `54.5 px`), crowding small glyphs while still crawling at `300 px/s`. Restored `{68.0, 60.0, 54.0} px` readable ceilings so 3-line phrases (`DO U GET IT?`, `I HAVE A BIG DICK`, `STOP FEEDING MID`) render at exact `1.0.14` legibility without `84 px` single-word ink bloat.
+  - Windows `QPC` `Sleep(1..4)` alone overshoots by `+0.8–1.2 ms` per wait (`10 ms -> 11.21 ms` avg, `6 ms -> 6.62 ms` avg). Added a `< 1.35 ms` `YieldProcessor()` active-draw tail inside `sleepInterruptible` (`0.00%` idle CPU) so `5.1 px / 6 ms` and `10 ms` waits match real-clock budgets within `~0.5%` (`5.22s -> 5.25s` measured).
+- **`InterpolationMode=4` Asymmetric Continuous Velocity Envelope**:
+  - Long interior straight segments cruise at **`~830 px/s`** (`5.1 px / 6 ms` = `850 px/s` nominal -> `835–864 px/s` expected straight speed; or `6.7 px / 8 ms` = `125 Hz` step cadence).
+  - Brief `~2.5–3.5 px` vertex takeoffs after `20 ms` `postPressSettleMs` / vertex dwell, smooth `~8 px` corner-approach shoulders (`3.8 px / 9 ms = 422 px/s`) with proportional boundary step scaling (never jumping deep into corners), `~250 px/s` sharp corner/endpoint landings (`18–20 ms` dwell), `~200 px/s` direction reversals (`24 ms` dwell), `~438 px/s` polygon bevels (`8 ms` dwell), zero wait-skipping on micro-segments, and safe `46 ms` pre-move + `34 ms` pre-down (`14 ms` Ctrl) + `20 ms` post-down pen-up stroke isolation (`HoldCtrlThroughout=0`).
+- **Distinguished Velocity Diagnostics & Selectable Profiles**:
+  - `ExecutionEstimate` and `DrawStats` report `nominalCruisePxPerSec`, `expectedStraightPxPerSec` / `actualStraightPxPerSec`, `averageDrawPxPerSec`, `move`/`dwell`/`transition` durations, and event breakdowns.
+  - Retained **`Reference1014`** as safe default (`Version=18`, no silent promotion of unverified settings); exposed **`ExpVel830`**, **`ExpVel830Step8`**, **`ExpVel830Safe`**, and **`ExpFast400`** alongside **`Legacy109Exact`** and **`Quality1014`** in the system tray menu and `config.ini`.
+
 ## 1.0.17 — Regression Recovery, Restored 1.0.9 Control & Controlled Diagnostics
 - **Root Causes Found in `1.0.16` Regression**:
   - Historical `1.0.9` used `GetTickCount()` (`15.625 ms` OS tick clock), causing consecutive waits (`>= 5 ms`) to phase-lock onto `15.625 ms` boundaries. Empirical Windows measurement proves `1.0.9` actually executed `~320 px/s` (`5 px / 15.63 ms`), `~31.2 ms` pre-move, `~31.3 ms` pre-down, `~15.5 ms` post-down (`~78 ms` stroke isolation), and `~15.6 ms` corner/bevel dwells (`6.48s` real wall time on `I HAVE A BIG DICK`) rather than nominal `833 px/s`.

@@ -15,6 +15,10 @@ struct DrawStats {
     double moveElapsedMs = 0.0;
     double dwellElapsedMs = 0.0;
     double transitionElapsedMs = 0.0;
+    double cruiseElapsedMs = 0.0;
+    double cruiseInkPx = 0.0;
+    double actualStraightPxPerSec = 0.0;
+    double averageDrawPxPerSec = 0.0;
     size_t strokesDrawn = 0;
     size_t inputEventsSent = 0;
     size_t failedInputEvents = 0;
@@ -26,6 +30,11 @@ struct ExecutionEstimate {
     double moveDurationMs = 0.0;       // Time spent stepping between stroke vertices
     double dwellDurationMs = 0.0;      // Time spent paused at corners, bevels, reversals, endpoints
     double transitionDurationMs = 0.0; // Initial settle + pen-up/down + Ctrl transitions + final settle
+    double cruiseDurationMs = 0.0;     // Straight-run cruise waiting time
+    double cruiseInkPx = 0.0;          // Ink pixels covered during straight cruise steps
+    double nominalCruisePxPerSec = 0.0;    // Configured nominal straight velocity
+    double expectedStraightPxPerSec = 0.0; // Expected effective straight velocity
+    double averageDrawPxPerSec = 0.0;      // Average ink speed across move + dwell phases
     size_t inputEvents = 0;
     size_t moveEvents = 0;
     size_t keyEvents = 0;

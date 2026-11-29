@@ -38,9 +38,10 @@ constexpr UINT MENU_EXIT = 1002;
 constexpr UINT MENU_PROFILE_REFERENCE_1014 = 1010;
 constexpr UINT MENU_PROFILE_LEGACY_109_EXACT = 1011;
 constexpr UINT MENU_PROFILE_QUALITY_1014 = 1012;
-constexpr UINT MENU_PROFILE_EXP_LEAN_300 = 1013;
-constexpr UINT MENU_PROFILE_EXP_STEP_333 = 1014;
-constexpr UINT MENU_PROFILE_EXP_FAST_400 = 1015;
+constexpr UINT MENU_PROFILE_EXP_VEL_830 = 1013;
+constexpr UINT MENU_PROFILE_EXP_VEL_830_STEP8 = 1014;
+constexpr UINT MENU_PROFILE_EXP_VEL_830_SAFE = 1015;
+constexpr UINT MENU_PROFILE_EXP_FAST_400 = 1016;
 
 bool isModifierKey(DWORD vk) {
     return vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL ||
@@ -227,9 +228,10 @@ void Application::showTrayContextMenu() {
         addProfileItem(MENU_PROFILE_LEGACY_109_EXACT, L"1.0.9 Historical Control (Exact GTC 5px/6ms Engine)", TimingProfile::Legacy109Exact);
         addProfileItem(MENU_PROFILE_QUALITY_1014, L"1.0.14 Historical Adaptive Fast (7.5px Cruise)", TimingProfile::Quality1014);
         AppendMenuW(profileMenu, MF_SEPARATOR, 0, nullptr);
-        addProfileItem(MENU_PROFILE_EXP_LEAN_300, L"Experimental: 3px/10ms (300px/s) + Lean Transitions", TimingProfile::ExpLean300);
-        addProfileItem(MENU_PROFILE_EXP_STEP_333, L"Experimental: 5px/15ms (333px/s QPC) + Lean Transitions", TimingProfile::ExpStep333);
-        addProfileItem(MENU_PROFILE_EXP_FAST_400, L"Experimental: 4px/10ms (400px/s) + Lean Transitions", TimingProfile::ExpFast400);
+        addProfileItem(MENU_PROFILE_EXP_VEL_830, L"Experimental 1.0.18: 830px/s Adaptive (5.1px/6ms, 100ms Trans)", TimingProfile::ExpVel830);
+        addProfileItem(MENU_PROFILE_EXP_VEL_830_STEP8, L"Experimental 1.0.18: 830px/s Step-8ms (6.7px/8ms, 125Hz)", TimingProfile::ExpVel830Step8);
+        addProfileItem(MENU_PROFILE_EXP_VEL_830_SAFE, L"Experimental 1.0.18: 830px/s + Extra-Safe 120ms Trans", TimingProfile::ExpVel830Safe);
+        addProfileItem(MENU_PROFILE_EXP_FAST_400, L"Fallback Candidate: 400px/s Dense (4px/10ms)", TimingProfile::ExpFast400);
         if (m_cfg.timing.profile == TimingProfile::Custom) {
             AppendMenuW(profileMenu, MF_SEPARATOR, 0, nullptr);
             AppendMenuW(profileMenu, MF_STRING | MF_CHECKED | MF_GRAYED, 0, L"Custom (config.ini)");
@@ -265,11 +267,14 @@ void Application::showTrayContextMenu() {
     } else if (cmd == MENU_PROFILE_QUALITY_1014) {
         applyTimingPreset(m_cfg.timing, TimingProfile::Quality1014);
         saveConfig(m_cfg);
-    } else if (cmd == MENU_PROFILE_EXP_LEAN_300) {
-        applyTimingPreset(m_cfg.timing, TimingProfile::ExpLean300);
+    } else if (cmd == MENU_PROFILE_EXP_VEL_830) {
+        applyTimingPreset(m_cfg.timing, TimingProfile::ExpVel830);
         saveConfig(m_cfg);
-    } else if (cmd == MENU_PROFILE_EXP_STEP_333) {
-        applyTimingPreset(m_cfg.timing, TimingProfile::ExpStep333);
+    } else if (cmd == MENU_PROFILE_EXP_VEL_830_STEP8) {
+        applyTimingPreset(m_cfg.timing, TimingProfile::ExpVel830Step8);
+        saveConfig(m_cfg);
+    } else if (cmd == MENU_PROFILE_EXP_VEL_830_SAFE) {
+        applyTimingPreset(m_cfg.timing, TimingProfile::ExpVel830Safe);
         saveConfig(m_cfg);
     } else if (cmd == MENU_PROFILE_EXP_FAST_400) {
         applyTimingPreset(m_cfg.timing, TimingProfile::ExpFast400);

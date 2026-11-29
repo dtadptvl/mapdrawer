@@ -58,19 +58,20 @@ enum class ExecutionMode {
 enum class TimingProfile {
     Reference1014 = 0,  // Default: verified 1.0.13/1.0.14 acceptable-quality 3px/10ms reference baseline
     Legacy109Exact = 1, // Historical control: exact 1.0.9 GetTickCount 5px/6ms execution implementation
-    Quality1014 = 2,    // Historical control: exact 1.0.14 AdaptiveFast (7.5px cruise, 45/14/16/18)
-    ExpLean300 = 3,     // Experimental: verified 3px/10ms (300px/s) + lean 48/38/22ms transitions & dwells
-    ExpStep333 = 4,     // Experimental: 5px/15ms (333px/s, QPC 1.0.9 effective cadence) + lean transitions
-    ExpFast400 = 5,     // Experimental: 4px/10ms (400px/s) + lean 48/38/22ms transitions & dwells
-    Custom = 6
+    Quality1014 = 2,    // Historical control: exact 1.0.14 AdaptiveFast (7.5px cruise, mode 3)
+    ExpFast400 = 3,     // Reliable uniform dense candidate: 4px/10ms (400px/s) + lean 48/38/22ms transitions
+    ExpVel830 = 4,      // Experimental 1.0.18: ~830px/s (5.1px/6ms) cruise + asymmetric decel + 46/34/20ms trans
+    ExpVel830Step8 = 5, // Experimental 1.0.18: ~830px/s (6.7px/8ms, 125Hz) cruise + asymmetric decel
+    ExpVel830Safe = 6,  // Experimental 1.0.18: ~830px/s (5.1px/6ms) cruise + conservative 52/42/26ms trans
+    Custom = 7
 };
 
 struct TimingConfig {
-    int version = 17;
+    int version = 18;
     ExecutionMode executionMode = ExecutionMode::ScheduleQpc;
     TimingProfile profile = TimingProfile::Reference1014;
     TimingProfile appliedProfile = TimingProfile::Reference1014;
-    int interpolationMode = 2; // 0 = sparse, 1 = vertex-only, 2 = dense (Reference default), 3 = adaptive
+    int interpolationMode = 2; // 0 = sparse, 1 = vertex-only, 2 = dense (Reference), 3 = 1.0.14 adaptive, 4 = 1.0.18 envelope
     bool holdCtrlThroughout = false;
     int initialSettleMs = 70;
     int ctrlSettleMs = 35;
@@ -78,13 +79,18 @@ struct TimingConfig {
     int postPressSettleMs = 40;
     int moveStepMs = 10;
     double moveStepPx = 3.0;         // fixed hop ceiling for dense/sparse/legacy modes
-    double cruiseStepPx = 6.5;       // long straight segment step in adaptive mode
-    double nearCornerStepPx = 3.0;   // bevel zone step in adaptive mode
-    double cornerStepPx = 2.5;       // sharp corner zone step in adaptive mode
-    double reversalStepPx = 2.0;     // reversal zone step in adaptive mode
-    int reversalStepMs = 12;         // reversal zone interval in adaptive mode
-    double endpointStepPx = 2.5;     // start takeoff & endpoint approach step in adaptive mode
-    double precisionZonePx = 4.5;    // deceleration/takeoff window around important vertices
+    double cruiseStepPx = 6.5;       // long straight segment step in adaptive/envelope modes
+    double approachStepPx = 3.8;     // shoulder corner/end approach step in mode 4 (~422 px/s)
+    int approachStepMs = 9;          // shoulder approach interval in mode 4
+    double nearCornerStepPx = 3.0;   // bevel zone step
+    int bevelStepMs = 8;             // bevel interval in mode 4
+    double cornerStepPx = 2.5;       // sharp corner zone step
+    int cornerStepMs = 10;           // sharp corner zone interval in mode 4
+    double reversalStepPx = 2.0;     // reversal zone step
+    int reversalStepMs = 12;         // reversal zone interval
+    double endpointStepPx = 2.5;     // start takeoff & endpoint landing step
+    int endpointStepMs = 10;         // start takeoff & endpoint landing interval in mode 4
+    double precisionZonePx = 4.5;    // corner/endpoint core deceleration zone
     int bevelPauseMs = 35;
     int cornerPauseMs = 40;
     int reversalPauseMs = 40;

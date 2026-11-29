@@ -169,11 +169,16 @@ void sleepInterruptible(int ms, std::atomic<bool>& abortFlag) {
         if (remMs <= 0.0) {
             return;
         }
+        if (remMs <= 1.35) {
+            // Precision finish: eliminate ~1.1ms OS Sleep(1) overshoot during active drawing while checking focus.
+            YieldProcessor();
+            continue;
+        }
         DWORD sl = 1;
-        if (remMs > 5.0) {
-            sl = 4;
-        } else if (remMs > 2.2) {
-            sl = static_cast<DWORD>(remMs - 1.2);
+        if (remMs > 5.2) {
+            sl = 3;
+        } else if (remMs > 2.4) {
+            sl = static_cast<DWORD>(remMs - 1.4);
         }
         Sleep(sl);
     }
@@ -206,6 +211,7 @@ void sleepInterruptibleLegacy109(int ms, std::atomic<bool>& abortFlag) {
 enum class WaitPhase {
     Transition,
     Move,
+    CruiseMove,
     Dwell
 };
 
@@ -338,11 +344,157 @@ bool emitAdaptiveSegment(const Stroke& stroke,
         const int px = static_cast<int>(std::lround(x0 + (x1 - x0) * t));
         const int py = static_cast<int>(std::lround(y0 + (y1 - y0) * t));
         if (px != lastSentX || py != lastSentY) {
+            const double hopPx = std::hypot(static_cast<double>(px - lastSentX),
+                                            static_cast<double>(py - lastSentY));
             if (!onMove(px, py)) return false;
             lastSentX = px;
             lastSentY = py;
             if (d < segLen - 1e-6) {
-                if (!onWait(stepMs, WaitPhase::Move)) return false;
+                if (!onWait(stepMs, WaitPhase::Move, hopPx)) return false;
+            }
+        }
+    }
+    return true;
+}
+
+void classifyEnvelopeBoundary(bool isStrokeEndpoint,
+                              double turnCos,
+                              bool isExitSide,
+                              const TimingConfig& timing,
+                              double& outCoreZonePx,
+                              double& outShoulderZonePx,
+                              double& outStepPx,
+                              int& outStepMs) {
+    if (isStrokeEndpoint) {
+        outCoreZonePx = isExitSide ? 4.0 : 3.0;
+        outShoulderZonePx = isExitSide ? 8.0 : 3.0;
+        outStepPx = std::max(1.0, timing.endpointStepPx);
+        outStepMs = std::max(1, timing.endpointStepMs);
+        return;
+    }
+    if (turnCos < -0.75) {
+        outCoreZonePx = isExitSide ? 4.5 : 3.5;
+        outShoulderZonePx = isExitSide ? 8.0 : 3.5;
+        outStepPx = std::max(1.0, timing.reversalStepPx);
+        outStepMs = std::max(1, timing.reversalStepMs);
+        return;
+    }
+    if (turnCos < 0.35) {
+        outCoreZonePx = isExitSide ? 4.0 : 3.0;
+        outShoulderZonePx = isExitSide ? 8.0 : 3.0;
+        outStepPx = std::max(1.0, timing.cornerStepPx);
+        outStepMs = std::max(1, timing.cornerStepMs);
+        return;
+    }
+    if (turnCos < 0.90) {
+        outCoreZonePx = isExitSide ? 3.0 : 2.5;
+        outShoulderZonePx = isExitSide ? 5.0 : 2.5;
+        outStepPx = std::max(1.0, timing.nearCornerStepPx);
+        outStepMs = std::max(1, timing.bevelStepMs);
+        return;
+    }
+    outCoreZonePx = 0.0;
+    outShoulderZonePx = 0.0;
+    outStepPx = std::max(1.0, timing.cruiseStepPx);
+    outStepMs = std::max(1, timing.moveStepMs);
+}
+
+// 1.0.18 asymmetric continuous velocity envelope: brief vertex takeoff, ~830 px/s interior cruise,
+// proportional approach deceleration shoulder, and zero wait-skipping on short segments.
+template <typename OnMove, typename OnWait>
+bool emitVelocityEnvelopeSegment(const Stroke& stroke,
+                                 size_t vi,
+                                 double x0,
+                                 double y0,
+                                 double x1,
+                                 double y1,
+                                 double segLen,
+                                 const TimingConfig& timing,
+                                 int& lastSentX,
+                                 int& lastSentY,
+                                 OnMove& onMove,
+                                 OnWait& onWait) {
+    double entryCorePx = 0.0, entryShoulderPx = 0.0, entryStepPx = 2.5;
+    int entryStepMs = 10;
+    double exitCorePx = 0.0, exitShoulderPx = 0.0, exitStepPx = 2.5;
+    int exitStepMs = 10;
+
+    classifyEnvelopeBoundary(
+        vi == 1, (vi == 1) ? 1.0 : vertexTurnCosine(stroke, vi - 1), false,
+        timing, entryCorePx, entryShoulderPx, entryStepPx, entryStepMs);
+    classifyEnvelopeBoundary(
+        vi + 1 >= stroke.size(), (vi + 1 >= stroke.size()) ? 1.0 : vertexTurnCosine(stroke, vi), true,
+        timing, exitCorePx, exitShoulderPx, exitStepPx, exitStepMs);
+
+    const double totalBoundary = entryShoulderPx + exitShoulderPx;
+    if (totalBoundary > segLen * 0.65 && totalBoundary > 1e-6) {
+        const double scale = (segLen * 0.65) / totalBoundary;
+        entryShoulderPx *= scale;
+        exitCorePx *= scale;
+        exitShoulderPx *= scale;
+    }
+
+    const double cruisePx = std::max(1.0, timing.cruiseStepPx);
+    const int cruiseMs = std::max(1, timing.moveStepMs);
+    const double approachPx = std::max(1.0, timing.approachStepPx);
+    const int approachMs = std::max(1, timing.approachStepMs);
+    const double shoulderEntryStart = std::max(0.0, segLen - exitShoulderPx);
+
+    double d = 0.0;
+    while (d < segLen - 1e-6) {
+        const double rem = segLen - d;
+        double stepPx = cruisePx;
+        int stepMs = cruiseMs;
+        bool isCruiseStep = true;
+
+        if (entryShoulderPx > 0.0 && d < entryShoulderPx) {
+            isCruiseStep = false;
+            if (entryStepPx < stepPx || (std::abs(entryStepPx - stepPx) < 1e-6 && entryStepMs > stepMs)) {
+                stepPx = entryStepPx;
+                stepMs = entryStepMs;
+            }
+        }
+        if (exitShoulderPx > 0.0 && rem <= exitShoulderPx + 1e-6) {
+            isCruiseStep = false;
+            if (rem <= exitCorePx + 1e-6) {
+                if (exitStepPx < stepPx || (std::abs(exitStepPx - stepPx) < 1e-6 && exitStepMs > stepMs)) {
+                    stepPx = exitStepPx;
+                    stepMs = exitStepMs;
+                }
+            } else if (approachPx < stepPx) {
+                stepPx = approachPx;
+                stepMs = approachMs;
+            }
+        } else if (exitShoulderPx > 0.0 && d < shoulderEntryStart && d + stepPx > shoulderEntryStart) {
+            const double clampStep = shoulderEntryStart - d;
+            if (clampStep >= 1.5) {
+                stepPx = clampStep;
+                stepMs = std::max(3, static_cast<int>(std::lround(static_cast<double>(cruiseMs) * (stepPx / cruisePx))));
+            }
+        }
+
+        double nextD = segLen;
+        if (rem > stepPx + 1e-6) {
+            if (rem <= stepPx * 1.35) {
+                nextD = d + rem * 0.5;
+            } else {
+                nextD = d + stepPx;
+            }
+        }
+        d = nextD;
+
+        const double t = d / segLen;
+        const int px = static_cast<int>(std::lround(x0 + (x1 - x0) * t));
+        const int py = static_cast<int>(std::lround(y0 + (y1 - y0) * t));
+        if (px != lastSentX || py != lastSentY) {
+            const double hopPx = std::hypot(static_cast<double>(px - lastSentX),
+                                            static_cast<double>(py - lastSentY));
+            if (!onMove(px, py)) return false;
+            lastSentX = px;
+            lastSentY = py;
+            if (d < segLen - 1e-6) {
+                const WaitPhase ph = isCruiseStep ? WaitPhase::CruiseMove : WaitPhase::Move;
+                if (!onWait(stepMs, ph, hopPx)) return false;
             }
         }
     }
@@ -405,11 +557,11 @@ bool runSchedule(const DrawingPlan& plan,
                 static_cast<int>(std::lround(firstPt.y)))) {
         return false;
     }
-    if (!onWait(timing.initialSettleMs, WaitPhase::Transition)) return false;
+    if (!onWait(timing.initialSettleMs, WaitPhase::Transition, 0.0)) return false;
 
     if (timing.holdCtrlThroughout) {
         if (!onKey(VK_CONTROL, false)) return false;
-        if (!onWait(timing.ctrlSettleMs, WaitPhase::Transition)) return false;
+        if (!onWait(timing.ctrlSettleMs, WaitPhase::Transition, 0.0)) return false;
     }
 
     for (size_t si = 0; si < plan.strokes.size(); ++si) {
@@ -422,16 +574,16 @@ bool runSchedule(const DrawingPlan& plan,
         const int sy = static_cast<int>(std::lround(stroke[0].y));
         if (si > 0) {
             if (!onMove(sx, sy)) return false;
-            if (!onWait(timing.prePressSettleMs, WaitPhase::Transition)) return false;
+            if (!onWait(timing.prePressSettleMs, WaitPhase::Transition, 0.0)) return false;
         }
 
         if (!timing.holdCtrlThroughout) {
             if (!onKey(VK_CONTROL, false)) return false;
-            if (!onWait(timing.ctrlSettleMs, WaitPhase::Transition)) return false;
+            if (!onWait(timing.ctrlSettleMs, WaitPhase::Transition, 0.0)) return false;
         }
 
         if (!onMouse(MOUSEEVENTF_LEFTDOWN)) return false;
-        if (!onWait(timing.postPressSettleMs, WaitPhase::Transition)) return false;
+        if (!onWait(timing.postPressSettleMs, WaitPhase::Transition, 0.0)) return false;
 
         int lastSentX = sx;
         int lastSentY = sy;
@@ -446,7 +598,12 @@ bool runSchedule(const DrawingPlan& plan,
                 continue;
             }
 
-            if (timing.interpolationMode == 3) {
+            if (timing.interpolationMode == 4) {
+                if (!emitVelocityEnvelopeSegment(stroke, vi, x0, y0, x1, y1, segLen,
+                                                 timing, lastSentX, lastSentY, onMove, onWait)) {
+                    return false;
+                }
+            } else if (timing.interpolationMode == 3) {
                 if (!emitAdaptiveSegment(stroke, vi, x0, y0, x1, y1, segLen,
                                          timing, lastSentX, lastSentY, onMove, onWait)) {
                     return false;
@@ -458,33 +615,35 @@ bool runSchedule(const DrawingPlan& plan,
                     const int px = static_cast<int>(std::lround(x0 + (x1 - x0) * t));
                     const int py = static_cast<int>(std::lround(y0 + (y1 - y0) * t));
                     if (px != lastSentX || py != lastSentY) {
+                        const double hopPx = std::hypot(static_cast<double>(px - lastSentX),
+                                                        static_cast<double>(py - lastSentY));
                         if (!onMove(px, py)) return false;
                         lastSentX = px;
                         lastSentY = py;
                         if (step < steps) {
-                            if (!onWait(timing.moveStepMs, WaitPhase::Move)) return false;
+                            if (!onWait(timing.moveStepMs, WaitPhase::CruiseMove, hopPx)) return false;
                         }
                     }
                 }
             }
 
             const int dwellMs = classifyVertexDwellMs(stroke, vi, x0, y0, x1, y1, timing);
-            if (!onWait(dwellMs, WaitPhase::Dwell)) return false;
+            if (!onWait(dwellMs, WaitPhase::Dwell, 0.0)) return false;
         }
 
         if (!onMouse(MOUSEEVENTF_LEFTUP)) return false;
 
         if (!timing.holdCtrlThroughout) {
-            if (!onWait(timing.releaseGapMs, WaitPhase::Transition)) return false;
+            if (!onWait(timing.releaseGapMs, WaitPhase::Transition, 0.0)) return false;
             if (!onKey(VK_CONTROL, true)) return false;
         }
 
         if (si + 1 < plan.strokes.size()) {
-            if (!onWait(timing.postReleaseSettleMs, WaitPhase::Transition)) return false;
+            if (!onWait(timing.postReleaseSettleMs, WaitPhase::Transition, 0.0)) return false;
         }
     }
 
-    if (!onWait(timing.finalSettleMs, WaitPhase::Transition)) return false;
+    if (!onWait(timing.finalSettleMs, WaitPhase::Transition, 0.0)) return false;
     if (timing.holdCtrlThroughout) {
         if (!onKey(VK_CONTROL, true)) return false;
     }
@@ -507,7 +666,7 @@ bool runLegacy109Schedule(const DrawingPlan& plan,
                 static_cast<int>(std::lround(firstPt.y)))) {
         return false;
     }
-    if (!onWait(timing.initialSettleMs, WaitPhase::Transition)) return false;
+    if (!onWait(timing.initialSettleMs, WaitPhase::Transition, 0.0)) return false;
 
     for (size_t si = 0; si < plan.strokes.size(); ++si) {
         const Stroke& stroke = plan.strokes[si];
@@ -519,14 +678,14 @@ bool runLegacy109Schedule(const DrawingPlan& plan,
         const int sy = static_cast<int>(std::lround(stroke[0].y));
         if (si > 0) {
             if (!onMove(sx, sy)) return false;
-            if (!onWait(timing.prePressSettleMs, WaitPhase::Transition)) return false;
+            if (!onWait(timing.prePressSettleMs, WaitPhase::Transition, 0.0)) return false;
         }
 
         if (!onKey(VK_CONTROL, false)) return false;
-        if (!onWait(timing.ctrlSettleMs, WaitPhase::Transition)) return false;
+        if (!onWait(timing.ctrlSettleMs, WaitPhase::Transition, 0.0)) return false;
 
         if (!onMouse(MOUSEEVENTF_LEFTDOWN)) return false;
-        if (!onWait(timing.postPressSettleMs, WaitPhase::Transition)) return false;
+        if (!onWait(timing.postPressSettleMs, WaitPhase::Transition, 0.0)) return false;
 
         int lastSentX = sx;
         int lastSentY = sy;
@@ -553,11 +712,13 @@ bool runLegacy109Schedule(const DrawingPlan& plan,
                 const int px = static_cast<int>(std::lround(x0 + (x1 - x0) * t));
                 const int py = static_cast<int>(std::lround(y0 + (y1 - y0) * t));
                 if (px != lastSentX || py != lastSentY) {
+                    const double hopPx = std::hypot(static_cast<double>(px - lastSentX),
+                                                    static_cast<double>(py - lastSentY));
                     if (!onMove(px, py)) return false;
                     lastSentX = px;
                     lastSentY = py;
                     if (step < steps) {
-                        if (!onWait(timing.moveStepMs, WaitPhase::Move)) return false;
+                        if (!onWait(timing.moveStepMs, WaitPhase::CruiseMove, hopPx)) return false;
                     }
                 }
             }
@@ -583,19 +744,19 @@ bool runLegacy109Schedule(const DrawingPlan& plan,
                     }
                 }
                 if (pauseMs > 0) {
-                    if (!onWait(pauseMs, WaitPhase::Dwell)) return false;
+                    if (!onWait(pauseMs, WaitPhase::Dwell, 0.0)) return false;
                 }
             }
         }
 
         if (!onMouse(MOUSEEVENTF_LEFTUP)) return false;
-        if (!onWait(timing.releaseGapMs, WaitPhase::Transition)) return false;
+        if (!onWait(timing.releaseGapMs, WaitPhase::Transition, 0.0)) return false;
         if (!onKey(VK_CONTROL, true)) return false;
         // Historical 1.0.9 slept postReleaseSettleMs after every stroke before finalSettleMs.
-        if (!onWait(timing.postReleaseSettleMs, WaitPhase::Transition)) return false;
+        if (!onWait(timing.postReleaseSettleMs, WaitPhase::Transition, 0.0)) return false;
     }
 
-    if (!onWait(timing.finalSettleMs, WaitPhase::Transition)) return false;
+    if (!onWait(timing.finalSettleMs, WaitPhase::Transition, 0.0)) return false;
     return true;
 }
 
@@ -671,7 +832,7 @@ ExecutionEstimate estimateExecution(const DrawingPlan& plan, const TimingConfig&
             ++est.inputEvents;
             return true;
         },
-        [&](int ms, WaitPhase phase) {
+        [&](int ms, WaitPhase phase, double cruiseHopPx) {
             if (ms <= 0) {
                 return true;
             }
@@ -693,7 +854,11 @@ ExecutionEstimate estimateExecution(const DrawingPlan& plan, const TimingConfig&
                 }
             }
             est.durationMs += eff;
-            if (phase == WaitPhase::Move) {
+            if (phase == WaitPhase::CruiseMove) {
+                est.moveDurationMs += eff;
+                est.cruiseDurationMs += eff;
+                est.cruiseInkPx += cruiseHopPx;
+            } else if (phase == WaitPhase::Move) {
                 est.moveDurationMs += eff;
             } else if (phase == WaitPhase::Dwell) {
                 est.dwellDurationMs += eff;
@@ -702,6 +867,21 @@ ExecutionEstimate estimateExecution(const DrawingPlan& plan, const TimingConfig&
             }
             return true;
         });
+
+    const double stepPxNom = (timing.executionMode != ExecutionMode::Legacy109Gtc &&
+                              (timing.interpolationMode == 3 || timing.interpolationMode == 4))
+                                 ? timing.cruiseStepPx
+                                 : timing.moveStepPx;
+    if (timing.moveStepMs > 0) {
+        est.nominalCruisePxPerSec = stepPxNom * 1000.0 / static_cast<double>(timing.moveStepMs);
+    }
+    if (est.cruiseDurationMs > 0.0) {
+        est.expectedStraightPxPerSec = est.cruiseInkPx * 1000.0 / est.cruiseDurationMs;
+    }
+    const double drawMs = est.moveDurationMs + est.dwellDurationMs;
+    if (drawMs > 0.0) {
+        est.averageDrawPxPerSec = plan.totalInkPx * 1000.0 / drawMs;
+    }
     return est;
 }
 
@@ -783,7 +963,7 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
             }
             return true;
         },
-        [&](int ms, WaitPhase phase) -> bool {
+        [&](int ms, WaitPhase phase, double cruiseHopPx) -> bool {
             LARGE_INTEGER w0{}, w1{};
             QueryPerformanceCounter(&w0);
             if (useLegacyWait) {
@@ -794,7 +974,11 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
             QueryPerformanceCounter(&w1);
             const double waitedMs =
                 static_cast<double>(w1.QuadPart - w0.QuadPart) * 1000.0 / static_cast<double>(freq.QuadPart);
-            if (phase == WaitPhase::Move) {
+            if (phase == WaitPhase::CruiseMove) {
+                stats.moveElapsedMs += waitedMs;
+                stats.cruiseElapsedMs += waitedMs;
+                stats.cruiseInkPx += cruiseHopPx;
+            } else if (phase == WaitPhase::Move) {
                 stats.moveElapsedMs += waitedMs;
             } else if (phase == WaitPhase::Dwell) {
                 stats.dwellElapsedMs += waitedMs;
@@ -822,6 +1006,13 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
     QueryPerformanceCounter(&tEnd);
     stats.elapsedMs = static_cast<double>(tEnd.QuadPart - tStart.QuadPart) * 1000.0 /
                       static_cast<double>(freq.QuadPart);
+    if (stats.cruiseElapsedMs > 0.0) {
+        stats.actualStraightPxPerSec = stats.cruiseInkPx * 1000.0 / stats.cruiseElapsedMs;
+    }
+    const double drawMs = stats.moveElapsedMs + stats.dwellElapsedMs;
+    if (drawMs > 0.0) {
+        stats.averageDrawPxPerSec = plan.totalInkPx * 1000.0 / drawMs;
+    }
     stats.completed = true;
     return stats;
 }
@@ -858,7 +1049,7 @@ std::vector<INPUT> collectDrawingInputsForTest(const DrawingPlan& plan,
             out.push_back(makeTaggedMouseInput(flags));
             return true;
         },
-        [&](int, WaitPhase) {
+        [&](int, WaitPhase, double) {
             return true;
         });
 
