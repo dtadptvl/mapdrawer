@@ -2,6 +2,33 @@
 
 All notable releases and engineering iterations for **MapDrawer** use semantic versioning (`1.0.x`).
 
+## 1.0.31 — Scale-Aware Fidelity
+
+- **Promoted `SamplingGlyphPrecision` to Balanced (`Version=31`)**: **Balanced** (`SamplingGlyphPrecision`, default) preserves the exact `1.0.30` Glyph Precision Mode 10 engine (`12.0 px / 6 ms` cruise, `10.8 px` reference, `52/22/15/24/12/36/14 ms` transitions, `HoldCtrlThroughout=false`, terminal corner/crossbar precision, `3 px` retrace & return, refined `'Q'` and footless `'1'`). Previous `SamplingMovementFast` stays intact internally for regression testing; prior stored INI profiles (`Version <= 30`, `SamplingMovementFast`, `SamplingSpeedOptimized`) migrate cleanly to Balanced while persisting calibration.
+- **Confirmed Layout Bug Fix (`src/layout.cpp`)**: Propagated active `glyphSet` consistently through `measureUnits()`, `greedyWrap()`, `balanceLines()`, `searchIntervalHalfPx()`, `splitWordSmart()`, `expandWordsForReadability()`, and horizontal centering placement for both profiles, and added bounds guards ensuring refined `'Q'` (`width=0.75`, tail `y=1.08`) stays centered and unclipped (`0` schedule changes on non-`'Q'` strings).
+- **Experimental — Scale-Aware Precision (`SamplingScaleAwarePrecision`)**: Derived from the promoted Balanced baseline with scoped changes in `src/input_engine.cpp`:
+  - *Scale-aware segment classification*: Combines `DrawingPlan::glyphHeightPx`, `glyphWidthScalePx`, segment orientation (`ux`/`uy`), relative length (`relLen`), and turn geometry (`isScaleAwareShortIndependent`, `isScaleAwareDepartureEligible`) so compact crossbars (`relLen <= 0.64`), floating diagonal `'Q'` tails (`relLen <= 0.45`), and compact bevel/multi-bend chains stay protected while compact full-height `2-point` vertical stems (`I, H, K, T`) avoid unnecessary crossbar slowdown.
+  - *Ordered envelope construction*: Finalizes all entry and exit protection zones before overlap resolution (`totalBoundary > segLen` only, eliminating the `0.55 * segLen` premature shrink that clipped protection zones on `18–20 px` legs), computes `remainingCruisePx`, and gates cruise appropriately at up to `2,000 px/s`. Lowered selective `3 px` retrace minimum length to `8.0 px` on exposed compact targets.
+  - *Departure budget consistency*: Applies shared `isScaleAwareDepartureEligible` gating across `finishSamplingAwareBoundary()` and `emitVelocityEnvelopeSegment()`, transfers only `dwell - remainingDwellMs` above `minDw`, handles rounded duplicate coordinates without double-consuming or losing waits, and safely guards `< 0.4 px` skipped segments.
+
+| Scheduled input (`217×218 px`) | Balanced (`1.0.30 GP`) | Scale-Aware (`1.0.31 Exp`) | Delta | Eff. Cruise (px/s) |
+|---|---:|---:|---:|---:|
+| `STOP FEEDING MID` (`34.5×50.0`) | 6.432 s | 6.610 s | +178 ms (+2.8%) | 1,917 |
+| `I HAVE A BIG DICK` (`44.5×54.0`) | 5.958 s | 6.063 s | +105 ms (+1.8%) | 1,947 |
+| `UNDERSTAND` (`44.5×60.0`) | 5.027 s | 5.161 s | +134 ms (+2.7%) | 1,939 |
+| `BUY BKB` (`60.0×60.0`) | 3.880 s | 3.895 s | +15 ms (+0.4%) | 1,943 |
+| `LS59L S59 UFEAGQ` (`37.0×53.6`) | 6.721 s | 6.803 s | +82 ms (+1.2%) | — |
+
+| Scale-Aware Corpus Summary (Balanced vs Scale-Aware) | Balanced (`ms`, `avgRMSE/H`, `maxW/H`, `C/E%`) | Scale-Aware (`ms`, delta, `avgRMSE/H`, `maxW/H`, `C/E%`) |
+|---|---|---|
+| Priority 1080p (`217×218`, 10 inputs) | `45,194 ms`, `0.0098`, `0.091`, `73.8 / 99.4%` | `47,052 ms` (`+4.1%`), `0.0095`, `0.065`, `74.1 / 99.4%` |
+| Priority Compact 720p (`145×145`, 7 inputs) | `30,413 ms`, `0.0131`, `0.109`, `75.4 / 99.2%` | `30,903 ms` (`+1.6%`), `0.0130`, `0.096`, `73.6 / 99.2%` |
+| Medium `A–Z 0–9` (`6×`, `217×218`) | `101,268 ms`, `0.0084`, `0.074`, `67.8 / 99.1%` | `103,056 ms` (`+1.8%`), `0.0083`, `0.074`, `67.1 / 99.1%` |
+| Compact `A–Z 0–9` (`24c`, `217×218`, `26–40 px`) | `399,618 ms`, `0.0145`, `0.125`, `85.8 / 95.8%` | `405,690 ms` (`+1.5%`), `0.0146`, `0.125`, `85.4 / 96.1%` |
+| Compact `A–Z 0–9` (`12c`, `145×145`, `32.5–36 px`) | `199,716 ms`, `0.0131`, `0.104`, `84.0 / 94.9%` | `207,264 ms` (`+3.8%`), `0.0127`, `0.104`, `84.6 / 94.9%` |
+
+**Verification:** Windows x64 Release build (`build\Release\MapDrawer.exe`, PE `1.0.31.0`, `431,104` bytes, SHA-256 `73D52F96D3F0C5BDF5FAEA2D2578232B0B306CD5FD4E3F3FCAE9358B54937959`, `/MT` static CRT importing only `SHELL32.dll`, `gdiplus.dll`, `USER32.dll`, `GDI32.dll`, `WINMM.dll`, `KERNEL32.dll`) compiled with zero `/W4 /WX` warnings. `CTest` passed `6/6` suites (`10.18 sec`, including preserved Sampling Lab suites). All `17` historical `SamplingFast1800`, `17` `SamplingMovementPrecision`, and `17` `SamplingMovementFast` fingerprints pass unchanged; promoted Balanced matches `1.0.30` Glyph Precision identically on non-`'Q'` schedules (`6432 / 5958 / 5027 / 3880 ms`, `IIII/HHHH/TTTT` `892 / 2600 / 1716 ms`). Zero unintended connectors (`0/0/0` nominal/delayed/polled, max delayed off-path dev `0.68 px`, `0/0` missing starts/ends) and `0` segment midpoint misses across all corpus summaries; `Elapsed46` corner retention rose `64.1% -> 68.5%` (`worst 4.9 -> 3.9 px`) and `Coalesce50` dropped `4 -> 0` midpoint misses (`worst 7.1 -> 4.5 px`) on the `24`-input matrix. Note: on the build host, root `MapDrawer.exe` remained locked by a running `1.0.30.0` user instance (PID `7276`), so live Dota 2 A/B validation remains the final acceptance criterion.
+
 ## 1.0.30 — Targeted Glyph Fidelity
 
 - **Two Selectable Tray Profiles (`Version=30`)**: **Balanced** (`SamplingMovementFast`) retains the exact live-validated `1.0.28`/`1.0.29` Movement Fast Mode 10 schedule (`12.0 px / 6 ms` cruise, `10.8 px` short-segment ceiling, `52/22/15/24/12/36/14 ms` transitions, `HoldCtrlThroughout=false`). **Experimental — Glyph Precision** (`SamplingGlyphPrecision`) builds directly on **Balanced** inside Mode 10. The discarded `1.0.29` `Speed Optimized` (`SamplingSpeedOptimized` / `GlyphSet::SpeedOptimized`) profile is removed from the tray menu and migrates cleanly to **Balanced**.

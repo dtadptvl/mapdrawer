@@ -30,7 +30,7 @@ double dist(const Vec2& a, const Vec2& b) {
     return std::hypot(b.x - a.x, b.y - a.y);
 }
 
-double measureUnits(const std::wstring& s, double spacingRatio) {
+double measureUnits(const std::wstring& s, double spacingRatio, GlyphSet glyphSet) {
     double width = 0.0;
     bool prevGlyph = false;
     for (wchar_t ch : s) {
@@ -42,7 +42,7 @@ double measureUnits(const std::wstring& s, double spacingRatio) {
             prevGlyph = false;
             continue;
         }
-        const GlyphDef* g = getGlyph(ch);
+        const GlyphDef* g = getGlyph(ch, glyphSet);
         if (!g) {
             continue;
         }
@@ -53,6 +53,57 @@ double measureUnits(const std::wstring& s, double spacingRatio) {
         prevGlyph = true;
     }
     return width;
+}
+
+double lineMaxYRatio(const std::wstring& s, GlyphSet glyphSet) {
+    double maxYRatio = 1.0;
+    for (wchar_t ch : s) {
+        if (ch == L' ') {
+            continue;
+        }
+        const GlyphDef* g = getGlyph(ch, glyphSet);
+        if (!g) {
+            continue;
+        }
+        for (const auto& stroke : g->strokes) {
+            for (const auto& pt : stroke) {
+                maxYRatio = std::max(maxYRatio, pt.y);
+            }
+        }
+    }
+    return maxYRatio;
+}
+
+double lineMaxRightOverhangUnits(const std::wstring& s, double spacingRatio, GlyphSet glyphSet) {
+    double cursor = 0.0;
+    double maxRight = 0.0;
+    bool prevGlyph = false;
+    for (wchar_t ch : s) {
+        if (ch == L' ') {
+            if (prevGlyph) {
+                cursor += spacingRatio;
+            }
+            cursor += kSpaceWidthRatio;
+            prevGlyph = false;
+            continue;
+        }
+        const GlyphDef* g = getGlyph(ch, glyphSet);
+        if (!g) {
+            continue;
+        }
+        if (prevGlyph) {
+            cursor += spacingRatio;
+        }
+        for (const auto& stroke : g->strokes) {
+            for (const auto& pt : stroke) {
+                maxRight = std::max(maxRight, cursor + pt.x);
+            }
+        }
+        cursor += g->width;
+        maxRight = std::max(maxRight, cursor);
+        prevGlyph = true;
+    }
+    return std::max(0.0, maxRight - cursor);
 }
 
 std::vector<std::wstring> splitWords(const std::wstring& text) {
@@ -76,13 +127,14 @@ std::vector<std::wstring> splitWords(const std::wstring& text) {
 
 std::vector<std::wstring> greedyWrap(const std::vector<std::wstring>& words,
                                      double maxUnits,
-                                     double spacingRatio) {
+                                     double spacingRatio,
+                                     GlyphSet glyphSet) {
     std::vector<std::wstring> lines;
     std::wstring current;
     double currentW = 0.0;
 
     for (const auto& w : words) {
-        double ww = measureUnits(w, spacingRatio);
+        double ww = measureUnits(w, spacingRatio, glyphSet);
         if (current.empty()) {
             current = w;
             currentW = ww;
@@ -110,10 +162,11 @@ std::vector<std::wstring> greedyWrap(const std::vector<std::wstring>& words,
 std::vector<std::wstring> balanceLines(const std::vector<std::wstring>& words,
                                        size_t maxLines,
                                        double maxUnits,
-                                       double spacingRatio) {
+                                       double spacingRatio,
+                                       GlyphSet glyphSet) {
     const size_t n = words.size();
     if (n <= 1 || maxLines <= 1) {
-        return greedyWrap(words, maxUnits, spacingRatio);
+        return greedyWrap(words, maxUnits, spacingRatio, glyphSet);
     }
     if (maxLines >= n) {
         return words;
@@ -121,7 +174,7 @@ std::vector<std::wstring> balanceLines(const std::vector<std::wstring>& words,
 
     std::vector<double> wordW(n);
     for (size_t i = 0; i < n; ++i) {
-        wordW[i] = measureUnits(words[i], spacingRatio);
+        wordW[i] = measureUnits(words[i], spacingRatio, glyphSet);
     }
 
     const double gapW = spacingRatio + kSpaceWidthRatio;
@@ -177,7 +230,7 @@ std::vector<std::wstring> balanceLines(const std::vector<std::wstring>& words,
         }
     }
     if (bestCost >= kInf * 0.5) {
-        return greedyWrap(words, maxUnits, spacingRatio);
+        return greedyWrap(words, maxUnits, spacingRatio, glyphSet);
     }
 
     std::vector<std::wstring> out;
@@ -186,7 +239,7 @@ std::vector<std::wstring> balanceLines(const std::vector<std::wstring>& words,
     while (pos < n && rem > 0) {
         size_t nextPos = split[rem][pos];
         if (nextPos <= pos || nextPos > n) {
-            return greedyWrap(words, maxUnits, spacingRatio);
+            return greedyWrap(words, maxUnits, spacingRatio, glyphSet);
         }
         std::wstring line;
         for (size_t k = pos; k < nextPos; ++k) {
@@ -223,6 +276,7 @@ double computeBoundedScaleY(double scaleX, size_t lineCount, double usableH) {
 bool searchIntervalHalfPx(const std::vector<std::wstring>& words,
                           double maxWordWidthUnits,
                           double spacingRatio,
+                          GlyphSet glyphSet,
                           double usableW,
                           double usableH,
                           int loStep,
@@ -238,11 +292,11 @@ bool searchIntervalHalfPx(const std::vector<std::wstring>& words,
     auto fitsAt = [&](double h, size_t& linesOut) -> bool {
         const double maxUnits = usableW / h;
         for (const auto& w : words) {
-            if (measureUnits(w, spacingRatio) > maxUnits + 1e-6) {
+            if (measureUnits(w, spacingRatio, glyphSet) > maxUnits + 1e-6) {
                 return false;
             }
         }
-        auto wrapped = greedyWrap(words, maxUnits, spacingRatio);
+        auto wrapped = greedyWrap(words, maxUnits, spacingRatio, glyphSet);
         if (wrapped.empty()) {
             return false;
         }
@@ -347,7 +401,7 @@ bool splitsDigraph(wchar_t left, wchar_t right) {
 
 // Splits a single overly wide word into two balanced halves at a meaningful compound,
 // affix, or syllable boundary so glyphs stay large without hardcoded char-count cutoffs.
-std::pair<std::wstring, std::wstring> splitWordSmart(const std::wstring& word) {
+std::pair<std::wstring, std::wstring> splitWordSmart(const std::wstring& word, GlyphSet glyphSet) {
     const size_t n = word.size();
     if (n < 6) {
         return {word, L""};
@@ -360,8 +414,8 @@ std::pair<std::wstring, std::wstring> splitWordSmart(const std::wstring& word) {
     std::vector<double> rightW(n + 1, 0.0);
 
     for (size_t k = minLeft; k <= maxLeft; ++k) {
-        leftW[k] = measureUnits(word.substr(0, k), 0.20);
-        rightW[k] = measureUnits(word.substr(k), 0.20);
+        leftW[k] = measureUnits(word.substr(0, k), 0.20, glyphSet);
+        rightW[k] = measureUnits(word.substr(k), 0.20, glyphSet);
         bestMaxW = std::min(bestMaxW, std::max(leftW[k], rightW[k]));
     }
 
@@ -419,7 +473,8 @@ std::pair<std::wstring, std::wstring> splitWordSmart(const std::wstring& word) {
 // below a readable scale relative to the calibrated minimap width.
 std::vector<std::wstring> expandWordsForReadability(const std::vector<std::wstring>& rawWords,
                                                       double usableW,
-                                                      double usableH) {
+                                                      double usableH,
+                                                      GlyphSet glyphSet) {
     const double minReadableScaleX = std::clamp(usableW * 0.145, 22.0, 29.0);
     std::vector<std::wstring> current = rawWords;
 
@@ -429,13 +484,13 @@ std::vector<std::wstring> expandWordsForReadability(const std::vector<std::wstri
         next.reserve(current.size() + 2);
 
         for (const auto& w : current) {
-            const double reqUnits = measureUnits(w, 0.24);
+            const double reqUnits = measureUnits(w, 0.24, glyphSet);
             const double unsplitScaleX = (reqUnits > 0.1) ? (usableW / reqUnits) : 84.0;
             const size_t projectedLines = current.size() + 1;
             const double threshold = (pass == 0) ? minReadableScaleX : (minReadableScaleX * 0.72);
             if (w.size() >= 6 && unsplitScaleX < threshold &&
                 projectedLines <= 5 && usableH / totalVerticalUnits(projectedLines) >= 24.0) {
-                auto parts = splitWordSmart(w);
+                auto parts = splitWordSmart(w, glyphSet);
                 if (!parts.second.empty()) {
                     next.push_back(std::move(parts.first));
                     next.push_back(std::move(parts.second));
@@ -492,13 +547,13 @@ DrawingPlan planDrawing(const std::wstring& rawText,
     const double usableW = std::max(8.0, mapW - 2.0 * padX);
     const double usableH = std::max(8.0, mapH - 2.0 * padY);
 
-    const std::vector<std::wstring> words = expandWordsForReadability(rawWords, usableW, usableH);
+    const std::vector<std::wstring> words = expandWordsForReadability(rawWords, usableW, usableH, glyphSet);
 
     double maxWordLow = 0.24;
     double maxWordHigh = 0.24;
     for (const auto& w : words) {
-        maxWordLow = std::max(maxWordLow, measureUnits(w, 0.24));
-        maxWordHigh = std::max(maxWordHigh, measureUnits(w, 0.20));
+        maxWordLow = std::max(maxWordLow, measureUnits(w, 0.24, glyphSet));
+        maxWordHigh = std::max(maxWordHigh, measureUnits(w, 0.20, glyphSet));
     }
 
     const double hCapFromBox = std::min(usableH * kMaxSingleLineFrac, kMaxScalePx);
@@ -509,18 +564,18 @@ DrawingPlan planDrawing(const std::wstring& rawText,
     size_t packedLineCount = 0;
 
     // Search high-scale regime (>= 26 px, spacing 0.20) first; if none fits, search low-scale (< 26 px, spacing 0.24).
-    if (!searchIntervalHalfPx(words, maxWordHigh, 0.20, usableW, usableH,
+    if (!searchIntervalHalfPx(words, maxWordHigh, 0.20, glyphSet, usableW, usableH,
                               breakStep, maxBoxStep, chosenScaleX, packedLineCount)) {
-        if (!searchIntervalHalfPx(words, maxWordLow, 0.24, usableW, usableH,
+        if (!searchIntervalHalfPx(words, maxWordLow, 0.24, glyphSet, usableW, usableH,
                                   8, breakStep - 1, chosenScaleX, packedLineCount)) {
             chosenScaleX = std::max(4.0, std::min(usableW / maxWordLow, hCapFromBox));
-            packedLineCount = greedyWrap(words, usableW / chosenScaleX, charSpacingRatio(chosenScaleX)).size();
+            packedLineCount = greedyWrap(words, usableW / chosenScaleX, charSpacingRatio(chosenScaleX), glyphSet).size();
         }
     }
 
     double sp = charSpacingRatio(chosenScaleX);
     std::vector<std::wstring> chosenLines =
-        balanceLines(words, std::max<size_t>(1, packedLineCount), usableW / chosenScaleX, sp);
+        balanceLines(words, std::max<size_t>(1, packedLineCount), usableW / chosenScaleX, sp, glyphSet);
     double chosenScaleY = computeBoundedScaleY(chosenScaleX, chosenLines.size(), usableH);
 
     // Prefer one word per line when practical without sacrificing substantial readable size.
@@ -552,29 +607,54 @@ DrawingPlan planDrawing(const std::wstring& rawText,
         sp = charSpacingRatio(chosenScaleX);
     }
 
-    plan.lines = chosenLines;
-    plan.glyphWidthScalePx = chosenScaleX;
-    plan.glyphHeightPx = chosenScaleY;
-
-    const double linePitch = (1.0 + kLineGapRatio) * chosenScaleY;
-    const double totalBlockH =
-        chosenLines.empty() ? 0.0 : (static_cast<double>(chosenLines.size() - 1) * linePitch + chosenScaleY);
-
-    // Emit strokes strictly in natural reading order: top-to-bottom, left-to-right,
-    // completing each glyph and word sequentially for consistent appearance and immediate readability.
-    const double centerX = targetRect.left + mapW * 0.5;
-    const double startY = targetRect.top + (mapH - totalBlockH) * 0.5;
-
     const double minX = static_cast<double>(targetRect.left + 1);
     const double maxX = static_cast<double>(std::max(targetRect.left + 1, targetRect.right - 2));
     const double minY = static_cast<double>(targetRect.top + 1);
     const double maxY = static_cast<double>(std::max(targetRect.top + 1, targetRect.bottom - 2));
 
+    double linePitch = (1.0 + kLineGapRatio) * chosenScaleY;
+    double totalBlockH =
+        chosenLines.empty() ? 0.0 : (static_cast<double>(chosenLines.size() - 1) * linePitch + chosenScaleY);
+
+    // Emit strokes strictly in natural reading order: top-to-bottom, left-to-right,
+    // completing each glyph and word sequentially for consistent appearance and immediate readability.
+    const double centerX = targetRect.left + mapW * 0.5;
+    double startY = targetRect.top + (mapH - totalBlockH) * 0.5;
+
+    // Account for descender/tail extents (e.g. refined 'Q' extending to 1.08 y) so tails remain unclipped.
+    if (!chosenLines.empty()) {
+        const double extraBottomUnits = std::max(0.0, lineMaxYRatio(chosenLines.back(), glyphSet) - 1.0);
+        if (extraBottomUnits > 0.0) {
+            const double actualBottom = startY + totalBlockH + extraBottomUnits * chosenScaleY;
+            if (actualBottom > maxY) {
+                const double shiftUp = std::min(std::max(0.0, startY - minY), actualBottom - maxY);
+                startY -= shiftUp;
+                if (actualBottom - shiftUp > maxY) {
+                    const double denom = totalVerticalUnits(chosenLines.size()) + extraBottomUnits;
+                    if (denom > 0.0) {
+                        chosenScaleY = std::max(4.0, std::min(chosenScaleY, (maxY - startY) / denom));
+                        linePitch = (1.0 + kLineGapRatio) * chosenScaleY;
+                        totalBlockH = static_cast<double>(chosenLines.size() - 1) * linePitch + chosenScaleY;
+                    }
+                }
+            }
+        }
+        startY = std::max(minY, startY);
+    }
+
+    plan.lines = chosenLines;
+    plan.glyphWidthScalePx = chosenScaleX;
+    plan.glyphHeightPx = chosenScaleY;
+
     std::vector<Stroke> allStrokes;
     for (size_t li = 0; li < chosenLines.size(); ++li) {
         const std::wstring& line = chosenLines[li];
-        const double lineW = measureUnits(line, sp) * chosenScaleX;
+        const double lineW = measureUnits(line, sp, glyphSet) * chosenScaleX;
+        const double rightOverhang = lineMaxRightOverhangUnits(line, sp, glyphSet) * chosenScaleX;
         double cursorX = centerX - lineW * 0.5;
+        if (cursorX + lineW + rightOverhang > maxX) {
+            cursorX = std::max(minX, maxX - lineW - rightOverhang);
+        }
         const double lineY = startY + static_cast<double>(li) * linePitch;
         bool prevGlyph = false;
 

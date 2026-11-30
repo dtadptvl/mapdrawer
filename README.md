@@ -12,7 +12,7 @@ Use **`MapDrawerSamplingLab.exe`**, not the production tray utility, to run a sa
 - **Focus-Safe Non-Activating Overlays**: Every overlay uses `WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED` so Dota 2 never loses focus, minimizes, or triggers Alt-Tab.
 - **On-Screen Drag Calibration**: Supports both left-sided and right-sided minimaps, persists calibration to `%LOCALAPPDATA%\Dota2MinimapDrawer\config.ini`, and adapts automatically when resolution or window dimensions change.
 - **Real-Time Input Preview**: Intercepts typing cleanly via a temporary `WH_KEYBOARD_LL` hook while open (preventing unintended in-game actions), automatically uppercases Latin letters/digits, and renders the exact stroke geometry used for execution.
-- **Two timing profiles**: **Balanced** preserves the unchanged, live-validated 1.0.28/1.0.29 Movement Fast schedule (`12 px / 6 ms`). **Experimental — Glyph Precision** retains Balanced cruise speed and validated transitions while hardening post-turn terminal corners/tips, short independent crossbars (`F`/`E`/`A`), and an extended `'Q'` tail (`GlyphSet::GlyphPrecision`).
+- **Two timing profiles**: **Balanced** (`SamplingGlyphPrecision`) promotes 1.0.30 Glyph Precision (Mode 10, `12 px / 6 ms`, `10.8 px` reference, `52/22/15/24/12/36/14 ms` transitions, refined `'Q'` and footless `'1'`). **Experimental — Scale-Aware Precision** (`SamplingScaleAwarePrecision`) adds scale-aware orientation/relative-length classification, overlap-before-cruise envelope construction, and consistent departure accounting (`HoldCtrlThroughout=false`).
 - **Safe input execution**: The preview shares the drawing plan and time estimate; tagged `SendInput` supports Parsec/DeskIn, restores the cursor, and aborts on focus loss. See the [changelog](CHANGELOG.md) for timing and verification.
 
 ## Hotkeys & Controls
@@ -78,8 +78,8 @@ build\Release\mapdrawer_tests.exe
 ## Architecture & Configuration
 
 - `src/font.*`: Geometric glyph vector table (`A-Z`, `0-9`, punctuation) supporting `GlyphSet::Reference1014`, `GlyphSet::Targeted1019` (2-stroke `'A'`, strengthened `'P'`/`'R'`/`'?'`, footless single-stroke `'1'`), and `GlyphSet::GlyphPrecision` (`Targeted1019` plus lower extended `'Q'` diagonal tail), `13`-point rounded-bevel `'B'`, rectangular `'O'`/`'0'`, and uppercase text normalization.
-- `src/layout.*`: Smart readability-aware word wrapping (`UNDER / STAND`, `UNBELI / EVABLE`, short/medium words intact), piecewise binary-search sizing across the `26.0 px` threshold, bounded vertical scaling (`<= 1.45x`), readable time-budget height ceilings (`{68, 60, 54} px` on 1080p), `GlyphSet` forwarding, near-collinear cleanup, sequential reading order, and bounds clamping.
-- `src/config.*`: INI persistence (`Version=30`). Obsolete timing selections (including discarded 1.0.29 `SamplingSpeedOptimized`) migrate cleanly to Balanced without changing calibration or unrelated settings.
+- `src/layout.*`: Smart readability-aware word wrapping (`UNDER / STAND`, `UNBELI / EVABLE`, short/medium words intact), piecewise binary-search sizing across the `26.0 px` threshold, bounded vertical scaling (`<= 1.45x`), readable time-budget height ceilings (`{68, 60, 54} px` on 1080p), active `GlyphSet` propagation through measurement/wrapping/balancing/placement, unclipped descender/tail bounds checking (refined `'Q'` tail `y=1.08`), near-collinear cleanup, and sequential reading order.
+- `src/config.*`: INI persistence (`Version=31`). Obsolete and pre-1.0.31 profile selections migrate cleanly to the promoted Balanced (`SamplingGlyphPrecision`) without changing calibration or unrelated settings.
 - `src/dota_window.*`: Foreground `dota2.exe` identification and client-area tracking.
 - `src/hook_input.*`: `dwExtraInfo` self-input tagging (`selfInputExtraInfo`), external/remote-injected hook acceptance, hook-level `ModifierTracker`, and `VK_PACKET`/zero-scancode translation.
 - `src/input_engine.*`: Tagged `SendInput` scheduler; both selectable profiles use Mode 10 with the same transitions.
@@ -101,20 +101,20 @@ build\Release\mapdrawer_tests.exe
 
 | Tray profile | INI key | Behavior |
 |---|---|---|
-| **Balanced** (default) | `SamplingMovementFast` | Exact 1.0.28/1.0.29 Movement Fast (`12 px / 6 ms` cruise) + footless `'1'` |
-| **Experimental — Glyph Precision** | `SamplingGlyphPrecision` | Mode 10 Balanced cruise & transitions + post-turn terminal corner/tip protection, slow multi-sample short crossbars (`~3 px` on-path retrace & return), and refined `'Q'` tail (`GlyphSet::GlyphPrecision`) |
+| **Balanced** (default) | `SamplingGlyphPrecision` | Promoted 1.0.30 Glyph Precision (Mode 10, `12 px / 6 ms` cruise, `10.8 px` reference, `52/22/15/24/12/36/14 ms` transitions, post-turn terminal & crossbar precision, refined `'Q'` & footless `'1'`) |
+| **Experimental — Scale-Aware Precision** | `SamplingScaleAwarePrecision` | Derives from Balanced with scale/orientation/relative-length classification, finalize-before-cruise envelope construction, and consistent dwell-departure transfer (`HoldCtrlThroughout=false`) |
 
-Both retain the 10.8 px precision reference, `52/22/15/24/12/36/14 ms` transition timings, and per-stroke Ctrl release. Historical profiles remain internal test controls.
+Both share the corrected `GlyphSet`-aware layout, `52/22/15/24/12/36/14 ms` transition timings (`48 ms` release-to-move, `37 ms` move-to-press), and `GlyphSet::GlyphPrecision`. Historical profiles remain internal regression controls.
 
 ## Measured Performance & Verification Scope
 
-MapDrawer 1.0.30 is a portable Windows x64 executable (`423,936` bytes, static CRT). For a local build, add `--config Release` and look for `Release\MapDrawer.exe` under the chosen CMake build directory. See the [changelog](CHANGELOG.md) for benchmark comparisons and verification; `build\Release\mapdrawer_tests.exe` prints the full `1.0.30` corpus and offline model tables.
+MapDrawer 1.0.31 is a portable Windows x64 executable (`431,104` bytes, static CRT). For a local build, add `--config Release` and look for `Release\MapDrawer.exe` under the chosen CMake build directory. See the [changelog](CHANGELOG.md) for benchmark comparisons and verification; `build\Release\mapdrawer_tests.exe` prints the full `1.0.31` corpus and offline model tables.
 
 ## Private-Lobby A/B Testing
 
-1. Keep the same resolution, minimap calibration, camera, and recording settings. From the tray's **Timing Profile** menu, compare **Balanced** and **Experimental — Glyph Precision**. Use `Ctrl+Shift+Enter` to enter each phrase.
-2. Start with `STOP FEEDING MID`, `UNDERSTAND`, `BUY BKB`, and target glyphs `LLLLLL`, `UUUUUU`, `SSSSSS`, `555555`, `999999`, `FFFFFF`, `EEEEEE`, `AAAAAA`, `GGGGGG`, `111111`, `QQQQQQ`. Repeat each input at least three times per profile, alternating profile order and waiting for ink to clear between runs.
-3. Capture the last visible full drawing. Check for clean corners, complete vertical stems and crossbars, separated `'Q'` tails, and `'1'`/`'I'` distinction. Keep **Balanced** unless **Experimental — Glyph Precision** resolves the target glyph defects cleanly in live play.
+1. Keep the same resolution, minimap calibration, camera, and recording settings. From the tray's **Timing Profile** menu, compare **Balanced** and **Experimental — Scale-Aware Precision**. Use `Ctrl+Shift+Enter` to enter each phrase.
+2. Start with `STOP FEEDING MID`, `UNDERSTAND`, `BUY BKB`, `LS59L S59 UFEAGQ`, and repeated target/compact phrases (`LLLLLLLL`, `UUUUUUUU`, `SSSSSSSS`, `55555555`, `99999999`, plus denser multi-word lines). Repeat each input at least three times per profile, alternating profile order and waiting for ink to clear between runs.
+3. Capture the last visible full drawing. Compare small-glyph segment completeness, corner sharpness, `'Q'` tail bounds/centering, and total draw time. Keep **Balanced** unless **Experimental — Scale-Aware Precision** demonstrates superior small-glyph quality in live play.
 
 ## Display Mode Compatibility & Limitations
 

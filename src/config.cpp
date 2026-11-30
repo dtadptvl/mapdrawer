@@ -92,6 +92,7 @@ const wchar_t* timingProfileKeyName(TimingProfile profile) {
     case TimingProfile::SamplingMovementOptimized: return L"SamplingMovementOptimized";
     case TimingProfile::SamplingSpeedOptimized: return L"SamplingSpeedOptimized";
     case TimingProfile::SamplingGlyphPrecision: return L"SamplingGlyphPrecision";
+    case TimingProfile::SamplingScaleAwarePrecision: return L"SamplingScaleAwarePrecision";
     case TimingProfile::Custom:               return L"Custom";
     }
     return L"Reference1014";
@@ -195,15 +196,21 @@ TimingProfile parseTimingProfileName(const std::wstring& name) {
     if (equalsInsensitive(name, L"SamplingMovementPrecision")) {
         return TimingProfile::SamplingMovementPrecision;
     }
-    if (equalsInsensitive(name, L"Balanced") || equalsInsensitive(name, L"SamplingMovementFast") ||
+    if (equalsInsensitive(name, L"SamplingMovementFast") ||
         equalsInsensitive(name, L"SamplingSpeedOptimized") || equalsInsensitive(name, L"SpeedOptimized")) {
         return TimingProfile::SamplingMovementFast;
     }
     if (equalsInsensitive(name, L"SamplingMovementOptimized")) {
         return TimingProfile::SamplingMovementOptimized;
     }
-    if (equalsInsensitive(name, L"SamplingGlyphPrecision") || equalsInsensitive(name, L"GlyphPrecision")) {
+    if (equalsInsensitive(name, L"Balanced") ||
+        equalsInsensitive(name, L"SamplingGlyphPrecision") || equalsInsensitive(name, L"GlyphPrecision")) {
         return TimingProfile::SamplingGlyphPrecision;
+    }
+    if (equalsInsensitive(name, L"SamplingScaleAwarePrecision") ||
+        equalsInsensitive(name, L"ScaleAwarePrecision") ||
+        equalsInsensitive(name, L"ScaleAware")) {
+        return TimingProfile::SamplingScaleAwarePrecision;
     }
     if (equalsInsensitive(name, L"SamplingEndpointClosurePrecision")) {
         return TimingProfile::SamplingEndpointClosurePrecision;
@@ -289,8 +296,8 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
     }
 
     if (profile == TimingProfile::SamplingSpeedOptimized) {
-        // 1.0.29 Speed Optimized discarded in 1.0.30; map to canonical Balanced.
-        return makeTimingPreset(TimingProfile::SamplingMovementFast);
+        // Obsolete 1.0.29 Speed Optimized maps to canonical Balanced.
+        return makeTimingPreset(TimingProfile::SamplingGlyphPrecision);
     }
 
     if (profile == TimingProfile::SamplingGlyphPrecision) {
@@ -298,6 +305,13 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
         cfg.profile = cfg.appliedProfile = profile;
         cfg.precisionExperiment = PrecisionExperiment::GlyphPrecision;
         cfg.glyphSet = GlyphSet::GlyphPrecision;
+        return cfg;
+    }
+
+    if (profile == TimingProfile::SamplingScaleAwarePrecision) {
+        cfg = makeTimingPreset(TimingProfile::SamplingGlyphPrecision);
+        cfg.profile = cfg.appliedProfile = profile;
+        cfg.precisionExperiment = PrecisionExperiment::ScaleAwarePrecision;
         return cfg;
     }
 
@@ -683,11 +697,11 @@ AppConfig loadConfig() {
     const int timingVersion = getIniInt(L"Timing", L"Version", 0, path);
     const std::wstring profileName = getIniString(L"Timing", L"Profile", L"Balanced", path);
     const TimingProfile storedProfile = parseTimingProfileName(profileName);
-    const TimingProfile profile = timingVersion >= 30 && storedProfile == TimingProfile::SamplingGlyphPrecision
-                                      ? TimingProfile::SamplingGlyphPrecision
-                                      : TimingProfile::SamplingMovementFast;
+    const TimingProfile profile = timingVersion >= 31 && storedProfile == TimingProfile::SamplingScaleAwarePrecision
+                                      ? TimingProfile::SamplingScaleAwarePrecision
+                                      : TimingProfile::SamplingGlyphPrecision;
     applyTimingPreset(cfg.timing, profile);
-    if (timingVersion != 30 || storedProfile != profile ||
+    if (timingVersion != 31 || storedProfile != profile ||
         !equalsInsensitive(profileName, timingProfileKeyName(profile)) ||
         !equalsInsensitive(getIniString(L"Timing", L"AppliedProfile", L"", path), timingProfileKeyName(profile))) {
         ensureParentDir(path);

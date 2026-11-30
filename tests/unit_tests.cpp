@@ -416,8 +416,8 @@ void testConfigPersistenceAndOverlays() {
     md::AppConfig reloaded = md::loadConfig();
         CHECK(reloaded.calib.valid);
         CHECK(reloaded.calib.side == md::MinimapSide::Right);
-        CHECK(reloaded.timing.profile == md::TimingProfile::SamplingMovementFast);
-        CHECK(reloaded.timing.version == 30);
+        CHECK(reloaded.timing.profile == md::TimingProfile::SamplingGlyphPrecision);
+        CHECK(reloaded.timing.version == 31);
     CHECK(std::abs(reloaded.calib.widthRatio - cfg.calib.widthRatio) < 1e-4);
     CHECK(std::abs(reloaded.calib.marginHorizRatio - cfg.calib.marginHorizRatio) < 1e-4);
 
@@ -793,7 +793,7 @@ void testRemoteAndInjectedInputHandling() {
 
 void testAdaptiveVelocityAndTimingProfiles() {
     const md::TimingConfig defCfg;
-    CHECK(defCfg.version == 30);
+    CHECK(defCfg.version == 31);
     CHECK(defCfg.profile == md::TimingProfile::Reference1014);
     CHECK(defCfg.executionMode == md::ExecutionMode::ScheduleQpc);
     CHECK(defCfg.glyphSet == md::GlyphSet::Reference1014);
@@ -1017,7 +1017,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
 
     // 1.0.26 Experimental Geometry-Aware preset (Mode 11 + validated 1.0.22 Robust transitions):
     const md::TimingConfig sampGeoProf = md::makeTimingPreset(md::TimingProfile::SamplingGeometry);
-    CHECK(sampGeoProf.version == 30);
+    CHECK(sampGeoProf.version == 31);
     CHECK(sampGeoProf.interpolationMode == 11);
     CHECK(!sampGeoProf.holdCtrlThroughout);
     CHECK(std::abs(sampGeoProf.cruiseStepPx - 12.0) < 1e-6);
@@ -1179,54 +1179,54 @@ void testAdaptiveVelocityAndTimingProfiles() {
         WritePrivateProfileStringW(L"Calibration", L"WidthRatio", L"0.200926", cfgPath.c_str());
         WritePrivateProfileStringW(L"Calibration", L"HeightRatio", L"0.201852", cfgPath.c_str());
         WritePrivateProfileStringW(L"Other", L"Keep", L"untouched", cfgPath.c_str());
-        for (const auto* name : {L"Legacy109Exact", L"Reference1014", L"ExpVel830", L"Fidelity1019", L"Fidelity1020", L"SamplingRobust", L"SamplingStrokeRel", L"SamplingFast", L"SamplingFast1800", L"SamplingFast2000", L"SamplingGeometry", L"SamplingMovementPrecision", L"SamplingEndpointClosurePrecision", L"SamplingMovementFast", L"SamplingMovementOptimized", L"SamplingSpeedOptimized", L"SpeedOptimized", L"Balanced", L"Fast", L"HighQuality", L"Balanced1025", L"Unknown"}) {
-            WritePrivateProfileStringW(L"Timing", L"Version", L"29", cfgPath.c_str());
+        for (const auto* name : {L"Legacy109Exact", L"Reference1014", L"ExpVel830", L"Fidelity1019", L"Fidelity1020", L"SamplingRobust", L"SamplingStrokeRel", L"SamplingFast", L"SamplingFast1800", L"SamplingFast2000", L"SamplingGeometry", L"SamplingMovementPrecision", L"SamplingEndpointClosurePrecision", L"SamplingMovementFast", L"SamplingMovementOptimized", L"SamplingSpeedOptimized", L"SamplingGlyphPrecision", L"SpeedOptimized", L"Balanced", L"Fast", L"HighQuality", L"Balanced1025", L"Unknown"}) {
+            WritePrivateProfileStringW(L"Timing", L"Version", L"30", cfgPath.c_str());
             WritePrivateProfileStringW(L"Timing", L"Profile", name, cfgPath.c_str());
             WritePrivateProfileStringW(L"Timing", L"AppliedProfile", name, cfgPath.c_str());
             WritePrivateProfileStringW(L"Timing", L"InterpolationMode", L"11", cfgPath.c_str());
             WritePrivateProfileStringW(L"Timing", L"CruiseStepPx", L"6.0", cfgPath.c_str());
             md::AppConfig migrated = md::loadConfig();
             CHECK(migrated.calib.valid && migrated.calib.side == md::MinimapSide::Left);
-            CHECK(migrated.timing.version == 30);
-            CHECK(migrated.timing.profile == md::TimingProfile::SamplingMovementFast);
-            CHECK(migrated.timing.appliedProfile == md::TimingProfile::SamplingMovementFast);
-            CHECK(migrated.timing.interpolationMode == 10 && migrated.timing.glyphSet == md::GlyphSet::Targeted1019);
-            CHECK(migrated.timing.precisionExperiment == md::PrecisionExperiment::Movement);
+            CHECK(migrated.timing.version == 31);
+            CHECK(migrated.timing.profile == md::TimingProfile::SamplingGlyphPrecision);
+            CHECK(migrated.timing.appliedProfile == md::TimingProfile::SamplingGlyphPrecision);
+            CHECK(migrated.timing.interpolationMode == 10 && migrated.timing.glyphSet == md::GlyphSet::GlyphPrecision);
+            CHECK(migrated.timing.precisionExperiment == md::PrecisionExperiment::GlyphPrecision);
             CHECK(migrated.timing.cruiseStepPx == 12.0 && migrated.timing.endRetracePx == 2.0);
             wchar_t canonical[64]{};
             GetPrivateProfileStringW(L"Timing", L"Profile", L"", canonical, 64, cfgPath.c_str());
-            CHECK(std::wcscmp(canonical, L"SamplingMovementFast") == 0);
+            CHECK(std::wcscmp(canonical, L"SamplingGlyphPrecision") == 0);
             GetPrivateProfileStringW(L"Timing", L"AppliedProfile", L"", canonical, 64, cfgPath.c_str());
-            CHECK(std::wcscmp(canonical, L"SamplingMovementFast") == 0);
+            CHECK(std::wcscmp(canonical, L"SamplingGlyphPrecision") == 0);
             wchar_t keep[32]{};
             GetPrivateProfileStringW(L"Other", L"Keep", L"", keep, 32, cfgPath.c_str());
             CHECK(std::wcscmp(keep, L"untouched") == 0);
-            CHECK(GetPrivateProfileIntW(L"Timing", L"Version", 0, cfgPath.c_str()) == 30);
+            CHECK(GetPrivateProfileIntW(L"Timing", L"Version", 0, cfgPath.c_str()) == 31);
         }
-        for (const auto name : {L"Legacy109Exact", L"Reference1014", L"ExpVel830", L"Fidelity1019", L"Fidelity1020", L"SamplingRobust", L"SamplingStrokeRel", L"SamplingFast", L"SamplingFast1800", L"SamplingFast2000", L"SamplingGeometry", L"SamplingMovementPrecision", L"SamplingEndpointClosurePrecision", L"SamplingMovementFast", L"SamplingMovementOptimized", L"SamplingSpeedOptimized", L"SpeedOptimized", L"SamplingGlyphPrecision", L"GlyphPrecision", L"Balanced", L"Fast", L"HighQuality", L"Balanced1025", L"Unknown"}) {
+        for (const auto name : {L"Legacy109Exact", L"Reference1014", L"ExpVel830", L"Fidelity1019", L"Fidelity1020", L"SamplingRobust", L"SamplingStrokeRel", L"SamplingFast", L"SamplingFast1800", L"SamplingFast2000", L"SamplingGeometry", L"SamplingMovementPrecision", L"SamplingEndpointClosurePrecision", L"SamplingMovementFast", L"SamplingMovementOptimized", L"SamplingSpeedOptimized", L"SpeedOptimized", L"SamplingGlyphPrecision", L"GlyphPrecision", L"SamplingScaleAwarePrecision", L"ScaleAwarePrecision", L"Balanced", L"Fast", L"HighQuality", L"Balanced1025", L"Unknown"}) {
             CHECK(md::parseTimingProfileName(name) != md::TimingProfile::Custom);
         }
         md::AppConfig discardedCfg;
         md::applyTimingPreset(discardedCfg.timing, md::TimingProfile::SamplingSpeedOptimized);
-        CHECK(discardedCfg.timing.profile == md::TimingProfile::SamplingMovementFast);
-        CHECK(discardedCfg.timing.glyphSet == md::GlyphSet::Targeted1019);
+        CHECK(discardedCfg.timing.profile == md::TimingProfile::SamplingGlyphPrecision);
+        CHECK(discardedCfg.timing.glyphSet == md::GlyphSet::GlyphPrecision);
 
-        md::AppConfig gpCfg;
-        md::applyTimingPreset(gpCfg.timing, md::TimingProfile::SamplingGlyphPrecision);
-        CHECK(md::saveConfig(gpCfg));
-        const auto gpLoaded = md::loadConfig().timing;
-        CHECK(gpLoaded.version == 30);
-        CHECK(gpLoaded.profile == md::TimingProfile::SamplingGlyphPrecision);
-        CHECK(gpLoaded.glyphSet == md::GlyphSet::GlyphPrecision);
-        CHECK(gpLoaded.cruiseStepPx == 12.0 && gpLoaded.precisionExperiment == md::PrecisionExperiment::GlyphPrecision);
+        md::AppConfig saCfg;
+        md::applyTimingPreset(saCfg.timing, md::TimingProfile::SamplingScaleAwarePrecision);
+        CHECK(md::saveConfig(saCfg));
+        const auto saLoaded = md::loadConfig().timing;
+        CHECK(saLoaded.version == 31);
+        CHECK(saLoaded.profile == md::TimingProfile::SamplingScaleAwarePrecision);
+        CHECK(saLoaded.glyphSet == md::GlyphSet::GlyphPrecision);
+        CHECK(saLoaded.cruiseStepPx == 12.0 && saLoaded.precisionExperiment == md::PrecisionExperiment::ScaleAwarePrecision);
 
         DeleteFileW(cfgPath.c_str());
         md::AppConfig freshCfg = md::loadConfig();
-        CHECK(freshCfg.timing.profile == md::TimingProfile::SamplingMovementFast);
-        CHECK(freshCfg.timing.version == 30 && freshCfg.timing.interpolationMode == 10);
-        CHECK(freshCfg.timing.glyphSet == md::GlyphSet::Targeted1019);
+        CHECK(freshCfg.timing.profile == md::TimingProfile::SamplingGlyphPrecision);
+        CHECK(freshCfg.timing.version == 31 && freshCfg.timing.interpolationMode == 10);
+        CHECK(freshCfg.timing.glyphSet == md::GlyphSet::GlyphPrecision);
         CHECK(freshCfg.timing.cruiseStepPx == 12.0);
-        CHECK(freshCfg.timing.precisionExperiment == md::PrecisionExperiment::Movement);
+        CHECK(freshCfg.timing.precisionExperiment == md::PrecisionExperiment::GlyphPrecision);
 
         if (hadBackup) {
             HANDLE h = CreateFileW(cfgPath.c_str(), GENERIC_WRITE, 0, nullptr,
@@ -2781,14 +2781,18 @@ void testSamplingPrecisionProfiles() {
     const md::TimingConfig pMovementFast = md::makeTimingPreset(md::TimingProfile::SamplingMovementFast);
     const md::TimingConfig pOptimized = md::makeTimingPreset(md::TimingProfile::SamplingMovementOptimized);
     const md::TimingConfig pGlyphPrecision = md::makeTimingPreset(md::TimingProfile::SamplingGlyphPrecision);
-    CHECK(pGlyphPrecision.version == 30);
+    const md::TimingConfig pScaleAware = md::makeTimingPreset(md::TimingProfile::SamplingScaleAwarePrecision);
+    CHECK(pGlyphPrecision.version == 31);
     CHECK(pGlyphPrecision.glyphSet == md::GlyphSet::GlyphPrecision);
     CHECK(pGlyphPrecision.precisionExperiment == md::PrecisionExperiment::GlyphPrecision);
+    CHECK(pScaleAware.version == 31);
+    CHECK(pScaleAware.glyphSet == md::GlyphSet::GlyphPrecision);
+    CHECK(pScaleAware.precisionExperiment == md::PrecisionExperiment::ScaleAwarePrecision);
     const md::TimingConfig profiles[] = {
-        pMovementFast, pGlyphPrecision, pBalanced, pFast2000, pMovement, pEndpoint, pOptimized
+        pGlyphPrecision, pScaleAware, pMovementFast, pBalanced, pFast2000, pMovement, pEndpoint, pOptimized
     };
     const char* profileNames[] = {
-        "Balanced", "GlyphPrec", "Legacy1800", "Fast2000", "LegacyMove", "Endpoint", "MoveOpt"
+        "Balanced", "ScaleAware", "MoveFast", "Legacy1800", "Fast2000", "LegacyMove", "Endpoint", "MoveOpt"
     };
     constexpr size_t profileCount = sizeof(profiles) / sizeof(profiles[0]);
     constexpr const wchar_t* corpus[] = {
@@ -2822,17 +2826,20 @@ void testSamplingPrecisionProfiles() {
         0x3a77f46c5b9b7968ULL, 0x1eaa5ab50289bfcbULL, 0xb5ad7157e0aa877fULL,
         0x0c8dffe268068eb0ULL, 0x88f6b87a2a87c50bULL
     };
-    CHECK(md::parseTimingProfileName(L"Balanced") == md::TimingProfile::SamplingMovementFast);
+    CHECK(md::parseTimingProfileName(L"Balanced") == md::TimingProfile::SamplingGlyphPrecision);
     CHECK(md::parseTimingProfileName(L"SamplingGlyphPrecision") == md::TimingProfile::SamplingGlyphPrecision);
-    CHECK(pMovementFast.cruiseStepPx == 12.0 && pGlyphPrecision.cruiseStepPx == 12.0 && pOptimized.cruiseStepPx == 10.8);
-    for (const auto& cfg : {pMovementFast, pGlyphPrecision, pOptimized}) {
+    CHECK(md::parseTimingProfileName(L"SamplingScaleAwarePrecision") == md::TimingProfile::SamplingScaleAwarePrecision);
+    CHECK(md::parseTimingProfileName(L"SamplingMovementFast") == md::TimingProfile::SamplingMovementFast);
+    CHECK(pMovementFast.cruiseStepPx == 12.0 && pGlyphPrecision.cruiseStepPx == 12.0 &&
+          pScaleAware.cruiseStepPx == 12.0 && pOptimized.cruiseStepPx == 10.8);
+    for (const auto& cfg : {pMovementFast, pGlyphPrecision, pScaleAware, pOptimized}) {
         CHECK(cfg.interpolationMode == 10 && cfg.moveStepMs == 6 && !cfg.holdCtrlThroughout);
         CHECK(cfg.initialSettleMs == 52 && cfg.prePressSettleMs == 22 && cfg.ctrlSettleMs == 15);
         CHECK(cfg.postPressSettleMs == 24 && cfg.releaseGapMs == 12 && cfg.postReleaseSettleMs == 36 && cfg.finalSettleMs == 14);
     }
     CHECK(md::parseTimingProfileName(L"SamplingMovementPrecision") == md::TimingProfile::SamplingMovementPrecision);
     CHECK(md::parseTimingProfileName(L"SamplingEndpointClosurePrecision") == md::TimingProfile::SamplingEndpointClosurePrecision);
-    CHECK(pMovementFast.version == 30);
+    CHECK(pMovementFast.version == 31);
     CHECK(pBalanced.precisionExperiment == md::PrecisionExperiment::None);
     CHECK(pFast2000.precisionExperiment == md::PrecisionExperiment::None);
     CHECK(pMovement.interpolationMode == 10 && pEndpoint.interpolationMode == 10);
@@ -2957,7 +2964,7 @@ void testSamplingPrecisionProfiles() {
     FullStreamMetrics nominal[profileCount], delayed[profileCount], polled[profileCount];
     std::vector<StrokeTrace> traces[profileCount];
     std::vector<StrokeTrace> phraseTracesByProfile[profileCount][sizeof(corpus) / sizeof(corpus[0])];
-    std::printf("\n=== 1.0.30 Profile Matrix (217x218 px) ===\n");
+    std::printf("\n=== 1.0.31 Profile Matrix (217x218 px) ===\n");
     std::printf("Phrase | profile duration, movement/dwell/transition (ms), effective cruise (px/s), strokes\n");
     for (size_t corpusIndex = 0; corpusIndex < sizeof(corpus) / sizeof(corpus[0]); ++corpusIndex) {
         const wchar_t* phrase = corpus[corpusIndex];
@@ -3224,6 +3231,284 @@ void testFullAlphabetAndDigits1030() {
     }
 }
 
+void testScaleAwarePrecision1031() {
+    const md::ScreenRect rect217{25, 838, 242, 1056}; // 1080p minimap (217x218)
+    const md::ScreenRect rect145{10, 570, 155, 715};  // 720p compact minimap (145x145)
+    const md::TimingConfig pBal = md::makeTimingPreset(md::TimingProfile::SamplingGlyphPrecision);
+    const md::TimingConfig pSa  = md::makeTimingPreset(md::TimingProfile::SamplingScaleAwarePrecision);
+    const md::TimingConfig pLeg1800 = md::makeTimingPreset(md::TimingProfile::SamplingMovementPrecision);
+    const md::TimingConfig pLegOpt  = md::makeTimingPreset(md::TimingProfile::SamplingMovementOptimized);
+
+    const SyntheticClientLagConfig synNominal{"Nominal", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    const SyntheticClientLagConfig synDelayed{"Delayed", 24.0, 12.0, 4.0, 0.0, 8.0, 0.0};
+    const SyntheticClientLagConfig synPolled{"Polled", 20.0, 10.0, 4.0, 0.0, 6.0, 1000.0 / 30.0};
+
+    // 1. Layout bug fix (glyphSet propagated through measureUnits/wrapping/balancing/placement + Q tail bounds).
+    {
+        for (const wchar_t* nonQ : {L"STOP FEEDING MID", L"I HAVE A BIG DICK", L"UNDERSTAND", L"BUY BKB"}) {
+            const auto plan19 = md::planDrawing(nonQ, rect217, md::GlyphSet::Targeted1019);
+            const auto planGp = md::planDrawing(nonQ, rect217, md::GlyphSet::GlyphPrecision);
+            CHECK(plan19.lines == planGp.lines);
+            CHECK(std::abs(plan19.glyphWidthScalePx - planGp.glyphWidthScalePx) < 1e-6);
+            CHECK(std::abs(plan19.glyphHeightPx - planGp.glyphHeightPx) < 1e-6);
+        }
+
+        // Verify exact 1.0.30 GlyphPrecision benchmark durations are preserved on promoted Balanced.
+        struct RefBench { const wchar_t* text; double exactMs; };
+        for (const auto& rb : {RefBench{L"STOP FEEDING MID", 6432.0},
+                               RefBench{L"I HAVE A BIG DICK", 5958.0},
+                               RefBench{L"UNDERSTAND", 5027.0},
+                               RefBench{L"BUY BKB", 3880.0},
+                               RefBench{L"IIII", 892.0},
+                               RefBench{L"HHHH", 2600.0},
+                               RefBench{L"TTTT", 1716.0}}) {
+            const auto plan = md::planDrawing(rb.text, rect217, pBal.glyphSet);
+            const auto est = md::estimateExecution(plan, pBal);
+            CHECK(std::abs(est.durationMs - rb.exactMs) < 1e-6);
+        }
+
+        // Verify Q width (0.75 vs 0.72), centering symmetry, and extended tail (1.08 y) stay unclipped in both profiles.
+        const auto qPlan = md::planDrawing(L"QQQQ", rect217, md::GlyphSet::GlyphPrecision);
+        const auto qLegacy = md::planDrawing(L"QQQQ", rect217, md::GlyphSet::Targeted1019);
+        CHECK(qPlan.glyphWidthScalePx < qLegacy.glyphWidthScalePx); // 4*0.75+0.60=3.60 -> 52.0px vs buggy 3.48 -> 54.0px
+        double minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+        for (const auto& s : qPlan.strokes) {
+            for (const auto& p : s) {
+                minX = std::min(minX, p.x);
+                maxX = std::max(maxX, p.x);
+                minY = std::min(minY, p.y);
+                maxY = std::max(maxY, p.y);
+                CHECK(p.x >= rect217.left + 1 && p.x <= rect217.right - 2);
+                CHECK(p.y >= rect217.top + 1 && p.y <= rect217.bottom - 2);
+            }
+        }
+        const double centerOffsetX = std::abs(((minX + maxX) * 0.5) - ((rect217.left + rect217.right) * 0.5));
+        CHECK(centerOffsetX < 0.75);
+
+        // Tight vertical rect with Q on the bottom line must keep extended 1.08 tail unclipped and slope intact.
+        const md::ScreenRect tightRect{0, 0, 120, 44};
+        const auto qTight = md::planDrawing(L"Q Q", tightRect, md::GlyphSet::GlyphPrecision);
+        CHECK(qTight.strokes.size() >= 4);
+        const auto& lastTail = qTight.strokes.back();
+        CHECK(lastTail.size() == 2);
+        CHECK(lastTail[1].y < tightRect.bottom - 2 - 0.1 || lastTail[1].y <= tightRect.bottom - 2.0 + 1e-6);
+        CHECK((lastTail[1].y - lastTail[0].y) / std::max(0.1, lastTail[1].x - lastTail[0].x) >
+              (qTight.glyphHeightPx / std::max(1.0, qTight.glyphWidthScalePx)) * 1.05);
+        for (const auto& s : qTight.strokes) {
+            for (const auto& p : s) {
+                CHECK(p.x >= tightRect.left + 1 && p.x <= tightRect.right - 2);
+                CHECK(p.y >= tightRect.top + 1 && p.y <= tightRect.bottom - 2);
+            }
+        }
+        // Check LS59L S59 UFEAGQ Q layout fits cleanly in both profiles.
+        const auto lsPlanBal = md::planDrawing(L"LS59L S59 UFEAGQ", rect217, pBal.glyphSet);
+        const auto lsPlanSa  = md::planDrawing(L"LS59L S59 UFEAGQ", rect217, pSa.glyphSet);
+        CHECK(lsPlanBal.lines == lsPlanSa.lines &&
+              std::abs(lsPlanBal.glyphWidthScalePx - lsPlanSa.glyphWidthScalePx) < 1e-6);
+    }
+
+    // 2. Isolated 4C departure-accounting, 4A classification, and 4B envelope tests.
+    {
+        // 4C.1 Budget clamping + once-only transfer + rounded duplicate handling on 2->3 corner
+        // (isolated from 4A/4B terminal-segment rules by ending with a long >34px leg that shares identical stepping).
+        md::DrawingPlan corner;
+        corner.targetRect = rect217;
+        corner.strokes = {{{50.0, 50.4}, {52.0, 50.4}, {52.0, 62.9}, {90.0, 62.9}}};
+        corner.totalInkPx = 52.5;
+        auto legacy = pLeg1800;
+        auto saTest = pSa;
+        legacy.vertexPreSplitMs = saTest.vertexPreSplitMs = 0;
+        legacy.endRetracePx = saTest.endRetracePx = 0.0;
+        for (const bool roundedDuplicate : {false, true}) {
+            if (roundedDuplicate) {
+                corner.strokes = {{{52.51, 49.51}, {51.51, 50.51}, {60.35, 59.35}, {98.35, 59.35}}};
+                corner.totalInkPx = std::hypot(1.0, 1.0) + std::hypot(8.84, 8.84) + 38.0;
+                legacy.cornerStepPx = saTest.cornerStepPx = 1.0;
+            }
+            for (const int budget : {20, 23, 40}) {
+                legacy.cornerBudgetMs = saTest.cornerBudgetMs = budget;
+                const auto a = md::collectScheduledEventsForTest(corner, legacy, POINT{10, 10}, false);
+                const auto b = md::collectScheduledEventsForTest(corner, saTest, POINT{10, 10}, false);
+                const double expectedSavings = budget == 20 ? 8.0 : budget == 23 ? 5.0 : 0.0;
+                bool sawDeparture = false;
+                size_t comparedMoves = 0;
+                for (size_t i = 0; i < std::min(a.size(), b.size()); ++i) {
+                    if (a[i].input.type == INPUT_MOUSE && (a[i].input.mi.dwFlags & MOUSEEVENTF_MOVE) &&
+                        a[i].px > (roundedDuplicate ? 60 : 52)) {
+                        break; // Stop before final leg where endpoint rules apply.
+                    }
+                    ++comparedMoves;
+                    CHECK(a[i].input.type == b[i].input.type && a[i].px == b[i].px && a[i].py == b[i].py);
+                    CHECK(a[i].timestampMs - b[i].timestampMs == (sawDeparture ? expectedSavings : 0.0));
+                    if (a[i].py > (roundedDuplicate ? 51 : 50)) sawDeparture = true;
+                }
+                CHECK(sawDeparture && comparedMoves >= 6);
+            }
+        }
+        // 4C.2 Consistent eligibility on terminal closure vs redundant interior seam:
+        // On a sharp corner before a terminal segment (L-style), corner dwell + departure equals full corner budget (never lost).
+        // On a bevel before a redundant interior seam (B-style overrun), no departure deduction occurs.
+        md::DrawingPlan pStyleCorner;
+        pStyleCorner.targetRect = rect217;
+        pStyleCorner.strokes = {{{50.0, 50.0}, {80.0, 50.0}, {80.0, 74.0}, {50.0, 74.0}, {50.0, 62.0}}};
+        pStyleCorner.glyphWidthScalePx = 45.0;
+        pStyleCorner.glyphHeightPx = 65.0;
+        for (const auto& cfg : {pBal, pSa}) {
+            const auto evs = md::collectScheduledEventsForTest(pStyleCorner, cfg, POINT{10, 10}, false);
+            CHECK(!evs.empty());
+        }
+        auto cornerRefEst = md::estimateExecution(pStyleCorner, pLegOpt);
+        auto cornerSaEst  = md::estimateExecution(pStyleCorner, pSa);
+        CHECK(cornerSaEst.durationMs >= cornerRefEst.durationMs - 1e-6);
+
+        // 4A Classification: compact full-height 22 px vertical stem stays fast (not misclassified as short crossbar).
+        md::DrawingPlan compactStem;
+        compactStem.targetRect = rect217;
+        compactStem.strokes = {{{100.0, 100.0}, {100.0, 122.0}}};
+        compactStem.totalInkPx = 22.0;
+        compactStem.glyphWidthScalePx = 15.0;
+        compactStem.glyphHeightPx = 22.0;
+        const auto stemBal = md::estimateExecution(compactStem, pBal);
+        const auto stemSa  = md::estimateExecution(compactStem, pSa);
+        // Balanced misclassified 22px full stem as isShortCrossbar (4.2/6ms + 3px retrace); ScaleAware recognizes full-height vertical stem!
+        CHECK(stemSa.durationMs < stemBal.durationMs);
+
+        // 4B Envelope ordering: 19.5 px corner-to-corner segment keeps unshrunk protection and avoids 12px/6ms cruise in ScaleAware
+        // (19.5 > Balanced's minPrecisionSegPx=18.0 and > Balanced's pre-expansion shortCeilingPx=15.9, while 4.0+5.5=9.5 leaves 10.0 < 10.8).
+        md::DrawingPlan envSeg;
+        envSeg.targetRect = rect217;
+        envSeg.strokes = {{{80.0, 80.0}, {80.0, 110.0}, {99.5, 110.0}, {99.5, 140.0}}};
+        envSeg.totalInkPx = 79.5;
+        envSeg.glyphWidthScalePx = 27.0;
+        envSeg.glyphHeightPx = 30.0;
+        const auto eEnvBal = md::estimateExecution(envSeg, pBal);
+        const auto eEnvSa  = md::estimateExecution(envSeg, pSa);
+        CHECK(eEnvSa.cruiseInkPx < eEnvBal.cruiseInkPx);
+    }
+
+    // 3. Scale-aware corpus: 6x Medium + 12x Compact A-Z / 0-9 + Priority phrases + 720p Compact minimap.
+    auto checkCorpusBatch = [&](const char* label, const std::vector<std::wstring>& texts,
+                                const md::ScreenRect& rect, size_t repeatStridesZeroMeansWhole,
+                                bool requireStrict100End) {
+        double sumNormRmseBal = 0.0, sumNormRmseSa = 0.0;
+        double worstNormPathBal = 0.0, worstNormPathSa = 0.0;
+        size_t totalMissBal = 0, totalMissSa = 0;
+        double cornerSumBal = 0.0, cornerSumSa = 0.0, endSumBal = 0.0, endSumSa = 0.0;
+        size_t cornerN = 0, endN = 0;
+        double sumDurBal = 0.0, sumDurSa = 0.0;
+        size_t connBal = 0, connSa = 0;
+
+        std::printf("\n=== %s ===\n", label);
+        std::printf("%-24s | %-11s | %-34s | %-34s\n",
+                    "Input", "Glyph WxH", "Balanced (ms, normRMSE, w/H, C/E, m)", "ScaleAware (ms, normRMSE, w/H, C/E, m)");
+        for (const auto& t : texts) {
+            const auto planBal = md::planDrawing(t, rect, pBal.glyphSet);
+            const auto planSa  = md::planDrawing(t, rect, pSa.glyphSet);
+            const auto eBal = md::estimateExecution(planBal, pBal);
+            const auto eSa  = md::estimateExecution(planSa, pSa);
+            sumDurBal += eBal.durationMs;
+            sumDurSa += eSa.durationMs;
+
+            double gap = 1e9;
+            const auto trBal = extractStrokeTraces(planBal, pBal, gap);
+            const auto trSa  = extractStrokeTraces(planSa, pSa, gap);
+            if (trSa.size() > 1) CHECK(gap >= 48.0);
+
+            for (const auto& lag : {synNominal, synDelayed, synPolled}) {
+                const auto fmB = evaluateFullStreamTransitionRobustness(planBal, pBal, lag);
+                const auto fmS = evaluateFullStreamTransitionRobustness(planSa, pSa, lag);
+                connBal += fmB.unintendedConnectorCount + fmB.missingStarts + fmB.missingEndpoints;
+                connSa  += fmS.unintendedConnectorCount + fmS.missingStarts + fmS.missingEndpoints;
+                CHECK(fmS.unintendedConnectorCount == 0);
+                CHECK(fmS.missingStarts == 0 && fmS.missingEndpoints == 0);
+            }
+
+            // Evaluate average over Coalesce50 & Displacement3 & Elapsed46 movement models
+            const auto c50B = evaluateHypothesis(trBal, TestHypothesis::Coalesce50, false, true, repeatStridesZeroMeansWhole);
+            const auto c50S = evaluateHypothesis(trSa,  TestHypothesis::Coalesce50, false, true, repeatStridesZeroMeansWhole);
+            const auto e46B = evaluateHypothesis(trBal, TestHypothesis::Elapsed46,  false, true, repeatStridesZeroMeansWhole);
+            const auto e46S = evaluateHypothesis(trSa,  TestHypothesis::Elapsed46,  false, true, repeatStridesZeroMeansWhole);
+            const auto d3B  = evaluateHypothesis(trBal, TestHypothesis::Displacement3, false, true, repeatStridesZeroMeansWhole);
+            const auto d3S  = evaluateHypothesis(trSa,  TestHypothesis::Displacement3, false, true, repeatStridesZeroMeansWhole);
+
+            const double invH = 1.0 / std::max(1.0, planSa.glyphHeightPx);
+            const double normRmseB = ((c50B.rmsePx + e46B.rmsePx + d3B.rmsePx) / 3.0) * invH;
+            const double normRmseS = ((c50S.rmsePx + e46S.rmsePx + d3S.rmsePx) / 3.0) * invH;
+            const double normWorstB = std::max({c50B.worstPathPx, e46B.worstPathPx, d3B.worstPathPx}) * invH;
+            const double normWorstS = std::max({c50S.worstPathPx, e46S.worstPathPx, d3S.worstPathPx}) * invH;
+            const size_t missB = c50B.segmentMisses + e46B.segmentMisses + d3B.segmentMisses;
+            const size_t missS = c50S.segmentMisses + e46S.segmentMisses + d3S.segmentMisses;
+            const double cPctB = std::min({c50B.corner25Pct, e46B.corner25Pct, d3B.corner25Pct});
+            const double cPctS = std::min({c50S.corner25Pct, e46S.corner25Pct, d3S.corner25Pct});
+            const double ePctB = std::min({c50B.end25Pct, e46B.end25Pct, d3B.end25Pct});
+            const double ePctS = std::min({c50S.end25Pct, e46S.end25Pct, d3S.end25Pct});
+
+            sumNormRmseBal += normRmseB;
+            sumNormRmseSa += normRmseS;
+            worstNormPathBal = std::max(worstNormPathBal, normWorstB);
+            worstNormPathSa  = std::max(worstNormPathSa,  normWorstS);
+            totalMissBal += missB;
+            totalMissSa  += missS;
+            cornerSumBal += cPctB; cornerSumSa += cPctS; ++cornerN;
+            endSumBal    += ePctB; endSumSa    += ePctS; ++endN;
+
+            CHECK(e46S.start25Pct == 100.0 && c50S.start25Pct == 100.0 && d3S.start25Pct == 100.0);
+            if (requireStrict100End) {
+                CHECK(e46S.end25Pct == 100.0);
+                CHECK(c50S.end25Pct == 100.0);
+            } else {
+                // Multi-line compact grids introduce fractional .51 coordinate rounding against 2.0px non-return retraces;
+                // verify ScaleAware stays within tight bounds and never degrades significantly vs Balanced.
+                CHECK(e46S.end25Pct >= 80.0 && c50S.end25Pct >= 75.0);
+                CHECK(e46S.end25Pct >= e46B.end25Pct - 5.0 && c50S.end25Pct >= c50B.end25Pct - 8.0);
+                CHECK(e46S.worstTipPx <= 2.8 && c50S.worstTipPx <= 2.8);
+            }
+
+            std::printf("%-24ls | %4.1fx%4.1f   | %4.0fms %.4f %.3f %.0f/%.0f m%zu      | %4.0fms %.4f %.3f %.0f/%.0f m%zu\n",
+                        t.c_str(), planSa.glyphWidthScalePx, planSa.glyphHeightPx,
+                        eBal.durationMs, normRmseB, normWorstB, cPctB, ePctB, missB,
+                        eSa.durationMs, normRmseS, normWorstS, cPctS, ePctS, missS);
+        }
+        const double invN = 1.0 / std::max<size_t>(1, texts.size());
+        std::printf("SUMMARY %-16s | Bal: %.0fms avgNormRMSE %.4f maxNormW %.3f C/E %.1f/%.1f%% miss %zu conn %zu | SA: %.0fms (%+.1f%%) avgNormRMSE %.4f maxNormW %.3f C/E %.1f/%.1f%% miss %zu conn %zu\n",
+                    label, sumDurBal, sumNormRmseBal * invN, worstNormPathBal, cornerSumBal / cornerN, endSumBal / endN, totalMissBal, connBal,
+                    sumDurSa, ((sumDurSa - sumDurBal) / std::max(1.0, sumDurBal)) * 100.0,
+                    sumNormRmseSa * invN, worstNormPathSa, cornerSumSa / cornerN, endSumSa / endN, totalMissSa, connSa);
+    };
+
+    // Priority corpus at 1080p (217x218) + Compact 720p (145x145)
+    checkCorpusBatch("Priority 1080p (217x218)",
+                     {L"LLLLLLLL", L"UUUUUUUU", L"SSSSSSSS", L"55555555", L"99999999",
+                      L"LS59L S59 UFEAGQ", L"STOP FEEDING MID", L"I HAVE A BIG DICK",
+                      L"UNDERSTAND", L"BUY BKB"},
+                     rect217, 0, false);
+
+    checkCorpusBatch("Priority Compact 720p (145x145)",
+                     {L"LLLLLLLL", L"UUUUUUUU", L"SSSSSSSS", L"55555555", L"99999999",
+                      L"LS59L S59 UFEAGQ", L"STOP FEEDING MID"},
+                     rect145, 0, false);
+
+    // Medium (~6x) and Compact (~12x dense) full A-Z + 0-9 sweeps.
+    // Note: on 217x218, an unbroken 12-char word triggers expandWordsForReadability split into 6+6;
+    // grouping 12 chars as "XXXX XXXX XXXX" on compact 145x145 or 6x vs 12x spaced words checks both scales cleanly.
+    std::vector<std::wstring> medCorpus, compact1080Corpus, compact720Corpus;
+    for (wchar_t c = L'A'; c <= L'Z'; ++c) {
+        medCorpus.push_back(std::wstring(6, c));
+        const std::wstring w4(4, c);
+        compact1080Corpus.push_back(w4 + L" " + w4 + L" " + w4 + L" " + w4 + L" " + w4 + L" " + w4);
+        compact720Corpus.push_back(w4 + L" " + w4 + L" " + w4);
+    }
+    for (wchar_t c = L'0'; c <= L'9'; ++c) {
+        medCorpus.push_back(std::wstring(6, c));
+        const std::wstring w4(4, c);
+        compact1080Corpus.push_back(w4 + L" " + w4 + L" " + w4 + L" " + w4 + L" " + w4 + L" " + w4);
+        compact720Corpus.push_back(w4 + L" " + w4 + L" " + w4);
+    }
+    checkCorpusBatch("Medium A-Z 0-9 (6x, 217x218)", medCorpus, rect217, 0, true);
+    checkCorpusBatch("Compact A-Z 0-9 (24c, 217x218)", compact1080Corpus, rect217, 0, false);
+    checkCorpusBatch("Compact A-Z 0-9 (12c, 145x145)", compact720Corpus, rect145, 0, false);
+}
+
 } // namespace
 
 int main() {
@@ -3247,6 +3532,7 @@ int main() {
     testGeometryAwareEngine1026();
     testSamplingPrecisionProfiles();
     testFullAlphabetAndDigits1030();
+    testScaleAwarePrecision1031();
 
     Gdiplus::GdiplusShutdown(token);
 

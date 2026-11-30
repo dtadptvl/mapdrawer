@@ -91,7 +91,8 @@ enum class TimingProfile {
     SamplingMovementFast = 26,
     SamplingMovementOptimized = 27,
     SamplingSpeedOptimized = 28,
-    SamplingGlyphPrecision = 29 // Experimental 1.0.30: Mode 10 Balanced + targeted terminal corner, crossbar, and Q fidelity
+    SamplingGlyphPrecision = 29,     // Default 1.0.31 Balanced: promoted 1.0.30 Glyph Precision (Mode 10, 2000 px/s + Q/1 + terminal corner/crossbar precision)
+    SamplingScaleAwarePrecision = 30 // Experimental 1.0.31: scale-aware classification, ordered envelope construction, and consistent departure budget
 };
 
 enum class PrecisionExperiment {
@@ -99,11 +100,12 @@ enum class PrecisionExperiment {
     Movement = 1,
     EndpointClosure = 2,
     MovementOptimized = 3,
-    GlyphPrecision = 4
+    GlyphPrecision = 4,
+    ScaleAwarePrecision = 5
 };
 
 struct TimingConfig {
-    int version = 30;
+    int version = 31;
     ExecutionMode executionMode = ExecutionMode::ScheduleQpc;
     PrecisionExperiment precisionExperiment = PrecisionExperiment::None;
     TimingProfile profile = TimingProfile::Reference1014;
