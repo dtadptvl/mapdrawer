@@ -13,6 +13,6 @@ namespace md {
 DrawingPlan planDrawing(const std::wstring& rawText,
                         const ScreenRect& targetRect,
                         GlyphSet glyphSet = GlyphSet::Reference1014,
-                        bool adaptiveGlyphLod = false);
+                        GlyphLod glyphLod = GlyphLod::Original);
 
 } // namespace md

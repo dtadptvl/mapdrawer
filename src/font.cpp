@@ -323,11 +323,11 @@ const GlyphDef* getGlyph(wchar_t ch, GlyphSet glyphSet) {
     return nullptr;
 }
 
-const GlyphDef& getAdaptiveGlyph(const GlyphDef& glyph, double renderedWidthPx, double renderedHeightPx) {
+const GlyphDef& getAdaptiveGlyph(const GlyphDef& glyph, double renderedWidthPx, double renderedHeightPx, bool force) {
     constexpr double kCompactMaxWidthPx = 21.0;
     constexpr double kCompactMaxHeightPx = 34.0;
-    if (renderedWidthPx > 0.0 && renderedWidthPx <= kCompactMaxWidthPx &&
-        renderedHeightPx > 0.0 && renderedHeightPx <= kCompactMaxHeightPx) {
+    if (force || (renderedWidthPx > 0.0 && renderedWidthPx <= kCompactMaxWidthPx &&
+                  renderedHeightPx > 0.0 && renderedHeightPx <= kCompactMaxHeightPx)) {
         if (glyph.ch == 'B') {
             static const GlyphDef compactB = makeCompactGlyph(L'B');
             return compactB;

@@ -1406,9 +1406,13 @@ bool finishSamplingAwareBoundary(const Stroke& stroke,
                     if (requiredMs > retraceBudgetMs) continue;
                     const int retraceMs = static_cast<int>(std::ceil(requiredMs));
                     const int preDwellMs = std::max(retraceMs, (remainingDwellMs - retraceMs) / 2);
+                    int postDwellMs = remainingDwellMs - preDwellMs - retraceMs;
+                    if (timing.reduceActiveVertexDwell) {
+                        postDwellMs -= std::min({4, remainingDwellMs - retraceMs - minDw, postDwellMs - 1});
+                    }
                     if (!onWait(preDwellMs, WaitPhase::Dwell, 0.0) || !onMove(rx, ry) ||
                         !onWait(retraceMs, WaitPhase::Move, hopPx) || !onMove(vx, vy)) return false;
-                    return onWait(remainingDwellMs - preDwellMs - retraceMs, WaitPhase::Dwell, 0.0);
+                    return onWait(postDwellMs, WaitPhase::Dwell, 0.0);
                 }
             }
         }
@@ -1474,9 +1478,12 @@ bool runSchedule(const DrawingPlan& plan,
         const int sy = static_cast<int>(std::lround(stroke[0].y));
         if (si > 0) {
             if (!onMove(sx, sy)) return false;
-            if (!onWait(timing.prePressSettleMs, WaitPhase::Transition, 0.0)) return false;
-            if (preserveHoldCtrlTiming && !timing.holdCtrlFast &&
-                !onWait(timing.ctrlSettleMs, WaitPhase::Transition, 0.0)) return false;
+            if (preserveHoldCtrlTiming && timing.holdCtrlMoveToPressMs >= 0) {
+                if (!onWait(timing.holdCtrlMoveToPressMs, WaitPhase::Transition, 0.0)) return false;
+            } else {
+                if (!onWait(timing.prePressSettleMs, WaitPhase::Transition, 0.0)) return false;
+                if (preserveHoldCtrlTiming && !onWait(timing.ctrlSettleMs, WaitPhase::Transition, 0.0)) return false;
+            }
         }
 
         if (!timing.holdCtrlThroughout) {

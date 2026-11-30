@@ -59,8 +59,8 @@ bool equalsInsensitive(const std::wstring& a, const wchar_t* b) {
     return _wcsicmp(a.c_str(), b) == 0;
 }
 
-bool isEngineExperiment(TimingProfile profile) {
-    return profile >= TimingProfile::SamplingHoldCtrlSafe && profile <= TimingProfile::SamplingAdaptiveGlyph;
+bool isStableExperiment(TimingProfile profile) {
+    return profile >= TimingProfile::SamplingTransition30 && profile <= TimingProfile::SamplingForcedLod;
 }
 
 } // namespace
@@ -102,6 +102,9 @@ const wchar_t* timingProfileKeyName(TimingProfile profile) {
     case TimingProfile::SamplingHoldCtrlFast: return L"SamplingHoldCtrlFast";
     case TimingProfile::SamplingActiveVertex: return L"SamplingActiveVertex";
     case TimingProfile::SamplingAdaptiveGlyph: return L"SamplingAdaptiveGlyph";
+    case TimingProfile::SamplingTransition30: return L"SamplingTransition30";
+    case TimingProfile::SamplingActiveVertexFast: return L"SamplingActiveVertexFast";
+    case TimingProfile::SamplingForcedLod: return L"SamplingForcedLod";
     case TimingProfile::Custom:               return L"Custom";
     }
     return L"Reference1014";
@@ -225,8 +228,13 @@ TimingProfile parseTimingProfileName(const std::wstring& name) {
         equalsInsensitive(name, L"PrecisionEfficiency")) {
         return TimingProfile::SamplingPrecisionEfficiency;
     }
+    if (equalsInsensitive(name, L"Stable")) {
+        return TimingProfile::SamplingActiveVertex;
+    }
     for (const auto profile : {TimingProfile::SamplingHoldCtrlSafe, TimingProfile::SamplingHoldCtrlFast,
-                               TimingProfile::SamplingActiveVertex, TimingProfile::SamplingAdaptiveGlyph}) {
+                               TimingProfile::SamplingActiveVertex, TimingProfile::SamplingAdaptiveGlyph,
+                               TimingProfile::SamplingTransition30, TimingProfile::SamplingActiveVertexFast,
+                               TimingProfile::SamplingForcedLod}) {
         if (equalsInsensitive(name, timingProfileKeyName(profile))) {
             return profile;
         }
@@ -327,14 +335,26 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
         return cfg;
     }
 
-    if (isEngineExperiment(profile)) {
+    if (profile >= TimingProfile::SamplingHoldCtrlSafe && profile <= TimingProfile::SamplingAdaptiveGlyph) {
         cfg = makeTimingPreset(TimingProfile::SamplingGlyphPrecision);
         cfg.profile = cfg.appliedProfile = profile;
         cfg.holdCtrlThroughout = profile == TimingProfile::SamplingHoldCtrlSafe ||
                                  profile == TimingProfile::SamplingHoldCtrlFast;
-        cfg.holdCtrlFast = profile == TimingProfile::SamplingHoldCtrlFast;
+        if (profile == TimingProfile::SamplingHoldCtrlFast) cfg.holdCtrlMoveToPressMs = cfg.prePressSettleMs;
         cfg.activeVertexProtection = profile == TimingProfile::SamplingActiveVertex;
-        cfg.adaptiveGlyphLod = profile == TimingProfile::SamplingAdaptiveGlyph;
+        if (profile == TimingProfile::SamplingAdaptiveGlyph) cfg.glyphLod = GlyphLod::Adaptive;
+        return cfg;
+    }
+
+    if (isStableExperiment(profile)) {
+        cfg = makeTimingPreset(TimingProfile::SamplingActiveVertex);
+        cfg.profile = cfg.appliedProfile = profile;
+        if (profile == TimingProfile::SamplingTransition30) {
+            cfg.holdCtrlThroughout = true;
+            cfg.holdCtrlMoveToPressMs = 30;
+        }
+        cfg.reduceActiveVertexDwell = profile == TimingProfile::SamplingActiveVertexFast;
+        if (profile == TimingProfile::SamplingForcedLod) cfg.glyphLod = GlyphLod::Forced;
         return cfg;
     }
 
@@ -732,11 +752,11 @@ AppConfig loadConfig() {
     }
 
     const int timingVersion = getIniInt(L"Timing", L"Version", 0, path);
-    const std::wstring profileName = getIniString(L"Timing", L"Profile", L"Balanced", path);
+    const std::wstring profileName = getIniString(L"Timing", L"Profile", L"Stable", path);
     const TimingProfile storedProfile = parseTimingProfileName(profileName);
-    const TimingProfile profile = timingVersion >= cfg.timing.version && isEngineExperiment(storedProfile)
+    const TimingProfile profile = timingVersion >= cfg.timing.version && isStableExperiment(storedProfile)
                                       ? storedProfile
-                                      : TimingProfile::SamplingGlyphPrecision;
+                                      : TimingProfile::SamplingActiveVertex;
     applyTimingPreset(cfg.timing, profile);
     if (timingVersion != cfg.timing.version || storedProfile != profile ||
         !equalsInsensitive(profileName, timingProfileKeyName(profile)) ||

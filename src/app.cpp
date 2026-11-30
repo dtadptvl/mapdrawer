@@ -35,11 +35,10 @@ constexpr UINT_PTR TIMER_HOOK_UNINSTALL = 4;
 
 constexpr UINT MENU_RESET_CALIB = 1001;
 constexpr UINT MENU_EXIT = 1002;
-constexpr UINT MENU_PROFILE_BALANCED = 1035;
-constexpr UINT MENU_PROFILE_HOLD_CTRL_SAFE = 1041;
-constexpr UINT MENU_PROFILE_HOLD_CTRL_FAST = 1042;
-constexpr UINT MENU_PROFILE_ACTIVE_VERTEX = 1043;
-constexpr UINT MENU_PROFILE_ADAPTIVE_GLYPH = 1044;
+constexpr UINT MENU_PROFILE_STABLE = 1043;
+constexpr UINT MENU_PROFILE_TRANSITION_30 = 1045;
+constexpr UINT MENU_PROFILE_ACTIVE_VERTEX_FAST = 1046;
+constexpr UINT MENU_PROFILE_FORCED_LOD = 1047;
 
 struct ProfileMenuEntry {
     UINT id;
@@ -49,11 +48,10 @@ struct ProfileMenuEntry {
 };
 
 constexpr ProfileMenuEntry kStandardProfileMenuEntries[] = {
-    {MENU_PROFILE_BALANCED, TimingProfile::SamplingGlyphPrecision, L"Balanced", false},
-    {MENU_PROFILE_HOLD_CTRL_SAFE, TimingProfile::SamplingHoldCtrlSafe, L"Experimental A — HoldCtrl Safe", false},
-    {MENU_PROFILE_HOLD_CTRL_FAST, TimingProfile::SamplingHoldCtrlFast, L"Experimental B — HoldCtrl Fast", false},
-    {MENU_PROFILE_ACTIVE_VERTEX, TimingProfile::SamplingActiveVertex, L"Experimental C — Active Vertex", false},
-    {MENU_PROFILE_ADAPTIVE_GLYPH, TimingProfile::SamplingAdaptiveGlyph, L"Experimental D — Adaptive Glyph", false},
+    {MENU_PROFILE_STABLE, TimingProfile::SamplingActiveVertex, L"Stable", false},
+    {MENU_PROFILE_TRANSITION_30, TimingProfile::SamplingTransition30, L"Experimental A — Transition 30", false},
+    {MENU_PROFILE_ACTIVE_VERTEX_FAST, TimingProfile::SamplingActiveVertexFast, L"Experimental B — Active Vertex Fast", false},
+    {MENU_PROFILE_FORCED_LOD, TimingProfile::SamplingForcedLod, L"Experimental C — Forced LOD", false},
 };
 
 bool isModifierKey(DWORD vk) {
@@ -542,7 +540,7 @@ void Application::closeInputDialog(bool submit) {
                 executeDrawAsync(std::move(previewPlan));
             } else {
                 executeDrawAsync(planDrawing(textToDraw, calRect, m_cfg.timing.glyphSet,
-                                             m_cfg.timing.adaptiveGlyphLod));
+                                             m_cfg.timing.glyphLod));
             }
             return;
         }
