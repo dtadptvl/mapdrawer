@@ -12,16 +12,16 @@ Use **`MapDrawerSamplingLab.exe`**, not the production tray utility, to run a sa
 - **Focus-Safe Non-Activating Overlays**: Every overlay uses `WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED` so Dota 2 never loses focus, minimizes, or triggers Alt-Tab.
 - **On-Screen Drag Calibration**: Supports both left-sided and right-sided minimaps, persists calibration to `%LOCALAPPDATA%\Dota2MinimapDrawer\config.ini`, and adapts automatically when resolution or window dimensions change.
 - **Real-Time Input Preview**: Intercepts typing cleanly via a temporary `WH_KEYBOARD_LL` hook while open (preventing unintended in-game actions), automatically uppercases Latin letters/digits, and renders the exact stroke geometry used for execution.
-- **Velocity-Aware & Sampling-Aware Engine (`1.0.27`)**:
+- **Velocity-Aware & Sampling-Aware Engine (`1.0.28`)**:
   - **Glyph Sets**: Clean `1.0.14` geometric glyph set (`13`-point rounded-bevel `'B'`, separated multi-stroke `E, F, H, K, R, T, Y, 3`, rectangular `O`/`0`, `0.16` seam overlaps on `O, D, Q, 0, 8, B`), plus **`Targeted1019`** (`GlyphSet=1`) adding 2-stroke `'A'`, `0.16` `'P'`/`'R'` seams + `{0.33, 0.48}` `'R'` leg anchor, and a `0.16`-height `'?'` dot while keeping identical proportions and smart word wrapping (`UNDERSTAND` -> `UNDER / STAND`, `FEEDER` intact).
-  - **Primary Profiles (`1.0.27`)**:
-    - **Balanced (`SamplingFast1800`, default for new configs)**: Unchanged user-validated `1.0.25 Fast 1800` (`Mode 10`, `10.8 px / 6 ms` cruise = `1,800 px/s` nominal, `MinPrecisionSegPx=18`, `EndLandingZonePx=7 / 2.8 px`, `PreSplit=10 ms` @ `1.6 px`, `CornerBudget=51`, `BevelBudget=38`, `EndBudget=56`, selective seam opt, `2.0 px` retrace `>= 4.5 px`) paired with full validated `1.0.22` transitions (`52/22/15/24/12/36/14 ms`).
-    - **High Quality (`Reference1014`)**: Conservative `3.0 px / 10 ms` baseline (`1.0.14` glyphs) for maximum reliability.
-    - **Experimental `1.0.27`: Movement Precision (`SamplingMovementPrecision`)**: Derived directly from `Balanced`, preserving `Mode 10` and every timing value; enables an isolated movement-only precision experiment for selected interior bends.
-    - **Experimental `1.0.27`: Endpoint & Closure Precision (`SamplingEndpointClosurePrecision`)**: Derived directly from `Balanced`, preserving `Mode 10` and every timing value; enables an isolated endpoint/closure-only precision experiment.
-  - **Advanced / Diagnostics**: Retains Geometry-Aware (`SamplingGeometry`, Mode 11) as a known live fidelity regression control, and preserves `1.0.25 Balanced` fallback (`SamplingFastSafeTrans`), `1.0.25 Fast 2000` (`SamplingFast2000`), `1.0.20 Balanced` (`Fidelity1020`), `Fidelity1020Retrace`, `1.0.24` A/B controls (`SamplingRobust`, `SamplingRobust1100`, `SamplingRobust1300`), `SamplingStrokeRel`, **`SamplingFast` (`1.0.23`, known live rendering regression)**, `Fidelity1021`, and `1.0.9–1.0.20` historical profiles cleanly for backward compatibility.
+  - **Primary Profiles (`1.0.28`)**:
+    - **Balanced (`SamplingMovementPrecision`)**: The live-validated 1.0.27 Movement Precision schedule, unchanged. Defaults for new installs; existing selections are preserved.
+    - **High Quality (`Reference1014`)**: Conservative `3.0 px / 10 ms` reference.
+    - **Experimental 1.0.28: Movement Fast (`SamplingMovementFast`)**: `12.0 px / 6 ms` cruise; retains Balanced’s precision thresholds and velocities.
+    - **Experimental 1.0.28: Movement Optimized (`SamplingMovementOptimized`)**: `10.8 px / 6 ms` cruise; transfers only the dwell actually deducted to the next departure movement.
+  - **Advanced / Diagnostics**: Retains the previous Balanced (`SamplingFast1800`), Endpoint & Closure Precision (`SamplingEndpointClosurePrecision`), Geometry-Aware (`SamplingGeometry`, Mode 11) as a known live fidelity regression control, and preserves `1.0.25 Balanced` fallback (`SamplingFastSafeTrans`), `1.0.25 Fast 2000` (`SamplingFast2000`), `1.0.20 Balanced` (`Fidelity1020`), `Fidelity1020Retrace`, `1.0.24` A/B controls (`SamplingRobust`, `SamplingRobust1100`, `SamplingRobust1300`), `SamplingStrokeRel`, **`SamplingFast` (`1.0.23`, known live rendering regression)**, `Fidelity1021`, and `1.0.9–1.0.20` historical profiles cleanly for backward compatibility.
   - Cached `DrawingPlan` + `ExecutionEstimate` across caret blinks (`GlyphSet`-aware), estimated duration (`~X.XXs`) & phase/velocity diagnostics, `dwExtraInfo`-tagged `SendInput` compatible with Parsec/DeskIn, original cursor restoration, and instant focus-loss abort.
-  - See [CHANGELOG.md](CHANGELOG.md) for full version history (`1.0.9`–`1.0.27`).
+  - See [CHANGELOG.md](CHANGELOG.md) for full version history (`1.0.9`–`1.0.28`).
 
 ## Hotkeys & Controls
 
@@ -87,12 +87,12 @@ build\Release\mapdrawer_tests.exe
 
 - `src/font.*`: Geometric glyph vector table (`A-Z`, `0-9`, punctuation) supporting both `GlyphSet::Reference1014` and `GlyphSet::Targeted1019` (2-stroke `'A'` avoiding `180°` crossbar retrace, `0.16` `'P'`/`'R'` seams + `{0.33, 0.48}` `'R'` leg anchor, `0.16`-height `'?'` dot), `13`-point rounded-bevel `'B'`, rectangular `'O'`/`'0'`, and uppercase text normalization.
 - `src/layout.*`: Smart readability-aware word wrapping (`UNDER / STAND`, `UNBELI / EVABLE`, short/medium words intact), piecewise binary-search sizing across the `26.0 px` threshold, bounded vertical scaling (`<= 1.45x`), readable time-budget height ceilings (`{68, 60, 54} px` on 1080p), `GlyphSet` forwarding, near-collinear cleanup, sequential reading order, and bounds clamping.
-- `src/config.*`: INI config persistence (`Version=27`; aliases `Balanced`/`SamplingFast1800`/`Fast1800`, `SamplingGeometry`/`GeometryAware`/`Geom1026`, `Balanced1025`, `Fast2000`, `Balanced1020`, `HighQuality`; stable keys for both new precision profiles), initializing fresh installs (`Version=0` / missing `[Timing]`) to validated **`Balanced` (`SamplingFast1800`)**, while preserving existing `Version=13..26` user selections (including `SamplingFastSafeTrans`, `Fidelity1020`, and version-specific `Profile=Balanced`) untouched and rescuing broken `1.0.16` defaults.
+- `src/config.*`: INI persistence (`Version=28`). Fresh installs use `SamplingMovementPrecision`; existing explicit keys and legacy version-specific `Balanced` aliases are preserved. `Fast1800` still selects `SamplingFast1800`.
 - `src/dota_window.*`: Foreground `dota2.exe` identification and client-area tracking.
 - `src/hook_input.*`: `dwExtraInfo` self-input tagging (`selfInputExtraInfo`), external/remote-injected hook acceptance, hook-level `ModifierTracker`, and `VK_PACKET`/zero-scancode translation.
-- `src/input_engine.*`: `SendInput` (`MOUSEEVENTF_MOVE_NOCOALESCE`) stroke injector supporting `Balanced` (`SamplingFast1800`, `Mode 10`), **Experimental 1.0.27 Movement Precision and Endpoint & Closure Precision** (isolated Mode 10 engine options), **`Experimental 1.0.26: Geometry-Aware`** (`SamplingGeometry`, Mode 11; known live fidelity regression, under Advanced / Diagnostics), `1.0.25 Balanced` (`SamplingFastSafeTrans`), `Fast 2000`, `Mode 6–9` controls, `1.0.23 SamplingFast`, historical modes `0–5`, and `1.0.9` `GetTickCount()` (`ExecutionMode::Legacy109Gtc`).
+- `src/input_engine.*`: Tagged `SendInput` stroke scheduler; the 1.0.28 experiments share Balanced’s Mode 10 path and leave historical engines intact.
 - `src/overlay_windows.*`: Per-pixel alpha GDI+ `UpdateLayeredWindow` overlays with reusable `LayeredSurface` buffers released on hide/destroy, `GlyphSet`-aware cached preview plans across caret blinks, and estimated duration display.
-- `src/app.*`: Tray icon (`TaskbarCreated`-aware) with focused primary **Timing Profile** menu (**Balanced**, **High Quality**, **Experimental 1.0.27: Movement Precision**, **Experimental 1.0.27: Endpoint & Closure Precision**) plus **Advanced / Diagnostics** (including `1.0.26 Geometry-Aware` marked as a known live fidelity regression, `1.0.25` controls, `1.0.20` fallbacks, `1.0.24 A/B`, `Stroke-Relative`, `1.0.21`, `1.0.23 Control` marked as known regression, and `1.0.9–1.0.20` controls), `SetWinEventHook` listeners, `RegisterHotKey` + `WH_KEYBOARD_LL` hotkey fallback, and input interception.
+- `src/app.*`: Tray profile menu, window-event listeners, hotkeys, and input interception.
 
 ### Engineering Findings (`1.0.9` / `1.0.20` – `1.0.26` & Sampling Lab `v0.3.1`)
 
@@ -109,21 +109,20 @@ build\Release\mapdrawer_tests.exe
 
 | Tray Menu Group | Profile Key | Engine & Parameters | Role |
 |---|---|---|---|
-| **Primary** *(Default for fresh installs)* | **`Balanced`** (`SamplingFast1800`) | `Mode 10`, `10.8 px / 6 ms` (`1,800 px/s` nom.), `MinPrecisionSegPx=18`, `EndLanding=7 / 2.8 px`, seam opt, `52/22/15/24/12/36/14 ms` trans | User-validated baseline; unchanged in 1.0.27 |
-| **Primary** | **`HighQuality`** (`Reference1014`) | `Mode 2` (`3.0 px / 10 ms`), `GlyphSet=0`, `HoldCtrlThroughout=0`, conservative dwells | Conservative `1.0.14` reference fallback |
-| **Primary** | **`SamplingMovementPrecision`** | Derived directly from Balanced; `Mode 10`, all timing values unchanged; isolated movement option | Experimental `1.0.27` interior bend precision |
-| **Primary** | **`SamplingEndpointClosurePrecision`** | Derived directly from Balanced; `Mode 10`, all timing values unchanged; isolated endpoint/closure option | Experimental `1.0.27` endpoint and closure precision |
+| **Primary** *(Default for fresh installs)* | `SamplingMovementPrecision` | Mode 10, `10.8 px / 6 ms`, unchanged `52/22/15/24/12/36/14 ms` transitions | Balanced; live-validated Movement Precision |
+| **Primary** | `Reference1014` | Mode 2, `3.0 px / 10 ms` | High Quality |
+| **Primary** | `SamplingMovementFast` | `12.0 px / 6 ms` cruise; other precision parameters unchanged | Experimental |
+| **Primary** | `SamplingMovementOptimized` | Balanced cruise; exact departure budget transfer | Experimental |
+| **Advanced / Diagnostics** | `SamplingFast1800`, `SamplingEndpointClosurePrecision` | Unchanged 1.0.27 profiles | Previous Balanced and endpoint experiment |
 | **Advanced / Diagnostics** | `SamplingGeometry` *(Mode 11; known live fidelity regression)*, `SamplingFastSafeTrans` *(1.0.25 Bal)*, `SamplingFast2000`, `Fidelity1020`, `Fidelity1020Retrace`, `SamplingRobust*`, `SamplingStrokeRel`, `SamplingFast` *(Known `1.0.23` regression)*, `Fidelity1021`, `Fidelity1019*`, `ExpVel830*`, `Quality1014`, `Legacy109Exact`, `ExpFast400` | Preserved with original profile identifiers/keys | Backward compatibility & historical A/B controls |
 
 ## Measured Performance & Verification Scope
 
-MapDrawer 1.0.27 is built for Windows x64 with a static CRT. The release `MapDrawer.exe` is 429,056 bytes, PE version `1.0.27.0`, SHA-256 `E14197B09860CA93FFCB457EBE6263156A2DA3A0A6FCF4D45075CA26E6087203`. `dumpbin /dependents` lists only standard Windows DLLs. Historical benchmarks, including Mode 11's offline results, are in [CHANGELOG.md](CHANGELOG.md).
-
-All 6 CTest suites passed. The 17 Balanced scheduled streams match 1.0.26; both experiments produced zero connectors in nominal, delayed, and polled full-stream simulations, with 0.68 px worst delayed off-path deviation. `build\Release\mapdrawer_tests.exe` prints the duration and per-glyph diagnostics for the 217×218 px minimap corpus. The sampling models are reported separately; they are not verified representations of Dota 2. Neither experiment is promoted before private-lobby validation.
+MapDrawer 1.0.28 is a portable Windows x64 executable with a static CRT. See the [changelog](CHANGELOG.md) for verification and measured timing. `build\Release\mapdrawer_tests.exe` prints the full simulation results. Neither new experiment is promoted without live validation.
 
 ## Private-Lobby A/B Testing
 
-1. Keep the same resolution, minimap calibration, camera, and recording settings. From the tray's **Timing Profile** menu, run **Balanced**, **Movement Precision**, and **Endpoint & Closure Precision** separately. Use `Ctrl+Shift+Enter` to enter each phrase.
+1. Keep the same resolution, minimap calibration, camera, and recording settings. From the tray's **Timing Profile** menu, run **Balanced**, **Movement Fast**, and **Movement Optimized** separately. Use `Ctrl+Shift+Enter` to enter each phrase.
 2. Start with `STOP FEEDING MID`, `SSSS`, `EEEE`, `GGGG`, `PPPP`, and `BBBB`. Repeat each input at least three times per profile, alternating profile order and waiting for ink to clear between runs.
 3. Capture the last visible full drawing. Check for connectors first, then missing bars/corners, exposed tips, P/R/O/D closures, repeated-letter consistency, and first-to-last drawing time. Revert to **Balanced** unless a profile shows a clear visual gain with no connectors.
 

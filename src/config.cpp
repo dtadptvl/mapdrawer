@@ -152,6 +152,8 @@ const wchar_t* timingProfileKeyName(TimingProfile profile) {
     case TimingProfile::SamplingGeometry:     return L"SamplingGeometry";
     case TimingProfile::SamplingMovementPrecision: return L"SamplingMovementPrecision";
     case TimingProfile::SamplingEndpointClosurePrecision: return L"SamplingEndpointClosurePrecision";
+    case TimingProfile::SamplingMovementFast: return L"SamplingMovementFast";
+    case TimingProfile::SamplingMovementOptimized: return L"SamplingMovementOptimized";
     case TimingProfile::Custom:               return L"Custom";
     }
     return L"Reference1014";
@@ -239,8 +241,7 @@ TimingProfile parseTimingProfileName(const std::wstring& name) {
         return TimingProfile::SamplingFastSafeTrans;
     }
     if (equalsInsensitive(name, L"SamplingFast1800") ||
-        equalsInsensitive(name, L"Fast1800") ||
-        equalsInsensitive(name, L"Balanced")) {
+        equalsInsensitive(name, L"Fast1800")) {
         return TimingProfile::SamplingFast1800;
     }
     if (equalsInsensitive(name, L"SamplingFast2000") ||
@@ -253,8 +254,14 @@ TimingProfile parseTimingProfileName(const std::wstring& name) {
         equalsInsensitive(name, L"SamplingAwareGeometry")) {
         return TimingProfile::SamplingGeometry;
     }
-    if (equalsInsensitive(name, L"SamplingMovementPrecision")) {
+    if (equalsInsensitive(name, L"SamplingMovementPrecision") || equalsInsensitive(name, L"Balanced")) {
         return TimingProfile::SamplingMovementPrecision;
+    }
+    if (equalsInsensitive(name, L"SamplingMovementFast")) {
+        return TimingProfile::SamplingMovementFast;
+    }
+    if (equalsInsensitive(name, L"SamplingMovementOptimized")) {
+        return TimingProfile::SamplingMovementOptimized;
     }
     if (equalsInsensitive(name, L"SamplingEndpointClosurePrecision")) {
         return TimingProfile::SamplingEndpointClosurePrecision;
@@ -336,6 +343,17 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
         cfg.precisionExperiment = profile == TimingProfile::SamplingMovementPrecision
                                       ? PrecisionExperiment::Movement
                                       : PrecisionExperiment::EndpointClosure;
+        return cfg;
+    }
+
+    if (profile == TimingProfile::SamplingMovementFast || profile == TimingProfile::SamplingMovementOptimized) {
+        cfg = makeTimingPreset(TimingProfile::SamplingMovementPrecision);
+        cfg.profile = cfg.appliedProfile = profile;
+        if (profile == TimingProfile::SamplingMovementFast) {
+            cfg.cruiseStepPx = 12.0;
+        } else {
+            cfg.precisionExperiment = PrecisionExperiment::MovementOptimized;
+        }
         return cfg;
     }
 
@@ -709,19 +727,17 @@ AppConfig loadConfig() {
 
     const int timingVersion = getIniInt(L"Timing", L"Version", 0, path);
     if (timingVersion == 0) {
-        // Fresh installation or missing [Timing] section: initialize to user-validated 1.0.26 Balanced (Fast 1800 + Robust Transitions).
-        applyTimingPreset(cfg.timing, TimingProfile::SamplingFast1800);
+        applyTimingPreset(cfg.timing, TimingProfile::SamplingMovementPrecision);
         if (cfg.calib.valid) {
             saveConfig(cfg);
         }
         return cfg;
     }
     if (timingVersion >= 18) {
-        const wchar_t* defaultName = (timingVersion >= 26)
-                                         ? L"SamplingFast1800"
-                                         : ((timingVersion >= 25)
-                                                ? L"SamplingFastSafeTrans"
-                                                : ((timingVersion >= 21) ? L"Fidelity1020" : L"Reference1014"));
+        const wchar_t* defaultName = timingVersion >= 28 ? L"SamplingMovementPrecision" :
+                                     timingVersion >= 26 ? L"SamplingFast1800" :
+                                     timingVersion == 25 ? L"SamplingFastSafeTrans" :
+                                     timingVersion >= 21 ? L"Fidelity1020" : L"Reference1014";
         const std::wstring profStr = getIniString(L"Timing", L"Profile", defaultName, path);
         const std::wstring appliedStr = getIniString(L"Timing", L"AppliedProfile", L"", path);
 
@@ -731,6 +747,9 @@ AppConfig loadConfig() {
             }
             if (timingVersion == 25 && equalsInsensitive(s, L"Balanced")) {
                 return TimingProfile::SamplingFastSafeTrans;
+            }
+            if (timingVersion <= 27 && equalsInsensitive(s, L"Balanced")) {
+                return TimingProfile::SamplingFast1800;
             }
             return parseTimingProfileName(s);
         };
@@ -766,7 +785,8 @@ AppConfig loadConfig() {
         }
 
         // Keep Reference1014 as safe default and preserve explicit user presets/custom numbers without silent promotion.
-        const TimingProfile requested = profStr.empty() ? TimingProfile::Reference1014 : parseTimingProfileName(profStr);
+        const TimingProfile requested = equalsInsensitive(profStr, L"Balanced") ? TimingProfile::SamplingFast1800 :
+                                        parseTimingProfileName(profStr);
         if (requested == TimingProfile::Reference1014 && !profStr.empty() &&
             (equalsInsensitive(profStr, L"ExpLean300") || equalsInsensitive(profStr, L"ExpStep333"))) {
             applyTimingPreset(cfg.timing, TimingProfile::Reference1014);

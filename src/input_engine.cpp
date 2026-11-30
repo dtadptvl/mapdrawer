@@ -426,6 +426,11 @@ bool isMovementPrecisionVertex(const Stroke& stroke, size_t vi, double turnCos, 
            std::max(incoming, outgoing) <= 24.0;
 }
 
+bool usesMovementPrecision(const TimingConfig& timing) {
+    return timing.interpolationMode == 10 && (timing.precisionExperiment == PrecisionExperiment::Movement ||
+                                              timing.precisionExperiment == PrecisionExperiment::MovementOptimized);
+}
+
 int movementDepartureDelayMs(double segLen, bool isTerminal) {
     return segLen >= (isTerminal ? 5.5 : 3.5) ? 8 : 0;
 }
@@ -663,6 +668,7 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
                                  bool fullPrecisionShortSegments,
                                  bool endpointHardened,
                                  double strokeDownMs,
+                                 int transferredDepartureMs,
                                  int& lastSentX,
                                  int& lastSentY,
                                  OnMove& onMove,
@@ -684,7 +690,8 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
                             : (timing.selectiveSeamRetrace && isTerminalEndpoint && isSeamOverlapEndpoint(stroke, vi, segLen));
     const double entryTurnCos = (vi == 1) ? 1.0 : vertexTurnCosine(stroke, vi - 1);
     const double exitTurnCos = isTerminalEndpoint ? 1.0 : vertexTurnCosine(stroke, vi);
-    const bool movementExperiment = isFastSampling && timing.precisionExperiment == PrecisionExperiment::Movement;
+    const bool movementExperiment = usesMovementPrecision(timing);
+    const bool transferDeparture = movementExperiment && timing.precisionExperiment == PrecisionExperiment::MovementOptimized;
     const bool protectEntry = movementExperiment && isMovementPrecisionVertex(stroke, vi - 1, entryTurnCos, timing);
     const bool protectExit = movementExperiment && isMovementPrecisionVertex(stroke, vi, exitTurnCos, timing);
 
@@ -727,7 +734,8 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
         exitCorePx = std::min(timing.endCoreZonePx, exitShoulderPx * 0.55);
     }
 
-    const double shortCeilingPx = std::max(entryShoulderPx + exitShoulderPx + std::max(cruisePx, isFastSampling ? 3.0 : 6.0),
+    const double baselineCruisePx = isFastSampling && timing.profile == TimingProfile::SamplingMovementFast ? 10.8 : cruisePx;
+    const double shortCeilingPx = std::max(entryShoulderPx + exitShoulderPx + std::max(baselineCruisePx, isFastSampling ? 3.0 : 6.0),
                                             endpointHardened ? timing.minPrecisionSegPx : 0.0);
     const int geoTier = isGeoAware ? classifyGeoSegmentTier(stroke, vi, segLen, entryTurnCos, exitTurnCos, timing) : 0;
     const bool isShortPrecisionSegment =
@@ -791,7 +799,8 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
     const int targetY = static_cast<int>(std::lround(y1));
     double nearVertexEnterMs = -1.0;
     double exactVertexEnterMs = -1.0;
-    int departureMs = protectEntry ? movementDepartureDelayMs(segLen, isTerminalEndpoint) : 0;
+    int departureMs = transferDeparture ? transferredDepartureMs :
+                      protectEntry ? movementDepartureDelayMs(segLen, isTerminalEndpoint) : 0;
     double d = 0.0;
     while (d < segLen - 1e-6) {
         const double rem = segLen - d;
@@ -825,7 +834,7 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
             if (clampStep >= (endpointHardened ? 2.0 : 1.5)) {
                 stepPx = clampStep;
                 stepMs = std::max((isFastSampling || isGeoAware) ? 2 : 3,
-                                  static_cast<int>(std::lround(static_cast<double>(cruiseMs) * (stepPx / cruisePx))));
+                                  static_cast<int>(std::lround(static_cast<double>(cruiseMs) * (stepPx / baselineCruisePx))));
             } else if (endpointHardened) {
                 // Avoid blasting a full high-speed cruise hop deep into the exit landing zone when < 2 px from shoulderEntryStart.
                 isCruiseStep = false;
@@ -892,6 +901,9 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
                 const WaitPhase ph = isCruiseStep ? WaitPhase::CruiseMove : WaitPhase::Move;
                 if (!onWait(stepMs + departureMs, ph, hopPx)) return false;
                 departureMs = 0;
+            } else if (transferDeparture && departureMs > 0) {
+                if (!onWait(departureMs, WaitPhase::Move, 0.0)) return false;
+                departureMs = 0;
             }
         }
     }
@@ -900,7 +912,7 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
     } else if (isSamplingAware && nearVertexEnterMs >= 0.0) {
         outApproachNearMs = std::max(0.0, onNowMs() - nearVertexEnterMs);
     }
-    return true;
+    return !transferDeparture || departureMs == 0 || onWait(departureMs, WaitPhase::Move, 0.0);
 }
 
 int computeStepsForSegment(double segLen, const TimingConfig& timing) {
@@ -1006,11 +1018,13 @@ bool finishSamplingAwareBoundary(const Stroke& stroke,
                                  const TimingConfig& timing,
                                  double strokeDownMs,
                                  double approachNearMs,
+                                 int& transferredDepartureMs,
                                  int& lastSentX,
                                  int& lastSentY,
                                  OnMove& onMove,
                                  OnWait& onWait,
                                  OnNowMs& onNowMs) {
+    transferredDepartureMs = 0;
     const bool isTerm = (vi + 1 >= stroke.size());
     const double exitCos = isTerm ? 1.0 : vertexTurnCosine(stroke, vi);
     const int nearInt = static_cast<int>(std::floor(std::max(0.0, approachNearMs)));
@@ -1100,12 +1114,15 @@ bool finishSamplingAwareBoundary(const Stroke& stroke,
         const int minDw = isFast ? ((exitCos < timing.cornerCosThreshold) ? 16 : 9) : 13;
         const int dwell = std::clamp(targetTotal - nearInt - (isFast ? 4 : 5), minDw, 40);
         int departureMs = 0;
-        if (isFast && timing.precisionExperiment == PrecisionExperiment::Movement &&
-            isMovementPrecisionVertex(stroke, vi, exitCos, timing)) {
+        if (usesMovementPrecision(timing) && isMovementPrecisionVertex(stroke, vi, exitCos, timing)) {
             const double nextLen = std::hypot(stroke[vi + 1].x - x1, stroke[vi + 1].y - y1);
             departureMs = movementDepartureDelayMs(nextLen, vi + 2 == stroke.size());
         }
-        return onWait(std::max(minDw, dwell - departureMs), WaitPhase::Dwell, 0.0);
+        const int remainingDwellMs = std::max(minDw, dwell - departureMs);
+        if (timing.precisionExperiment == PrecisionExperiment::MovementOptimized) {
+            transferredDepartureMs = dwell - remainingDwellMs;
+        }
+        return onWait(remainingDwellMs, WaitPhase::Dwell, 0.0);
     }
 
     // Mode 9: QPC/virtual stroke-relative timing origin anchored at LEFTDOWN.
@@ -1180,6 +1197,7 @@ bool runSchedule(const DrawingPlan& plan,
 
         int lastSentX = sx;
         int lastSentY = sy;
+        int transferredDepartureMs = 0;
 
         for (size_t vi = 1; vi < stroke.size(); ++vi) {
             const double x0 = stroke[vi - 1].x;
@@ -1197,7 +1215,7 @@ bool runSchedule(const DrawingPlan& plan,
                 const bool endpointHardened = (timing.interpolationMode >= 6);
                 if (!emitVelocityEnvelopeSegment(stroke, vi, x0, y0, x1, y1, segLen,
                                                  timing, fullPrecisionShort, endpointHardened,
-                                                 strokeDownMs, lastSentX, lastSentY,
+                                                 strokeDownMs, transferredDepartureMs, lastSentX, lastSentY,
                                                  onMove, onWait, onNowMs, approachNearMs)) {
                     return false;
                 }
@@ -1227,7 +1245,7 @@ bool runSchedule(const DrawingPlan& plan,
 
             if (timing.interpolationMode >= 8) {
                 if (!finishSamplingAwareBoundary(stroke, vi, x0, y0, x1, y1, segLen, timing,
-                                                 strokeDownMs, approachNearMs, lastSentX, lastSentY,
+                                                 strokeDownMs, approachNearMs, transferredDepartureMs, lastSentX, lastSentY,
                                                  onMove, onWait, onNowMs)) {
                     return false;
                 }

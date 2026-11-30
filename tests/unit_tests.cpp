@@ -792,7 +792,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
     // 1. Verify safe 1.0.14 Reference default, historical controls (1.0.9, 1.0.14, 1.0.18),
     // and 1.0.19 High-Speed Fidelity profiles.
     const md::TimingConfig defCfg;
-    CHECK(defCfg.version == 27);
+    CHECK(defCfg.version == 28);
     CHECK(defCfg.profile == md::TimingProfile::Reference1014);
     CHECK(defCfg.executionMode == md::ExecutionMode::ScheduleQpc);
     CHECK(defCfg.glyphSet == md::GlyphSet::Reference1014);
@@ -1016,7 +1016,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
 
     // 1.0.26 Experimental Geometry-Aware preset (Mode 11 + validated 1.0.22 Robust transitions):
     const md::TimingConfig sampGeoProf = md::makeTimingPreset(md::TimingProfile::SamplingGeometry);
-    CHECK(sampGeoProf.version == 27);
+    CHECK(sampGeoProf.version == 28);
     CHECK(sampGeoProf.interpolationMode == 11);
     CHECK(!sampGeoProf.holdCtrlThroughout);
     CHECK(std::abs(sampGeoProf.cruiseStepPx - 12.0) < 1e-6);
@@ -1169,7 +1169,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
         WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"Balanced1016", cfgPath.c_str());
         md::AppConfig recovered = md::loadConfig();
         CHECK(recovered.calib.valid);
-        CHECK(recovered.timing.version == 27);
+        CHECK(recovered.timing.version == 28);
         CHECK(recovered.timing.profile == md::TimingProfile::Reference1014);
         CHECK(recovered.timing.interpolationMode == 2);
 
@@ -1387,10 +1387,28 @@ void testAdaptiveVelocityAndTimingProfiles() {
         CHECK(std::abs(geoLoaded.timing.cruiseStepPx - 12.0) < 1e-4);
         CHECK(geoLoaded.timing.vertexPreSplitMs == 0);
 
-        // Fresh install (no config.ini) must default cleanly to promoted 1.0.26 Balanced (Fast 1800 + Robust Transitions).
+        for (const auto* version : {L"27", L"28"}) {
+            for (const auto* name : {L"Balanced", L"", L"SamplingFast1800", L"SamplingMovementPrecision"}) {
+                WritePrivateProfileStringW(L"Timing", L"Version", version, cfgPath.c_str());
+                WritePrivateProfileStringW(L"Timing", L"Profile", *name ? name : nullptr, cfgPath.c_str());
+                WritePrivateProfileStringW(L"Timing", L"AppliedProfile", nullptr, cfgPath.c_str());
+                const bool movement = std::wcscmp(name, L"SamplingMovementPrecision") == 0 ||
+                                      (version[1] == L'8' && std::wcscmp(name, L"SamplingFast1800") != 0);
+                CHECK(md::loadConfig().timing.profile == (movement ? md::TimingProfile::SamplingMovementPrecision :
+                                                                      md::TimingProfile::SamplingFast1800));
+            }
+        }
+        for (const auto profile : {md::TimingProfile::SamplingMovementFast, md::TimingProfile::SamplingMovementOptimized}) {
+            md::applyTimingPreset(geoCfg.timing, profile);
+            CHECK(md::saveConfig(geoCfg));
+            const auto loaded = md::loadConfig().timing;
+            CHECK(loaded.profile == profile && loaded.appliedProfile == profile);
+            CHECK(loaded.cruiseStepPx == geoCfg.timing.cruiseStepPx && loaded.precisionExperiment == geoCfg.timing.precisionExperiment);
+        }
+
         DeleteFileW(cfgPath.c_str());
         md::AppConfig freshCfg = md::loadConfig();
-        CHECK(freshCfg.timing.profile == md::TimingProfile::SamplingFast1800);
+        CHECK(freshCfg.timing.profile == md::TimingProfile::SamplingMovementPrecision);
         CHECK(freshCfg.timing.interpolationMode == 10);
         CHECK(freshCfg.timing.glyphSet == md::GlyphSet::Targeted1019);
         CHECK(std::abs(freshCfg.timing.cruiseStepPx - 10.8) < 1e-6);
@@ -2941,14 +2959,17 @@ std::uint64_t scheduleFingerprint(const std::vector<md::ScheduledInputEvent>& ev
     return hash;
 }
 
-void testSamplingPrecisionExperiments1027() {
+void testSamplingPrecisionProfiles() {
     const md::ScreenRect rect217{25, 838, 242, 1056};
     const md::TimingConfig pBalanced = md::makeTimingPreset(md::TimingProfile::SamplingFast1800);
     const md::TimingConfig pFast2000 = md::makeTimingPreset(md::TimingProfile::SamplingFast2000);
     const md::TimingConfig pMovement = md::makeTimingPreset(md::TimingProfile::SamplingMovementPrecision);
     const md::TimingConfig pEndpoint = md::makeTimingPreset(md::TimingProfile::SamplingEndpointClosurePrecision);
-    const md::TimingConfig profiles[] = {pBalanced, pFast2000, pMovement, pEndpoint};
-    const char* profileNames[] = {"Balanced1800", "Fast2000", "Movement A", "Endpoint B"};
+    const md::TimingConfig pMovementFast = md::makeTimingPreset(md::TimingProfile::SamplingMovementFast);
+    const md::TimingConfig pOptimized = md::makeTimingPreset(md::TimingProfile::SamplingMovementOptimized);
+    const md::TimingConfig profiles[] = {pBalanced, pFast2000, pMovement, pEndpoint, pMovementFast, pOptimized};
+    const char* profileNames[] = {"Legacy1800", "Fast2000", "Balanced", "Endpoint", "MoveFast", "MoveOpt"};
+    constexpr size_t profileCount = sizeof(profiles) / sizeof(profiles[0]);
     const wchar_t* corpus[] = {
         L"SSSS", L"EEEE", L"FFFF", L"GGGG", L"PPPP", L"BBBB", L"DDDD", L"OOOO", L"RRRR",
         L"IIII", L"HHHH", L"KKKK", L"TTTT", L"STOP FEEDING MID", L"UNDERSTAND", L"BUY BKB",
@@ -2964,9 +2985,24 @@ void testSamplingPrecisionExperiments1027() {
         0x84f63ee0180d05eeULL, 0xc0e90a1560b82307ULL
     };
 
+    const std::uint64_t movementFingerprints[] = {
+        0xdf7af1ebd40b97c6ULL, 0xaf5afdec179d99b9ULL, 0x53700577697dd85dULL,
+        0x3698aa1af5e3fddcULL, 0x23d4719d36487714ULL, 0x8efc5d6fe0eefc05ULL,
+        0x5cdf2750eaad9bacULL, 0x948913ae20a83435ULL, 0x227a79497d3a31d5ULL,
+        0x2c9caaa13a5ea765ULL, 0x406b12cca7bac57aULL, 0x71099cda0b98a4b3ULL,
+        0xb96fc12152ec9688ULL, 0x907c8abfc2e416c7ULL, 0xb2f4e5f379289120ULL,
+        0xe11bd32500a8c03aULL, 0x5dac873216d64e50ULL
+    };
+    CHECK(md::parseTimingProfileName(L"Balanced") == md::TimingProfile::SamplingMovementPrecision);
+    CHECK(pMovementFast.cruiseStepPx == 12.0 && pOptimized.cruiseStepPx == 10.8);
+    for (const auto& cfg : {pMovementFast, pOptimized}) {
+        CHECK(cfg.interpolationMode == 10 && cfg.moveStepMs == 6 && !cfg.holdCtrlThroughout);
+        CHECK(cfg.initialSettleMs == 52 && cfg.prePressSettleMs == 22 && cfg.ctrlSettleMs == 15);
+        CHECK(cfg.postPressSettleMs == 24 && cfg.releaseGapMs == 12 && cfg.postReleaseSettleMs == 36 && cfg.finalSettleMs == 14);
+    }
     CHECK(md::parseTimingProfileName(L"SamplingMovementPrecision") == md::TimingProfile::SamplingMovementPrecision);
     CHECK(md::parseTimingProfileName(L"SamplingEndpointClosurePrecision") == md::TimingProfile::SamplingEndpointClosurePrecision);
-    CHECK(pBalanced.version == 27);
+    CHECK(pBalanced.version == 28);
     CHECK(pBalanced.precisionExperiment == md::PrecisionExperiment::None);
     CHECK(pFast2000.precisionExperiment == md::PrecisionExperiment::None);
     CHECK(pMovement.interpolationMode == 10 && pEndpoint.interpolationMode == 10);
@@ -2995,6 +3031,8 @@ void testSamplingPrecisionExperiments1027() {
         const auto events = md::collectScheduledEventsForTest(plan, pBalanced, POINT{10, 10}, false);
         CHECK(!events.empty());
         CHECK(scheduleFingerprint(events) == balancedFingerprints[i]);
+        CHECK(scheduleFingerprint(md::collectScheduledEventsForTest(plan, pMovement, POINT{10, 10}, false)) ==
+              movementFingerprints[i]);
     }
     auto compareEvent = [](const md::ScheduledInputEvent& a, const md::ScheduledInputEvent& b) {
         const std::uint32_t subA = a.input.type == INPUT_MOUSE
@@ -3036,6 +3074,45 @@ void testSamplingPrecisionExperiments1027() {
         }
     }
 
+    {
+        md::DrawingPlan corner;
+        corner.targetRect = rect217;
+        corner.strokes = {{{50.0, 50.4}, {52.0, 50.4}, {52.0, 62.9}}};
+        corner.totalInkPx = 14.5;
+        auto legacy = pMovement;
+        auto optimized = pOptimized;
+        legacy.vertexPreSplitMs = optimized.vertexPreSplitMs = 0;
+        for (const bool roundedDuplicate : {false, true}) {
+            if (roundedDuplicate) {
+                corner.strokes = {{{52.51, 49.51}, {51.51, 50.51}, {60.35, 59.35}}};
+                corner.totalInkPx = std::hypot(1.0, 1.0) + std::hypot(8.84, 8.84);
+                legacy.cornerStepPx = optimized.cornerStepPx = 1.0;
+            }
+            for (const int budget : {20, 23, 40}) {
+                legacy.cornerBudgetMs = optimized.cornerBudgetMs = budget;
+                const auto a = md::collectScheduledEventsForTest(corner, legacy, POINT{10, 10}, false);
+                const auto b = md::collectScheduledEventsForTest(corner, optimized, POINT{10, 10}, false);
+                CHECK(a.size() == b.size());
+                const double expectedSavings = budget == 20 ? 8.0 : budget == 23 ? 5.0 : 0.0;
+                bool sawDeparture = false;
+                for (size_t i = 0; i < std::min(a.size(), b.size()); ++i) {
+                    CHECK(a[i].input.type == b[i].input.type && a[i].px == b[i].px && a[i].py == b[i].py);
+                    CHECK(a[i].timestampMs - b[i].timestampMs == (sawDeparture ? expectedSavings : 0.0));
+                    if (a[i].py > (roundedDuplicate ? 51 : 50)) sawDeparture = true;
+                }
+                CHECK(sawDeparture);
+            }
+        }
+        corner.strokes = {{{50.0, 50.4}, {52.0, 50.4}, {52.0, 55.4}}};
+        corner.totalInkPx = 7.0;
+        CHECK(scheduleFingerprint(md::collectScheduledEventsForTest(corner, legacy, POINT{10, 10}, false)) ==
+              scheduleFingerprint(md::collectScheduledEventsForTest(corner, optimized, POINT{10, 10}, false)));
+        corner.strokes = {{{50.0, 50.0}, {68.5, 50.0}}};
+        corner.totalInkPx = 18.5;
+        CHECK(scheduleFingerprint(md::collectScheduledEventsForTest(corner, pMovement, POINT{10, 10}, false)) ==
+              scheduleFingerprint(md::collectScheduledEventsForTest(corner, pMovementFast, POINT{10, 10}, false)));
+    }
+
     const SyntheticClientLagConfig synNominal{
         "Synthetic nominal", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
     };
@@ -3045,17 +3122,17 @@ void testSamplingPrecisionExperiments1027() {
     const SyntheticClientLagConfig synPolledAsync{
         "Synthetic 33.3ms polling", 20.0, 10.0, 4.0, 0.0, 6.0, 1000.0 / 30.0
     };
-    FullStreamMetrics nominal[4], delayed[4], polled[4];
-    std::vector<StrokeTrace> traces[4];
-    std::vector<StrokeTrace> phraseTracesByProfile[4][17];
-    std::printf("\n=== 1.0.27 Sampling Precision Experiment Matrix (217x218 px) ===\n");
-    std::printf("Phrase             | Balanced | Fast2000 | Movement A | Endpoint B | Events / strokes\n");
+    FullStreamMetrics nominal[profileCount], delayed[profileCount], polled[profileCount];
+    std::vector<StrokeTrace> traces[profileCount];
+    std::vector<StrokeTrace> phraseTracesByProfile[profileCount][sizeof(corpus) / sizeof(corpus[0])];
+    std::printf("\n=== 1.0.28 Sampling Precision Profile Matrix (217x218 px) ===\n");
+    std::printf("Phrase             | Legacy1800 | Fast2000 | Balanced | Endpoint | MoveFast | MoveOpt | Events / strokes\n");
     for (size_t corpusIndex = 0; corpusIndex < sizeof(corpus) / sizeof(corpus[0]); ++corpusIndex) {
         const wchar_t* phrase = corpus[corpusIndex];
         const auto plan = md::planDrawing(phrase, rect217, pBalanced.glyphSet);
-        double durations[4]{};
+        double durations[profileCount]{};
         size_t eventCount = 0;
-        for (size_t pi = 0; pi < 4; ++pi) {
+        for (size_t pi = 0; pi < profileCount; ++pi) {
             const auto est = md::estimateExecution(plan, profiles[pi]);
             const auto events = md::collectScheduledEventsForTest(plan, profiles[pi], POINT{10, 10}, false);
             CHECK(est.inputEvents == events.size());
@@ -3119,12 +3196,11 @@ void testSamplingPrecisionExperiments1027() {
             polled[pi].missingEndpoints += mPol.missingEndpoints;
         }
 
-        std::printf("%-18ls | %6.3fs | %6.3fs | %8.3fs | %9.3fs | %5zu / %3zu\n",
-                    phrase, durations[0] / 1000.0, durations[1] / 1000.0,
-                    durations[2] / 1000.0, durations[3] / 1000.0,
-                    eventCount, plan.strokes.size());
+        std::printf("%-18ls", phrase);
+        for (double ms : durations) std::printf(" | %6.3fs", ms / 1000.0);
+        std::printf(" | %5zu / %3zu\n", eventCount, plan.strokes.size());
     }
-    for (size_t pi = 0; pi < 4; ++pi) {
+    for (size_t pi = 0; pi < profileCount; ++pi) {
         CHECK(nominal[pi].unintendedConnectorCount == 0);
         CHECK(nominal[pi].missingStarts == 0 && nominal[pi].missingEndpoints == 0);
         CHECK(delayed[pi].unintendedConnectorCount == 0);
@@ -3134,7 +3210,7 @@ void testSamplingPrecisionExperiments1027() {
         CHECK(polled[pi].missingStarts == 0 && polled[pi].missingEndpoints == 0);
     }
     std::printf("--- Full-stream synthetic connector audit (nominal / delayed / polled): profile | conn, maxDev, missing start/end ---\n");
-    for (size_t pi = 0; pi < 4; ++pi) {
+    for (size_t pi = 0; pi < profileCount; ++pi) {
         std::printf("%-12s | %zu/%zu/%zu connectors, delay max %.2fpx, missing %zu/%zu\n",
                     profileNames[pi], nominal[pi].unintendedConnectorCount,
                     delayed[pi].unintendedConnectorCount, polled[pi].unintendedConnectorCount,
@@ -3144,7 +3220,7 @@ void testSamplingPrecisionExperiments1027() {
     std::printf("--- Vertex/endpoint residence and global 38 ms proxies (minimum ms; vertex coverage/worst px) ---\n");
     for (size_t corpusIndex = 0; corpusIndex < sizeof(corpus) / sizeof(corpus[0]); ++corpusIndex) {
         std::printf("%-18ls", corpus[corpusIndex]);
-        for (size_t pi = 0; pi < 4; ++pi) {
+        for (size_t pi = 0; pi < profileCount; ++pi) {
             double cExact = 0, cNear = 0, eExact = 0, eNear = 0;
             double worst38 = 0, hit38 = 0, worst45 = 0;
             measureExactAndWorstGlyphMetrics(phraseTracesByProfile[pi][corpusIndex],
@@ -3164,7 +3240,7 @@ void testSamplingPrecisionExperiments1027() {
     std::printf("--- Sampling hypotheses: model | profile start/corner/end %%, RMSE, worst tip/path px, segment midpoint misses, closures ---\n");
     for (size_t hi = 0; hi < sizeof(hypotheses) / sizeof(hypotheses[0]); ++hi) {
         std::printf("%-11s", hypothesisNames[hi]);
-        for (size_t pi = 0; pi < 4; ++pi) {
+        for (size_t pi = 0; pi < profileCount; ++pi) {
             const auto m = evaluateHypothesis(traces[pi], hypotheses[hi], false, true);
             std::printf(" | %s %.1f/%.1f/%.1f RMSE %.2f worst %.1f/%.1f miss %zu close %zu/%zu",
                         profileNames[pi], m.start25Pct, m.corner25Pct, m.end25Pct,
@@ -3177,7 +3253,7 @@ void testSamplingPrecisionExperiments1027() {
         std::printf("%s\n", hypothesisNames[hi]);
         for (size_t ci = 0; ci < sizeof(corpus) / sizeof(corpus[0]); ++ci) {
             std::printf("%-18ls", corpus[ci]);
-            for (size_t pi = 0; pi < 4; ++pi) {
+            for (size_t pi = 0; pi < profileCount; ++pi) {
                 const auto& phraseTraces = phraseTracesByProfile[pi][ci];
                 const bool repeatedGlyph = corpus[ci][0] == corpus[ci][1] && phraseTraces.size() % 4 == 0;
                 const auto m = evaluateHypothesis(phraseTraces, hypotheses[hi], false, true,
@@ -3212,7 +3288,7 @@ int main() {
     testFullStreamTransitionAndAbComparison1024();
     testBalancedPromotionAndFast1800_2000_1025();
     testGeometryAwareEngine1026();
-    testSamplingPrecisionExperiments1027();
+    testSamplingPrecisionProfiles();
 
     Gdiplus::GdiplusShutdown(token);
 

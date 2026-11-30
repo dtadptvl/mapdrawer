@@ -86,17 +86,20 @@ enum class TimingProfile {
     SamplingGeometry = 22,     // Experimental 1.0.26: Geometry-Aware (Mode 11 + exact-vertex protection + Robust transitions)
     Custom = 23,
     SamplingMovementPrecision = 24,
-    SamplingEndpointClosurePrecision = 25
+    SamplingEndpointClosurePrecision = 25,
+    SamplingMovementFast = 26,
+    SamplingMovementOptimized = 27
 };
 
 enum class PrecisionExperiment {
     None = 0,
     Movement = 1,
-    EndpointClosure = 2
+    EndpointClosure = 2,
+    MovementOptimized = 3
 };
 
 struct TimingConfig {
-    int version = 27;
+    int version = 28;
     ExecutionMode executionMode = ExecutionMode::ScheduleQpc;
     PrecisionExperiment precisionExperiment = PrecisionExperiment::None;
     TimingProfile profile = TimingProfile::Reference1014;

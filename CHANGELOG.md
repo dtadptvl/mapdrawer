@@ -2,6 +2,21 @@
 
 All notable releases and engineering iterations for **MapDrawer** use semantic versioning (`1.0.x`).
 
+## 1.0.28 — Movement Precision Stabilization
+
+- Promoted live-validated `SamplingMovementPrecision` to **Balanced** for fresh installs. Its 1.0.27 schedule, endpoint behavior, and transition timings are unchanged. The previous Balanced and Endpoint & Closure Precision remain in Advanced / Diagnostics; saved selections retain their original behavior.
+- **Movement Fast** changes only cruise to `12.0 px / 6 ms`; short-segment classification and landing-step timing still use the 10.8 px baseline.
+- **Movement Optimized** keeps the 1,800 px/s cruise and transfers only the time actually deducted above the corner dwell floor, once, to the first emitted departure move. Rounded duplicate coordinates do not consume it; short terminal legs stay excluded.
+
+| Scheduled duration | Fast 2000 | Balanced | Movement Fast | Movement Optimized |
+|---|---:|---:|---:|---:|
+| `STOP FEEDING MID` | 6.167 s | 6.329 s | 6.310 s | 6.329 s |
+| `I HAVE A BIG DICK` | 5.747 s | 5.932 s | 5.863 s | 5.932 s |
+| `UNDERSTAND` | 4.869 s | 5.018 s | 4.972 s | 5.018 s |
+| `BUY BKB` | 3.782 s | 3.919 s | 3.892 s | 3.910 s |
+
+**Verification:** 6/6 CTest suites passed. All 17 new Balanced fingerprints match 1.0.27 Movement Precision; all 17 old Balanced fingerprints also match. No synthetic connectors or missing endpoints in nominal, delayed, or polled full-stream checks. Movement Fast saved 19–69 ms on the four phrases, but Elapsed 46 ms corner retention fell from 66.0% to 57.6% and closures from 22/24 to 14/24; the Coalescing 50 ms model showed a smaller corner change (92.3% to 91.9%). Both retained 100% endpoint coverage within 2.5 px in those two models. Movement Optimized saved at most 9 ms on the four phrases and matched Balanced’s aggregate corner and endpoint retention in both models. Both speed profiles still require live A/B validation.
+
 ## 1.0.27 — Isolated Mode 10 Precision Experiments
 - **Unchanged Balanced Baseline**: `SamplingFast1800` remains the default and retains its exact Mode 10 timing parameters; the new experiments are separate profile identifiers and do not alter its behavior.
 - **Movement Precision** (`SamplingMovementPrecision`): Preserves the 3.8 px / 8 ms short approach and 2.1 px / 8 ms corner steps. Protects bends with turn cosine below 0.48, or bevels below 0.90 with either leg at most 18 px or both at most 24 px. Extends the interior entry shoulder up to 4 px and the exit core/shoulder up to 3.8/5.5 px. Shifts up to 8 ms from exact-corner dwell to the first departure movement. Terminal landing and retrace rules stay unchanged.

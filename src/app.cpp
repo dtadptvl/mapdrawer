@@ -61,6 +61,8 @@ constexpr UINT MENU_PROFILE_SAMPLING_FAST_2000 = 1031;
 constexpr UINT MENU_PROFILE_SAMPLING_GEOMETRY = 1032;
 constexpr UINT MENU_PROFILE_SAMPLING_MOVEMENT_PRECISION = 1033;
 constexpr UINT MENU_PROFILE_SAMPLING_ENDPOINT_CLOSURE_PRECISION = 1034;
+constexpr UINT MENU_PROFILE_SAMPLING_MOVEMENT_FAST = 1035;
+constexpr UINT MENU_PROFILE_SAMPLING_MOVEMENT_OPTIMIZED = 1036;
 
 struct ProfileMenuEntry {
     UINT id;
@@ -70,14 +72,16 @@ struct ProfileMenuEntry {
 };
 
 constexpr ProfileMenuEntry kStandardProfileMenuEntries[] = {
-    {MENU_PROFILE_SAMPLING_FAST_1800, TimingProfile::SamplingFast1800, L"Balanced (1.0.27: Fast 1800 + Robust Transitions)", false},
+    {MENU_PROFILE_SAMPLING_MOVEMENT_PRECISION, TimingProfile::SamplingMovementPrecision, L"Balanced (Movement Precision)", false},
     {MENU_PROFILE_REFERENCE_1014, TimingProfile::Reference1014, L"High Quality (Safe 1.0.14 Reference, 300 px/s)", true},
-    {MENU_PROFILE_SAMPLING_MOVEMENT_PRECISION, TimingProfile::SamplingMovementPrecision, L"Experimental 1.0.27: Movement Precision", false},
-    {MENU_PROFILE_SAMPLING_ENDPOINT_CLOSURE_PRECISION, TimingProfile::SamplingEndpointClosurePrecision, L"Experimental 1.0.27: Endpoint && Closure Precision", false},
+    {MENU_PROFILE_SAMPLING_MOVEMENT_FAST, TimingProfile::SamplingMovementFast, L"Experimental 1.0.28: Movement Fast", false},
+    {MENU_PROFILE_SAMPLING_MOVEMENT_OPTIMIZED, TimingProfile::SamplingMovementOptimized, L"Experimental 1.0.28: Movement Optimized", false},
 };
 
 // Historical and superseded A/B controls (including 1.0.25 Balanced/Fast 2000 and 1.0.23 regression baseline) preserved under Advanced / Diagnostics.
 constexpr ProfileMenuEntry kAdvancedProfileMenuEntries[] = {
+    {MENU_PROFILE_SAMPLING_FAST_1800, TimingProfile::SamplingFast1800, L"Legacy Balanced (1.0.27): Fast 1800", false},
+    {MENU_PROFILE_SAMPLING_ENDPOINT_CLOSURE_PRECISION, TimingProfile::SamplingEndpointClosurePrecision, L"Experimental 1.0.27: Endpoint && Closure Precision", false},
     {MENU_PROFILE_SAMPLING_GEOMETRY, TimingProfile::SamplingGeometry, L"1.0.26 Control: Geometry-Aware Mode 11 (Known Live Fidelity Regression)", false},
     {MENU_PROFILE_SAMPLING_FAST_SAFE_TRANS, TimingProfile::SamplingFastSafeTrans, L"Legacy Balanced (1.0.25): Fast 1583 + Robust Transitions", false},
     {MENU_PROFILE_SAMPLING_FAST_2000, TimingProfile::SamplingFast2000, L"1.0.25 Control: Fast 2000 (12.0px/6ms)", true},
