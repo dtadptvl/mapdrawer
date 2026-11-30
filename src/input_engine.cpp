@@ -58,6 +58,16 @@ struct DrawTrace {
         QueryPerformanceCounter(&now);
         rows.push_back({now.QuadPart, stroke, event, x, y, value, actualMs});
     }
+    template <typename Submit>
+    bool submit(const char* event, int x, int y, Submit&& call) {
+        if (!enabled) return call();
+        LARGE_INTEGER begin{}, end{};
+        QueryPerformanceCounter(&begin);
+        const bool sent = call();
+        QueryPerformanceCounter(&end);
+        add(event, x, y, sent, (end.QuadPart - begin.QuadPart) * 1000.0 / frequency);
+        return sent;
+    }
     ~DrawTrace() {
         if (!enabled) return;
         FILE* out = nullptr;
@@ -259,7 +269,8 @@ enum class WaitPhase {
     Transition,
     Move,
     CruiseMove,
-    Dwell
+    Dwell,
+    Retrace
 };
 
 double vertexTurnCosine(const Stroke& stroke, size_t vertexIdx) {
@@ -668,6 +679,39 @@ bool isHorizontalLeg(const Stroke& stroke, size_t vi) {
            std::abs(stroke[vi].x - stroke[vi - 1].x);
 }
 
+enum class PrecisionTier { Open, Ordinary, Critical };
+
+PrecisionTier productionVertexTier(const Stroke& stroke, size_t vi, double cosine,
+                                   double glyphHeight, bool join) {
+    if (join || cosine < -0.75) return PrecisionTier::Critical;
+    if (vi == 0 || vi + 1 >= stroke.size() || cosine >= 0.90) return PrecisionTier::Open;
+    const Vec2& a = stroke[vi - 1];
+    const Vec2& b = stroke[vi];
+    const Vec2& c = stroke[vi + 1];
+    const double compactLimit = std::clamp(glyphHeight * 0.35, 8.0, 19.0);
+    const double adjacent = std::min(std::hypot(b.x - a.x, b.y - a.y), std::hypot(c.x - b.x, c.y - b.y));
+    return cosine < 0.84 && adjacent <= compactLimit ? PrecisionTier::Critical : PrecisionTier::Ordinary;
+}
+
+bool startsAtPriorJunction(const DrawingPlan& plan, size_t si, const TimingConfig& timing) {
+    if (!usesAuditedDeparture(timing) || si == 0 || si >= plan.strokeGlyphs.size()) return false;
+    const auto& stroke = plan.strokes[si];
+    const double dx = stroke[1].x - stroke[0].x, dy = stroke[1].y - stroke[0].y;
+    const double length = std::hypot(dx, dy);
+    // In Balanced and Fast only target upright stems where the uninked start leaves a visible junction gap.
+    if (length < 4.0 || (!timing.selectiveQualityPrecision && std::abs(dx) > 0.1 * std::abs(dy))) return false;
+    for (size_t back = 1; back <= std::min<size_t>(si, 2); ++back) {
+        if (plan.strokeGlyphs[si - back] != plan.strokeGlyphs[si]) break;
+        const auto& previous = plan.strokes[si - back];
+        for (size_t j = 1; j < previous.size(); ++j) {
+            const double ax = previous[j].x - previous[j - 1].x, ay = previous[j].y - previous[j - 1].y;
+            if (std::abs(dx * ax + dy * ay) > 0.25 * length * std::hypot(ax, ay)) continue;
+            if (pointToSegmentDistSq(stroke.front(), previous[j - 1], previous[j]) <= 1.44) return true;
+        }
+    }
+    return false;
+}
+
 double glyphPostTurnCap(const Stroke& stroke, size_t vi, char glyph, double glyphWidthScalePx,
                         const TimingConfig& timing, const ResolutionAdaptation& ra) {
     if (!timing.selectiveQualityPrecision) return 28.0 * ra.segScale;
@@ -1011,6 +1055,7 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
                                  const ResolutionAdaptation& ra,
                                  bool fullPrecisionShortSegments,
                                  bool endpointHardened,
+                                 bool startJunction,
                                  double strokeDownMs,
                                  int& transferredDepartureMs,
                                  int& lastSentX,
@@ -1086,6 +1131,26 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
     const bool qualityRiskyStart = timing.selectiveQualityPrecision && vi == 1 &&
                                    (qualityReversalExit || (exitTurnCos < timing.cornerCosThreshold &&
                                                            isHorizontalLeg(stroke, vi)));
+    const bool fastTiered = timing.fastSelectivePrecision && !timing.bevelPrecisionV2;
+    const auto entryTier = fastTiered ? productionVertexTier(stroke, vi - 1, entryTurnCos, glyphHeightPx,
+                          loopClosureEntry || (vi > 1 && isBSpineJoin(stroke, vi - 1, glyph, timing, ra.seamDistSq)))
+                          : PrecisionTier::Open;
+    const auto exitTier = fastTiered ? productionVertexTier(stroke, vi, exitTurnCos, glyphHeightPx,
+                          closureEndpoint || isBSpineJoin(stroke, vi, glyph, timing, ra.seamDistSq))
+                          : PrecisionTier::Open;
+    const bool fastCriticalLeg = fastTiered &&
+        (closureEndpoint || loopClosureEntry || isShortCrossbar ||
+         (segLen <= std::clamp(glyphHeightPx * 0.35, 8.0, 19.0) &&
+          (entryTier != PrecisionTier::Open || exitTier != PrecisionTier::Open || isTerminalEndpoint)));
+    const bool fastOrdinaryLanding = fastTiered && !fastCriticalLeg && !isTerminalEndpoint &&
+                                    exitTier == PrecisionTier::Open;
+    const bool qualityCompactBend = timing.selectiveQualityPrecision && vi >= 2 && !isTerminalEndpoint &&
+                                    entryTurnCos < 0.82 && exitTurnCos < 0.82 &&
+                                    segLen <= std::min(28.0, glyphHeightPx * 0.76);
+    const bool exactQualityZones = timing.selectiveQualityPrecision &&
+        (qualityRiskyStart || qualityReversalEntry || qualityReversalExit ||
+         qualityCompactBend || isShortPostTurn || isShortCrossbar || closureEndpoint || loopClosureEntry ||
+         (vi == 1 && startJunction));
 
     double entryCorePx = 0.0, entryShoulderPx = 0.0, entryStepPx = 2.5;
     int entryStepMs = 10;
@@ -1190,9 +1255,6 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
             entryShoulderPx + exitShoulderPx + std::max(baselineCruisePx, isFastSampling ? (3.0 * ra.stepScale) : 6.0),
             scaledMinSeg);
         if (!targetedBevelV2) {
-            const bool qualityCompactBend = timing.selectiveQualityPrecision && saScale.isCompactScale &&
-                                            stroke.size() >= 3 && vi >= 2 && entryTurnCos < 0.78 &&
-                                            !isTerminalEndpoint && exitTurnCos < 0.78 && segLen <= 28.0;
             isShortPrecisionSegment =
                 fullPrecisionShortSegments &&
                 (isGeoAware
@@ -1246,6 +1308,11 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
             entryStepPx = std::min(entryStepPx, 1.2);
             entryStepMs = std::max(entryStepMs, 13);
         }
+        if (vi == 1 && startJunction) {
+            entryShoulderPx = std::max(entryShoulderPx, std::min(3.5 * z, segLen * 0.40));
+            entryStepPx = std::min(entryStepPx, 1.2);
+            if (timing.selectiveQualityPrecision) entryStepMs = std::max(entryStepMs, 13);
+        }
         if (qualityReversalExit) {
             exitCorePx = std::max(exitCorePx, std::min(4.5 * z, segLen * 0.40));
             exitShoulderPx = std::max(exitShoulderPx, std::min(7.0 * z, segLen * 0.55));
@@ -1255,7 +1322,7 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
             isShortPrecisionSegment = true;
         }
         const double totalBoundary = entryShoulderPx + exitShoulderPx;
-        if (targetedBevelV2) {
+        if (exactQualityZones || fastTiered || targetedBevelV2) {
             // Bevel Precision V2: resolve genuine overlap only (no 55% shrink), then classify cruise eligibility.
             if (totalBoundary > segLen && totalBoundary > 1e-6) {
                 const double scale = segLen / totalBoundary;
@@ -1269,9 +1336,18 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
                          endpointHardened ? timing.minPrecisionSegPx : 0.0);
             const bool closeBevelVertices = !isTerminalEndpoint && entryTurnCos < 0.75 && exitTurnCos < 0.75 &&
                                             remainingCruisePx < 14.0;
-            isShortPrecisionSegment =
-                fullPrecisionShortSegments &&
-                (segLen <= finalizedShortCeilingPx || remainingCruisePx < baselineCruisePx || closeBevelVertices);
+            if (fastTiered) {
+                const double minCruise = fastCriticalLeg ? baselineCruisePx
+                    : (entryTier == PrecisionTier::Open && exitTier == PrecisionTier::Open) ? 6.0 : 8.0;
+                isShortPrecisionSegment = fullPrecisionShortSegments &&
+                    (isShortCrossbar || remainingCruisePx < minCruise);
+            } else if (exactQualityZones) {
+                isShortPrecisionSegment = fullPrecisionShortSegments &&
+                    (isShortCrossbar || qualityCompactBend || segLen <= scaledMinSeg || remainingCruisePx < baselineCruisePx);
+            } else {
+                isShortPrecisionSegment = fullPrecisionShortSegments &&
+                    (segLen <= finalizedShortCeilingPx || remainingCruisePx < baselineCruisePx || closeBevelVertices);
+            }
         } else if (isShortPrecisionSegment) {
             // Keep short bevel/chamfer/hook/spur segments completely out of high-speed cruise.
             if (totalBoundary > segLen && totalBoundary > 1e-6) {
@@ -1327,17 +1403,47 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
                       (glyphPrecision ? applyEntryProtection : protectEntry)
                           ? movementDepartureDelayMs(segLen, isTerminalEndpoint, ra.segScale) : 0;
     transferredDepartureMs = 0;
-    if (timing.fastSelectivePrecision && (closureEndpoint || loopClosureEntry)) {
+    if (vi == 1 && startJunction && std::abs(x1 - x0) <= 0.1 * std::abs(y1 - y0)) {
+        // Start an upright T-like join with a short in-ink return to its
+        // origin. This gives the client another chance to sample the join
+        // without lifting or starting a new stroke.
+        const double lead = std::min(1.4, segLen * 0.25) / segLen;
+        const int leadX = static_cast<int>(std::lround(x0 + (x1 - x0) * lead));
+        const int leadY = static_cast<int>(std::lround(y0 + (y1 - y0) * lead));
+        if (leadX != lastSentX || leadY != lastSentY) {
+            if (!onMove(leadX, leadY) || !onWait(11, WaitPhase::Retrace, 0.0) ||
+                !onMove(lastSentX, lastSentY) || !onWait(15, WaitPhase::Dwell, 0.0)) return false;
+        }
+    }
+    if (fastTiered && entryTier == PrecisionTier::Critical) {
         entryStepPx = std::min(entryStepPx, 2.1);
-        exitStepPx = std::min(exitStepPx, 2.1);
         entryStepMs = std::max(entryStepMs, 8);
+    }
+    if (fastTiered && (exitTier == PrecisionTier::Critical ||
+                       (isTerminalEndpoint && !isSeam && (!loopClosureEntry || segLen <= 18.0)))) {
+        exitStepPx = std::min(exitStepPx, 2.1);
         exitStepMs = std::max(exitStepMs, 8);
     }
-    if (timing.fastSelectivePrecision && (bevelEntry || bevelExit) && isShortPrecisionSegment) {
-        approachPx = std::min(approachPx, 4.4);
+    if (fastCriticalLeg && isShortPrecisionSegment) {
+        approachPx = std::min(approachPx, 4.2);
         approachMs = std::max(approachMs, 7);
-        entryStepMs = std::max(entryStepMs, 7);
-        exitStepMs = std::max(exitStepMs, 7);
+    } else if (fastTiered && isShortPrecisionSegment) {
+        approachPx = std::max(approachPx, 6.2);
+    }
+    if (timing.fastSelectivePrecision && !fastTiered) {
+        // The measured production loop baseline keeps its validated approach.
+        if (closureEndpoint || loopClosureEntry) {
+            entryStepPx = std::min(entryStepPx, 2.1);
+            exitStepPx = std::min(exitStepPx, 2.1);
+            entryStepMs = std::max(entryStepMs, 8);
+            exitStepMs = std::max(exitStepMs, 8);
+        }
+        if ((bevelEntry || bevelExit) && isShortPrecisionSegment) {
+            approachPx = std::min(approachPx, 4.4);
+            approachMs = std::max(approachMs, 7);
+            entryStepMs = std::max(entryStepMs, 7);
+            exitStepMs = std::max(exitStepMs, 7);
+        }
     }
     double d = 0.0;
     while (d < segLen - 1e-6) {
@@ -1410,10 +1516,15 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
                     nextD = d + stepPx;
                 }
             }
+        } else if ((exactQualityZones || fastTiered) && clampedToShoulder) {
+            nextD = d + stepPx;
         } else {
             if (rem > stepPx + 1e-6) {
                 if (rem <= stepPx * 1.35) {
-                    nextD = d + rem * 0.5;
+                    // Open and ordinary legs can use the existing landing anchor rather
+                    // than first inserting another short hop toward it.
+                    nextD = fastTiered && !fastCriticalLeg && exitTier == PrecisionTier::Open &&
+                            !isTerminalEndpoint ? segLen : d + rem * 0.5;
                 } else {
                     nextD = d + stepPx;
                 }
@@ -1423,11 +1534,18 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
         const double exitGuardRemMin = (ra.active && ra.mapScale < 1.0) ? std::max(2.5, 3.2 * ra.mapScale) : 3.2;
         const double exitGuardSlack = (ra.active && ra.mapScale < 1.0) ? std::max(1.2, 1.5 * ra.mapScale) : 1.5;
         const double exitGuardOffset = (ra.active && ra.mapScale < 1.0) ? std::max(1.6, 2.0 * ra.mapScale) : 2.0;
-        if ((protectExit || protectEndpoint) && rem >= exitGuardRemMin && segLen - nextD < exitGuardSlack) {
+        // Once an ordinary interior turn is within one precision step, land
+        // on the real vertex instead of paying for a second near-vertex event.
+        const bool landDirectly = fastOrdinaryLanding && !clampedToShoulder && rem <= 4.6;
+        if (landDirectly) {
+            nextD = segLen;
+            isCruiseStep = false;
+        }
+        if (!landDirectly && (protectExit || protectEndpoint) && rem >= exitGuardRemMin && segLen - nextD < exitGuardSlack) {
             nextD = segLen - exitGuardOffset;
             isCruiseStep = false;
             stepMs = exitStepMs;
-        } else if (isFastSampling && (isTerminalEndpoint || exitTurnCos < 0.90) && !isSeam &&
+        } else if (!landDirectly && isFastSampling && (isTerminalEndpoint || exitTurnCos < 0.90) && !isSeam &&
                    nextD >= segLen - 1e-6 && rem > ra.anchorRemMinPx) {
             // Anchor final approach step ~1.6 px (scaled across minimap sizes) before non-seam corners/endpoints.
             nextD = segLen - ra.anchorOffsetPx;
@@ -1552,7 +1670,7 @@ bool emitEndpointRetrace(double x0,
             lastSentX = rx;
             lastSentY = ry;
             if (b < maxSafeRetrace - 1e-6) {
-                if (!onWait(retraceStepWaitMs, WaitPhase::Move, 0.0)) return false;
+                if (!onWait(retraceStepWaitMs, WaitPhase::Retrace, 0.0)) return false;
             }
         }
     }
@@ -1563,7 +1681,7 @@ bool emitEndpointRetrace(double x0,
             const double hopPx = std::hypot(static_cast<double>(endX - lastSentX),
                                             static_cast<double>(endY - lastSentY));
             const int returnMs = std::max(1, retraceStepWaitMs);
-            if (!onWait(returnMs, WaitPhase::Move, hopPx) || !onMove(endX, endY)) return false;
+            if (!onWait(returnMs, WaitPhase::Retrace, hopPx) || !onMove(endX, endY)) return false;
             lastSentX = endX;
             lastSentY = endY;
             postDwellMs = std::max(8, postDwellMs - returnMs);
@@ -1713,6 +1831,7 @@ bool finishSamplingAwareBoundary(const Stroke& stroke,
     }
 
     if (timing.interpolationMode == 8 || isFast) {
+        const bool fastTiered = timing.fastSelectivePrecision && !timing.bevelPrecisionV2;
         if (isTerm) {
             if (isSeam) {
                 return onWait(std::max(8, timing.seamEndDwellMs), WaitPhase::Dwell, 0.0);
@@ -1753,11 +1872,22 @@ bool finishSamplingAwareBoundary(const Stroke& stroke,
             return onWait(std::max(28, remBudget), WaitPhase::Dwell, 0.0);
         }
         if (exitCos >= 0.90) {
+            if (fastTiered && exitCos >= 0.98) return true;
             return onWait(std::min(isFast ? 3 : 4, timing.bevelPauseMs), WaitPhase::Dwell, 0.0);
         }
-        const int targetTotal = (exitCos < -0.75)
+        const double nextLen = std::hypot(stroke[vi + 1].x - x1, stroke[vi + 1].y - y1);
+        const bool nextLoopClosure = isVulnerableLoopClosureSegment(stroke, vi + 1, nextLen, glyph, timing, ra);
+        const bool spineJoin = isBSpineJoin(stroke, vi, glyph, timing, ra.seamDistSq);
+        const auto tier = fastTiered
+            ? productionVertexTier(stroke, vi, exitCos, glyphHeightPx, spineJoin || nextLoopClosure)
+            : PrecisionTier::Open;
+        int targetTotal = (exitCos < -0.75)
                                     ? (timing.cornerBudgetMs + 4)
                                     : (exitCos < timing.cornerCosThreshold ? timing.cornerBudgetMs : timing.bevelBudgetMs);
+        if (fastTiered) {
+            if (tier == PrecisionTier::Critical) targetTotal += exitCos < timing.cornerCosThreshold ? 1 : 5;
+            else targetTotal -= 9;
+        }
         const int minDw = isFast
                               ? ((exitCos < timing.cornerCosThreshold)
                                      ? (timing.fastSelectivePrecision ? 15 : 16)
@@ -1765,8 +1895,6 @@ bool finishSamplingAwareBoundary(const Stroke& stroke,
                               : 13;
         const int dwell = std::clamp(targetTotal - nearInt - (isFast ? 4 : 5), minDw, 40);
         int departureMs = 0;
-        const double nextLen = std::hypot(stroke[vi + 1].x - x1, stroke[vi + 1].y - y1);
-        const bool nextLoopClosure = isVulnerableLoopClosureSegment(stroke, vi + 1, nextLen, glyph, timing, ra);
         const bool nextHasDistinctPixel =
             std::lround(stroke[vi + 1].x) != std::lround(x1) ||
             std::lround(stroke[vi + 1].y) != std::lround(y1);
@@ -1799,11 +1927,11 @@ bool finishSamplingAwareBoundary(const Stroke& stroke,
         } else if (auditedDeparture || timing.precisionExperiment == PrecisionExperiment::MovementOptimized || scaleAwarePrecision) {
             transferredDepartureMs = dwell - remainingDwellMs;
         }
-        const bool spineJoin = isBSpineJoin(stroke, vi, glyph, timing, ra.seamDistSq);
         const bool denseBevel = protectsDenseBevel(stroke, vi, glyph, glyphHeightPx, timing);
-        const bool fastKeepAV = !timing.fastSelectivePrecision || spineJoin || denseBevel || nextLoopClosure ||
-                                glyph == 'B' || glyph == 'D' || exitCos < -0.75 ||
-                                std::min(segLen, nextLen) <= 20.0 * ra.segScale;
+        const bool fastKeepAV = !timing.fastSelectivePrecision ||
+            (fastTiered ? tier == PrecisionTier::Critical :
+             spineJoin || denseBevel || nextLoopClosure || glyph == 'B' || glyph == 'D' ||
+             exitCos < -0.75 || std::min(segLen, nextLen) <= 20.0 * ra.segScale);
         if (isFast && timing.activeVertexProtection && fastKeepAV && remainingDwellMs > minDw &&
             segLen >= 1.0 && nextLen >= 0.4 &&
             (denseBevel || isMovementPrecisionVertex(stroke, vi, exitCos, timing, mvSegScale))) {
@@ -1837,7 +1965,7 @@ bool finishSamplingAwareBoundary(const Stroke& stroke,
                         postDwellMs -= shiftMs;
                     }
                     if (!onWait(preDwellMs, WaitPhase::Dwell, 0.0) || !onMove(rx, ry) ||
-                        !onWait(retraceMs, WaitPhase::Move, hopPx) || !onMove(vx, vy)) return false;
+                        !onWait(retraceMs, WaitPhase::Retrace, hopPx) || !onMove(vx, vy)) return false;
                     return onWait(postDwellMs, WaitPhase::Dwell, 0.0);
                 }
             }
@@ -1882,6 +2010,11 @@ bool runSchedule(const DrawingPlan& plan,
     if (!onInitialClean()) return false;
 
     const ResolutionAdaptation ra = makeResolutionAdaptation(plan, timing);
+    TimingConfig loopControlTiming = timing;
+    // The more aggressive envelope regressed modeled closing gaps. Keep the
+    // 1.0.41 contour schedule for closed O/D/Q/0 strokes, not their separate tails.
+    loopControlTiming.bevelPrecision = true;
+    loopControlTiming.bevelPrecisionV2 = true;
     const bool preserveHoldCtrlTiming = timing.holdCtrlThroughout && timing.interpolationMode == 10;
     const Vec2& firstPt = plan.strokes[0][0];
     if (!onMove(static_cast<int>(std::lround(firstPt.x)),
@@ -1902,6 +2035,13 @@ bool runSchedule(const DrawingPlan& plan,
         }
 
         const char glyph = si < plan.strokeGlyphs.size() ? plan.strokeGlyphs[si] : 0;
+        const bool startJunction = startsAtPriorJunction(plan, si, timing);
+        const auto& end = stroke.back();
+        const auto& beforeEnd = stroke[stroke.size() - 2];
+        const bool preserveLoop = timing.fastSelectivePrecision && isVulnerableLoopClosureGlyph(glyph) &&
+            isVulnerableLoopClosureSegment(stroke, stroke.size() - 1,
+                std::hypot(end.x - beforeEnd.x, end.y - beforeEnd.y), glyph, timing, ra);
+        const TimingConfig& strokeTiming = preserveLoop ? loopControlTiming : timing;
         const int sx = static_cast<int>(std::lround(stroke[0].x));
         const int sy = static_cast<int>(std::lround(stroke[0].y));
         if (si > 0) {
@@ -1952,7 +2092,7 @@ bool runSchedule(const DrawingPlan& plan,
                 const bool endpointHardened = (timing.interpolationMode >= 6);
                 if (!emitVelocityEnvelopeSegment(stroke, vi, x0, y0, x1, y1, segLen,
                                                  plan.glyphWidthScalePx, plan.glyphHeightPx, glyph,
-                                                 timing, ra, fullPrecisionShort, endpointHardened,
+                                                 strokeTiming, ra, fullPrecisionShort, endpointHardened, startJunction,
                                                  strokeDownMs, transferredDepartureMs, lastSentX, lastSentY,
                                                  onMove, onWait, onNowMs, approachNearMs)) {
                     return false;
@@ -1983,7 +2123,7 @@ bool runSchedule(const DrawingPlan& plan,
 
             if (timing.interpolationMode >= 8) {
                 if (!finishSamplingAwareBoundary(stroke, vi, x0, y0, x1, y1, segLen,
-                                                 plan.glyphWidthScalePx, plan.glyphHeightPx, glyph, timing, ra,
+                                                 plan.glyphWidthScalePx, plan.glyphHeightPx, glyph, strokeTiming, ra,
                                                  strokeDownMs, approachNearMs, transferredDepartureMs, lastSentX, lastSentY,
                                                  onMove, onWait, onNowMs)) {
                     return false;
@@ -2240,7 +2380,7 @@ ExecutionEstimate estimateExecution(const DrawingPlan& plan, const TimingConfig&
                 est.moveDurationMs += eff;
                 est.cruiseDurationMs += eff;
                 est.cruiseInkPx += cruiseHopPx;
-            } else if (phase == WaitPhase::Move) {
+            } else if (phase == WaitPhase::Move || phase == WaitPhase::Retrace) {
                 est.moveDurationMs += eff;
             } else if (phase == WaitPhase::Dwell) {
                 est.dwellDurationMs += eff;
@@ -2286,11 +2426,16 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
 
     LARGE_INTEGER freq{}, tStart{}, tEnd{};
     QueryPerformanceFrequency(&freq);
+    DrawTrace trace(plan, timing, freq.QuadPart);
+    if (trace.enabled) {
+        trace.add("estimate", timing.releaseGapMs + timing.postReleaseSettleMs,
+                  timing.prePressSettleMs + timing.ctrlSettleMs, static_cast<int>(plan.strokes.size()),
+                  estimateExecution(plan, timing).durationMs);
+    }
     QueryPerformanceCounter(&tStart);
 
     ScopedTimerPeriod timerPeriod(1);
 
-    DrawTrace trace(plan, timing, freq.QuadPart);
     InputCleanupGuard guard{trace};
     if (GetCursorPos(&guard.origCursor)) {
         guard.restoreCursor = true;
@@ -2319,12 +2464,9 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
         plan, timing,
         [&]() -> bool {
             if (!checkFocus()) return false;
-            const bool up = sendMouseFlags(MOUSEEVENTF_LEFTUP, stats);
-            trace.add("initial-leftup", 0, 0, up);
+            const bool up = trace.submit("initial-leftup", 0, 0, [&] { return sendMouseFlags(MOUSEEVENTF_LEFTUP, stats); });
             if (!up) return false;
-            const bool ctrl = sendKey(VK_CONTROL, true, stats);
-            trace.add("initial-ctrlup", 0, 0, ctrl);
-            return ctrl;
+            return trace.submit("initial-ctrlup", 0, 0, [&] { return sendKey(VK_CONTROL, true, stats); });
         },
         [&](int px, int py) -> bool {
             if (!checkFocus()) return false;
@@ -2335,14 +2477,12 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
                 return false;
             }
             requested = POINT{px, py};
-            const bool sent = sendAbsoluteMove(px, py, stats);
-            trace.add(guard.mouseHeld ? "move" : "stroke-start-move", px, py, sent);
-            return sent;
+            return trace.submit(guard.mouseHeld ? "move" : "stroke-start-move", px, py,
+                                [&] { return sendAbsoluteMove(px, py, stats); });
         },
         [&](WORD vk, bool keyUp) -> bool {
             if (!checkFocus()) return false;
-            const bool sent = sendKey(vk, keyUp, stats);
-            trace.add(keyUp ? "ctrlup" : "ctrldown", 0, 0, sent);
+            const bool sent = trace.submit(keyUp ? "ctrlup" : "ctrldown", 0, 0, [&] { return sendKey(vk, keyUp, stats); });
             if (!sent) return false;
             if (vk == VK_CONTROL) {
                 guard.ctrlHeld = !keyUp;
@@ -2364,8 +2504,8 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
                     return false;
                 }
             }
-            const bool sent = sendMouseFlags(flags, stats);
-            trace.add(isDown ? "leftdown" : "leftup", requested.x, requested.y, sent);
+            const bool sent = trace.submit(isDown ? "leftdown" : "leftup", requested.x, requested.y,
+                                           [&] { return sendMouseFlags(flags, stats); });
             if (!sent) return false;
             if (isDown) {
                 guard.mouseHeld = true;
@@ -2391,7 +2531,7 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
                 stats.moveElapsedMs += waitedMs;
                 stats.cruiseElapsedMs += waitedMs;
                 stats.cruiseInkPx += cruiseHopPx;
-            } else if (phase == WaitPhase::Move) {
+            } else if (phase == WaitPhase::Move || phase == WaitPhase::Retrace) {
                 stats.moveElapsedMs += waitedMs;
             } else if (phase == WaitPhase::Dwell) {
                 stats.dwellElapsedMs += waitedMs;

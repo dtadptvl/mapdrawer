@@ -2,6 +2,18 @@
 
 All notable releases and engineering iterations for **MapDrawer** use semantic versioning (`1.0.x`).
 
+## 1.0.42: Live-Driven Engine Optimization
+
+- **Transitions:** Retain `48 / 37 ms` release-to-move and move-to-press with Ctrl released between strokes. The current timings, `52 / 37 ms`, and `48 / 42 ms` were compared in the private Dota 2 session on the two reported connector phrases. The reported connector was not reproduced; neither longer wait demonstrated a reliability benefit.
+- **Quality:** Finalize targeted zones before cruise eligibility and only shrink their combined span for real overlap. Protect sharp reversals, compact bends, terminal bars, loop and bowl closures, and perpendicular stroke-start junctions without a new font or cruise speed.
+- **Balanced:** Add narrow takeoff protection and a short in-stroke return for upright strokes that start on an already drawn crossbar. A private follow-up capture showed better T-junction contact without a pen lift. Preserve the original layout, 2,000 px/s cruise, exact departure accounting, and existing closure budgets.
+- **Fast:** Replace the blanket B/D bevel settings with angle, segment length, size, and closure/junction tiers where safe. Open and ordinary legs omit unnecessary waits or hops. Retain the 1.0.41 schedule for protected closed O/D/Q/0 contours after the more aggressive candidate regressed modeled closure. The original font and active-profile cost-aware layout remain in use.
+- **Diagnostics:** Separate precision, cruise, stationary dwell, retrace, and transition waits. Report estimate, runtime wait requests, and timing around Win32 submissions without logging outside explicitly traced draws. The offline glyph audit reports ink reach, final-sample position, segment coverage, and deformation separately.
+
+**Private Dota 2:** 18 completed transition trials, with no visible connector in the 17 reviewable final captures. On the fixed 217 × 218 minimap, three 19-stroke repeats per profile gave medians of 7.850 s (Quality), 6.860 s (Balanced), and 6.354 s (Fast), a 7.4% Fast saving. The final T-junction-only adjustment was tested separately; its Fast 19-stroke spot check took 6.381 s with the same 5.495 s estimate. The 12–15% target was not reached. In Fast's median run the measured waits accounted for 5.423 s, including 30 ms of overshoot; the Win32 submission path accounted for 0.918 s. This is not a measurement of Dota's input consumption.
+
+**Regression tests:** Six Release CTest suites passed, including foreground Win32 cleanup, restoration, and the three-size glyph audit. Short isolated runs do not rule out intermittent connectors.
+
 ## 1.0.41: Production Reliability and Fidelity
 
 - **Shared input safety:** Check that Win32 reports the mouse button up before moving between strokes and that the cursor has arrived within one pixel of the requested start (per axis) before pressing. Abort and clean up on mismatch. Allow a short, bounded check for the cursor to return after the final stroke; do not force it back if the user has already moved it elsewhere. Keep the `48 / 37 ms` pen-up intervals and release Ctrl between strokes. Opt-in `MAPDRAWER_DRAW_TRACE` records submission timing and cursor observations, not client consumption.

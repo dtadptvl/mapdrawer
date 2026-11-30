@@ -135,7 +135,7 @@ enum class PrecisionExperiment {
 };
 
 struct TimingConfig {
-    int version = 41;
+    int version = 42;
     ExecutionMode executionMode = ExecutionMode::ScheduleQpc;
     PrecisionExperiment precisionExperiment = PrecisionExperiment::None;
     TimingProfile profile = TimingProfile::Reference1014;

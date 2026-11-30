@@ -481,8 +481,6 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
         cfg.postPressSettleMs = 21;
         cfg.costAwareLayout = true;
         cfg.fastSelectivePrecision = true;
-        cfg.bevelPrecision = true;
-        cfg.bevelPrecisionV2 = true;
         cfg.approachStepPx = 6.5;
         cfg.approachStepMs = 6;
         cfg.shortApproachStepPx = 5.0;
