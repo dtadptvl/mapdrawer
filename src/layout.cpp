@@ -854,7 +854,7 @@ DrawingPlan planDrawing(const std::wstring& rawText,
         return assembleDrawingPlan(base, targetRect, metrics, glyphSet, glyphLod, optimizeStrokeDirection);
     }
 
-    const TimingConfig costModelTiming = makeTimingPreset(TimingProfile::SamplingClosurePrecision);
+    const TimingConfig costModelTiming = makeTimingPreset(TimingProfile::SamplingBalanced);
     const std::vector<LayoutCandidate> candidates =
         buildCostAwareCandidates(base, rawWords, words, metrics, glyphSet);
 

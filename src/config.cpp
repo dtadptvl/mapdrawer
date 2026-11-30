@@ -60,10 +60,12 @@ bool equalsInsensitive(const std::wstring& a, const wchar_t* b) {
 }
 
 constexpr TimingProfile kStableProfile = TimingProfile::SamplingClosurePrecision;
+constexpr TimingProfile kDefaultProfile = TimingProfile::SamplingBalanced;
 
 bool isCurrentExperiment(TimingProfile profile) {
-    return profile == TimingProfile::SamplingLoopClosurePrecision ||
-           profile == TimingProfile::SamplingAdaptiveVertexMotion;
+    return profile == TimingProfile::SamplingQuality ||
+           profile == TimingProfile::SamplingBalanced ||
+           profile == TimingProfile::SamplingFastMode;
 }
 
 } // namespace
@@ -120,6 +122,9 @@ const wchar_t* timingProfileKeyName(TimingProfile profile) {
     case TimingProfile::SamplingAdaptiveFast: return L"SamplingAdaptiveFast";
     case TimingProfile::SamplingLoopClosurePrecision: return L"SamplingLoopClosurePrecision";
     case TimingProfile::SamplingAdaptiveVertexMotion: return L"SamplingAdaptiveVertexMotion";
+    case TimingProfile::SamplingQuality:      return L"SamplingQuality";
+    case TimingProfile::SamplingBalanced:     return L"SamplingBalanced";
+    case TimingProfile::SamplingFastMode:     return L"SamplingFastMode";
     case TimingProfile::Custom:               return L"Custom";
     }
     return L"Reference1014";
@@ -255,7 +260,8 @@ TimingProfile parseTimingProfileName(const std::wstring& name) {
                                TimingProfile::SamplingFastStrokeStart1035, TimingProfile::SamplingResolutionAdaptive,
                                TimingProfile::SamplingCostAwareLayout, TimingProfile::SamplingFastStrokeStart21,
                                TimingProfile::SamplingAdaptiveFast, TimingProfile::SamplingLoopClosurePrecision,
-                               TimingProfile::SamplingAdaptiveVertexMotion}) {
+                               TimingProfile::SamplingAdaptiveVertexMotion, TimingProfile::SamplingQuality,
+                               TimingProfile::SamplingBalanced, TimingProfile::SamplingFastMode}) {
         if (equalsInsensitive(name, timingProfileKeyName(profile))) {
             return profile;
         }
@@ -428,11 +434,78 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
         return cfg;
     }
 
-    if (isCurrentExperiment(profile)) {
+    if (profile == TimingProfile::SamplingLoopClosurePrecision ||
+        profile == TimingProfile::SamplingAdaptiveVertexMotion) {
         cfg = makeTimingPreset(kStableProfile);
         cfg.profile = cfg.appliedProfile = profile;
         cfg.loopClosurePrecision = (profile == TimingProfile::SamplingLoopClosurePrecision);
         cfg.adaptiveVertexMotion = (profile == TimingProfile::SamplingAdaptiveVertexMotion);
+        return cfg;
+    }
+
+    if (profile == TimingProfile::SamplingBalanced) {
+        cfg = makeTimingPreset(TimingProfile::SamplingLoopClosurePrecision);
+        cfg.profile = cfg.appliedProfile = TimingProfile::SamplingBalanced;
+        cfg.closureAccountingAudit = true;
+        return cfg;
+    }
+
+    if (profile == TimingProfile::SamplingQuality) {
+        cfg = makeTimingPreset(TimingProfile::SamplingBalanced);
+        cfg.profile = cfg.appliedProfile = TimingProfile::SamplingQuality;
+        cfg.reduceActiveVertexDwell = false;
+        cfg.selectiveQualityPrecision = true;
+        cfg.cruiseStepPx = 9.8;
+        cfg.moveStepMs = 6;
+        cfg.minPrecisionSegPx = 22.0;
+        cfg.approachStepPx = 4.6;
+        cfg.approachStepMs = 7;
+        cfg.shortApproachStepPx = 3.2;
+        cfg.shortApproachStepMs = 8;
+        cfg.nearCornerStepPx = 2.6;
+        cfg.bevelStepMs = 9;
+        cfg.endLandingZonePx = 8.5;
+        cfg.endCoreZonePx = 3.2;
+        cfg.endApproachStepPx = 4.5;
+        cfg.endApproachStepMs = 7;
+        cfg.endRetracePx = 2.0;
+        cfg.cornerBudgetMs = 54;
+        cfg.bevelBudgetMs = 42;
+        cfg.endBudgetMs = 60;
+        return cfg;
+    }
+
+    if (profile == TimingProfile::SamplingFastMode) {
+        cfg = makeTimingPreset(TimingProfile::SamplingBalanced);
+        cfg.profile = cfg.appliedProfile = TimingProfile::SamplingFastMode;
+        cfg.postPressSettleMs = 21;
+        cfg.costAwareLayout = true;
+        cfg.glyphLod = GlyphLod::Adaptive;
+        cfg.fastSelectivePrecision = true;
+        cfg.approachStepPx = 6.5;
+        cfg.approachStepMs = 6;
+        cfg.shortApproachStepPx = 5.0;
+        cfg.shortApproachStepMs = 6;
+        cfg.nearCornerStepPx = 3.8;
+        cfg.bevelStepMs = 6;
+        cfg.cornerStepPx = 2.4;
+        cfg.cornerStepMs = 6;
+        cfg.endpointStepPx = 2.4;
+        cfg.endpointStepMs = 6;
+        cfg.startTakeoffStepPx = 2.0;
+        cfg.startTakeoffStepMs = 10;
+        cfg.minPrecisionSegPx = 17.0;
+        cfg.endLandingZonePx = 6.0;
+        cfg.endCoreZonePx = 2.4;
+        cfg.endApproachStepPx = 7.0;
+        cfg.endApproachStepMs = 6;
+        cfg.endRetracePx = 1.8;
+        cfg.endRetraceStepMs = 6;
+        cfg.seamEndDwellMs = 14;
+        cfg.vertexPreSplitMs = 10;
+        cfg.cornerBudgetMs = 50;
+        cfg.bevelBudgetMs = 33;
+        cfg.endBudgetMs = 51;
         return cfg;
     }
 
@@ -830,11 +903,11 @@ AppConfig loadConfig() {
     }
 
     const int timingVersion = getIniInt(L"Timing", L"Version", 0, path);
-    const std::wstring profileName = getIniString(L"Timing", L"Profile", L"Stable", path);
+    const std::wstring profileName = getIniString(L"Timing", L"Profile", L"SamplingBalanced", path);
     const TimingProfile storedProfile = parseTimingProfileName(profileName);
     const TimingProfile profile = timingVersion >= cfg.timing.version && isCurrentExperiment(storedProfile)
                                       ? storedProfile
-                                      : kStableProfile;
+                                      : kDefaultProfile;
     applyTimingPreset(cfg.timing, profile);
     if (timingVersion != cfg.timing.version || storedProfile != profile ||
         !equalsInsensitive(profileName, timingProfileKeyName(profile)) ||

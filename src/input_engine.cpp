@@ -473,6 +473,12 @@ bool isVulnerableLoopClosureGlyph(char glyph) {
     return glyph == 'O' || glyph == 'D' || glyph == 'Q' || glyph == '0';
 }
 
+bool isQualityFocusGlyph(char glyph) {
+    return glyph == 'B' || glyph == 'D' || glyph == 'S' || glyph == '5' ||
+           glyph == '9' || glyph == 'O' || glyph == 'Q' || glyph == '0' ||
+           glyph == 'L' || glyph == 'U';
+}
+
 bool isVulnerableLoopClosureSegment(const Stroke& stroke,
                                     size_t vi,
                                     double segLen,
@@ -937,20 +943,21 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
     const double nextLen = (!isTerminalEndpoint)
                                ? std::hypot(stroke[vi + 1].x - x1, stroke[vi + 1].y - y1)
                                : 1e6;
+    const double mvSegScale = (timing.selectiveQualityPrecision && isQualityFocusGlyph(glyph)) ? 1.25 : ra.segScale;
     const bool protectEntry = scaleAwarePrecision
                                   ? isScaleAwareDepartureEligible(stroke, vi - 1, entryTurnCos, segLen, timing,
                                                                   glyphWidthScalePx, glyphHeightPx)
-                                  : (movementExperiment && isMovementPrecisionVertex(stroke, vi - 1, entryTurnCos, timing, ra.segScale));
+                                  : (movementExperiment && isMovementPrecisionVertex(stroke, vi - 1, entryTurnCos, timing, mvSegScale));
     const bool protectExit = scaleAwarePrecision
                                  ? (!isTerminalEndpoint &&
                                     isScaleAwareDepartureEligible(stroke, vi, exitTurnCos, nextLen, timing,
                                                                   glyphWidthScalePx, glyphHeightPx))
-                                 : (movementExperiment && isMovementPrecisionVertex(stroke, vi, exitTurnCos, timing, ra.segScale));
+                                 : (movementExperiment && isMovementPrecisionVertex(stroke, vi, exitTurnCos, timing, mvSegScale));
     const bool isLoopClosure = isTerminalEndpoint &&
                                classifyGeoTerminalRole(stroke, vi, segLen, false, ra.segScale, ra.seamDistSq) == GeoTerminalRole::LoopClosure;
     const bool isTerminalPostTurn = isTerminalEndpoint && vi >= 2 && entryTurnCos < timing.cornerCosThreshold &&
                                     !isSeam && !isLoopClosure;
-    const SegmentScaleContext saScale = (scaleAwarePrecision || ra.active)
+    const SegmentScaleContext saScale = (scaleAwarePrecision || ra.active || timing.selectiveQualityPrecision)
                                             ? classifySegmentScaleContext(x0, y0, x1, y1, segLen,
                                                                           glyphWidthScalePx, glyphHeightPx,
                                                                           precisionEfficiency || ra.active)
@@ -962,11 +969,16 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
                                      : (ra.active
                                             ? (stroke.size() == 2 && segLen <= 24.5 * ra.segScale &&
                                                (!saScale.hasGlyphScale || saScale.relLen <= 0.68))
-                                            : (stroke.size() == 2 && segLen <= 24.5));
+                                            : (stroke.size() == 2 &&
+                                               (segLen <= 24.5 || (timing.selectiveQualityPrecision && glyph == 'Q'))));
+    const double postTurnCapPx = timing.selectiveQualityPrecision
+                                     ? (glyph == 'U' ? 68.0
+                                                     : ((glyph == 'L' || glyph == 'S' || glyph == '5' || glyph == '9') ? 42.0 : 28.0))
+                                     : 28.0;
     const bool isShortPostTurn = isTerminalPostTurn &&
                                  (scaleAwarePrecision
                                       ? (segLen <= 28.0 || (saScale.isCompactScale && saScale.relLen <= 0.72))
-                                      : (segLen <= 28.0 * ra.segScale));
+                                      : (segLen <= postTurnCapPx * ra.segScale));
 
     double entryCorePx = 0.0, entryShoulderPx = 0.0, entryStepPx = 2.5;
     int entryStepMs = 10;
@@ -1071,11 +1083,14 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
             entryShoulderPx + exitShoulderPx + std::max(baselineCruisePx, isFastSampling ? (3.0 * ra.stepScale) : 6.0),
             scaledMinSeg);
         if (!targetedBevelV2) {
+            const bool qualityCompactBend = timing.selectiveQualityPrecision && saScale.isCompactScale &&
+                                            stroke.size() >= 3 && vi >= 2 && entryTurnCos < 0.78 &&
+                                            !isTerminalEndpoint && exitTurnCos < 0.78 && segLen <= 28.0;
             isShortPrecisionSegment =
                 fullPrecisionShortSegments &&
                 (isGeoAware
                      ? (geoTier > 0)
-                     : (segLen <= shortCeilingPx || (glyphPrecision && isShortCrossbar) ||
+                     : (segLen <= shortCeilingPx || (glyphPrecision && isShortCrossbar) || qualityCompactBend ||
                         (ra.active && saScale.hasGlyphScale && saScale.relLen <= 0.42 && segLen <= 28.0 * ra.segScale)));
         }
 
@@ -1086,6 +1101,15 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
         if (protectExit) {
             exitCorePx = std::max(exitCorePx, std::min(3.8 * z, segLen * 0.40));
             exitShoulderPx = std::max(exitShoulderPx, std::min(5.5 * z, segLen * 0.55));
+        }
+        if (timing.selectiveQualityPrecision && (glyph == 'B' || glyph == 'D') && !isTerminalEndpoint) {
+            if (vi >= 2 && entryTurnCos >= timing.cornerCosThreshold && entryTurnCos < 0.90) {
+                entryShoulderPx = std::max(entryShoulderPx, std::min(3.4 * z, segLen * 0.36));
+            }
+            if (exitTurnCos >= timing.cornerCosThreshold && exitTurnCos < 0.90) {
+                exitCorePx = std::max(exitCorePx, std::min(2.8 * z, segLen * 0.36));
+                exitShoulderPx = std::max(exitShoulderPx, std::min(4.2 * z, segLen * 0.48));
+            }
         }
         const bool gpEndpoint = glyphPrecision && isTerminalEndpoint && (isShortCrossbar || isShortPostTurn);
         const bool epEndpoint = endpointExperiment && isEndpointPrecisionTarget(stroke, vi, segLen, geoRole);
@@ -1570,10 +1594,15 @@ bool finishSamplingAwareBoundary(const Stroke& stroke,
                 if (glyphPrecision || scaleAwarePrecision) {
                     const bool raCrossbar = ra.active && stroke.size() == 2 && segLen <= 24.5 * ra.segScale &&
                                             (!saScale.hasGlyphScale || saScale.relLen <= 0.68);
+                    const double qPostCapPx = timing.selectiveQualityPrecision
+                                                  ? (glyph == 'U' ? 68.0
+                                                                  : ((glyph == 'L' || glyph == 'S' || glyph == '5' || glyph == '9') ? 42.0 : 28.0))
+                                                  : 28.0;
                     const bool gpTarget = glyphPrecision
-                                              ? ((ra.active ? raCrossbar : (stroke.size() == 2 && segLen <= 24.5)) ||
+                                              ? ((ra.active ? raCrossbar
+                                                            : (stroke.size() == 2 && (segLen <= 24.5 || (timing.selectiveQualityPrecision && glyph == 'Q')))) ||
                                                  (!isLoop && vi >= 2 && entryCos < timing.cornerCosThreshold &&
-                                                  segLen <= 28.0 * ra.segScale))
+                                                  segLen <= qPostCapPx * ra.segScale))
                                               : saTarget;
                     const double gpRetracePx = gpTarget ? ra.gpRetracePx : ra.endRetracePx;
                     return emitEndpointRetrace(x0, y0, x1, y1, segLen, timing,
@@ -1593,7 +1622,11 @@ bool finishSamplingAwareBoundary(const Stroke& stroke,
         const int targetTotal = (exitCos < -0.75)
                                     ? (timing.cornerBudgetMs + 4)
                                     : (exitCos < timing.cornerCosThreshold ? timing.cornerBudgetMs : timing.bevelBudgetMs);
-        const int minDw = isFast ? ((exitCos < timing.cornerCosThreshold) ? 16 : 9) : 13;
+        const int minDw = isFast
+                              ? ((exitCos < timing.cornerCosThreshold)
+                                     ? (timing.fastSelectivePrecision ? 15 : 16)
+                                     : (timing.fastSelectivePrecision ? 8 : 9))
+                              : 13;
         const int dwell = std::clamp(targetTotal - nearInt - (isFast ? 4 : 5), minDw, 40);
         int departureMs = 0;
         const double nextLen = std::hypot(stroke[vi + 1].x - x1, stroke[vi + 1].y - y1);
@@ -1601,12 +1634,24 @@ bool finishSamplingAwareBoundary(const Stroke& stroke,
         const bool nextHasDistinctPixel =
             std::lround(stroke[vi + 1].x) != std::lround(x1) ||
             std::lround(stroke[vi + 1].y) != std::lround(y1);
+        const double mvSegScale = (timing.selectiveQualityPrecision && isQualityFocusGlyph(glyph)) ? 1.25 : ra.segScale;
         const bool departureEligible = scaleAwarePrecision
             ? isScaleAwareDepartureEligible(stroke, vi, exitCos, nextLen, timing, glyphWidthScalePx, glyphHeightPx)
-            : (usesMovementPrecision(timing) && isMovementPrecisionVertex(stroke, vi, exitCos, timing, ra.segScale));
+            : (usesMovementPrecision(timing) && isMovementPrecisionVertex(stroke, vi, exitCos, timing, mvSegScale));
         const bool applyLoopClosureDeparture = nextLoopClosure && nextLen >= 0.4 && nextHasDistinctPixel;
-        if (departureEligible && (!nextLoopClosure || applyLoopClosureDeparture)) {
-            departureMs = movementDepartureDelayMs(nextLen, vi + 2 == stroke.size(), ra.segScale);
+        const bool nextIsTerm = (vi + 2 == stroke.size());
+        bool nextTerminalEntryApplies = !nextIsTerm || applyLoopClosureDeparture;
+        if (nextIsTerm && !applyLoopClosureDeparture && timing.closureAccountingAudit) {
+            const bool nextClosureEndpoint = protectsBClosure(stroke, vi + 1, nextLen, glyph, timing, ra);
+            const bool nextIsSeam = isTerminalSeamForSchedule(stroke, vi + 1, nextLen, glyph, timing,
+                                                              nextClosureEndpoint, isGeoAware, false,
+                                                              GeoTerminalRole::ExposedTip, ra);
+            const bool nextIsLoop = classifyGeoTerminalRole(stroke, vi + 1, nextLen, false, ra.segScale, ra.seamDistSq) == GeoTerminalRole::LoopClosure;
+            nextTerminalEntryApplies = (vi + 1 >= 2) && (exitCos < timing.cornerCosThreshold) && !nextIsSeam && !nextIsLoop;
+        }
+        if (departureEligible && (!nextLoopClosure || applyLoopClosureDeparture) &&
+            (!timing.closureAccountingAudit || nextTerminalEntryApplies)) {
+            departureMs = movementDepartureDelayMs(nextLen, nextIsTerm, ra.segScale);
         }
         int remainingDwellMs = std::max(minDw, dwell - departureMs);
         if (nextLoopClosure) {
@@ -1619,9 +1664,12 @@ bool finishSamplingAwareBoundary(const Stroke& stroke,
         }
         const bool spineJoin = isBSpineJoin(stroke, vi, glyph, timing, ra.seamDistSq);
         const bool denseBevel = protectsDenseBevel(stroke, vi, glyph, glyphHeightPx, timing);
-        if (isFast && timing.activeVertexProtection && remainingDwellMs > minDw &&
+        const bool fastKeepAV = !timing.fastSelectivePrecision || spineJoin || denseBevel || nextLoopClosure ||
+                                glyph == 'B' || glyph == 'D' || exitCos < -0.75 ||
+                                std::min(segLen, nextLen) <= 20.0 * ra.segScale;
+        if (isFast && timing.activeVertexProtection && fastKeepAV && remainingDwellMs > minDw &&
             segLen >= 1.0 && nextLen >= 0.4 &&
-            (denseBevel || isMovementPrecisionVertex(stroke, vi, exitCos, timing, ra.segScale))) {
+            (denseBevel || isMovementPrecisionVertex(stroke, vi, exitCos, timing, mvSegScale))) {
             const int vx = static_cast<int>(std::lround(x1));
             const int vy = static_cast<int>(std::lround(y1));
             if (lastSentX == vx && lastSentY == vy) {

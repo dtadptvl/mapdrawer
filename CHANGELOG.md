@@ -2,6 +2,44 @@
 
 All notable releases and engineering iterations for **MapDrawer** use semantic versioning (`1.0.x`).
 
+## 1.0.40 — Production Profile Consolidation
+
+Live A/B testing of `1.0.39` confirmed that **Loop Closure Precision** delivered the strongest overall quality — particularly across `O`, `D`, `Q`, and `0` — and is promoted as **MapDrawer 1.0.40**'s unified production foundation. Release `1.0.40` consolidates the tray menu into three Mode 10 production profiles (**Quality — Best Precision**, **Balanced — Best Overall**, **Fast — Maximum Speed**), preserves validated transitions (`52 / 22 / 15 ms`, `ReleaseGapMs=12`, `PostReleaseSettleMs=36`, `FinalSettleMs=14`, `HoldCtrlThroughout=false`), retires experimental profiles from the menu (retaining historical presets internally for regression verification), and migrates INI config cleanly (`Version=40`).
+
+- **Balanced — Best Overall** (`SamplingBalanced`, default, `PostPressSettleMs=24`):
+  - Promotes `1.0.39` Loop Closure Precision (`Mode 10`, `12 px / 6 ms` cruise, Glyph & Movement Precision, Active Vertex micro-retrace with up to `4 ms` surplus trim, `B` closure protection, Loop Closure Precision, original geometry/direction/layout).
+  - **Targeted departure accounting audit**: Prevents `finishSamplingAwareBoundary()` from deducting `8 ms` (`departureMs`) when the next segment is a terminal `RedundantInteriorSeam` (`P`, `R`, `8`, `B`), a terminal `LoopClosure` middle bar (`6`), or a terminal non-corner bend (`?` post-turn) where `emitVelocityEnvelopeSegment()` skips entry departure protection (`applyEntryProtection=false`). Eliminates unmatched `-8 ms` reductions and preserves Active Vertex micro-retrace at those junctions, while keeping unaffected strokes (`O`, `D`, `Q`, `0`, `9`, `A`, `L`, `U`, `S`, `5`, etc.) bit-for-bit identical to `1.0.39` `SamplingLoopClosurePrecision`.
+- **Quality — Best Precision** (`SamplingQuality`, `PostPressSettleMs=24`):
+  - Built directly on `SamplingBalanced`, disables surplus Active Vertex dwell trim (`reduceActiveVertexDwell=false`), reduces cruise speed (`9.8 px / 6 ms`, `1,633 px/s`) and expands precision short-segment threshold (`minPrecisionSegPx=22.0`) plus approach/corner/endpoint budgets (`54 / 42 / 60 ms`), and applies targeted `selectiveQualityPrecision` around `B`, `D`, `S`, `5`, `9`, `O`, `Q`, `0`, `L`, `U` (including compact multi-bend spans, interior `B`/`D` bevel shoulders, extended post-turn protection, and `Q` tail `gpTarget`).
+  - Lifts overall modeled corner fidelity from `91.29–91.56%` (**Balanced**) to **`96.76–97.01%`** (`100.00%` segment coverage across all three tested minimap sizes) at `+10.7%` to `+12.1%` scheduled time.
+- **Fast — Maximum Speed** (`SamplingFastMode`, `PostPressSettleMs=21`):
+  - Derived cleanly from **Balanced** on the shared Mode 10 scheduler (`HoldCtrlThroughout=false`), combining `21 ms` post-press settle (`-3 ms/stroke` across shared `48 / 37 ms` release/move safety intervals), `costAwareLayout=true` (`planDrawing` preview-to-execution parity), compact `GlyphLod::Adaptive` (`B`/`D` merged bevel walls), trimmed non-critical approach/dwell budgets, and selective Active Vertex pruning on low-risk open turns while keeping full `10 ms / 2.0 px` takeoff shoulders, Active Vertex protection on `B`/`D`/hairpins/dense bevels/short spans/loop-closure junctions, and closure reliability.
+  - Achieves **`-9.8%` to `-11.3%`** total scheduled execution savings (`-15.4%` on `BUY BKB` at `217 × 218 px`) with `99.60–100.00%` modeled loop closure, `99.78–99.96%` coverage, and `0` unintended connectors (`Nominal`, `Delayed24`, `Polled`).
+- **Verification hardening**: Fixed out-of-bounds `tr.moves[k + 4]` loop guard and `< 0.4 px` rounded-duplicate short-circuit (`dupPlan` now tests `{20.4, 60.4} -> {19.8, 59.8}`, `0.85 px` rounding to `(20, 60)`) in `testLoopClosureAndAdaptiveVertex1039()`, updated loop closure checks to compare actual sampled opening vs. closing trace geometry, and added `testProductionProfiles1040()`.
+
+Offline `11`-phrase (`DO U GET IT?`, `OOOOOO DDDDDD`, `QQQQQQ 000000`, `BDBDBDB`, `LLLLSSSS 55559999`, `LS59BDB UFEAGQ`, `STOP FEEDING MID`, `I HAVE A BIG DICK`, `UNDERSTAND`, `BUY BKB`, `PPPP RRRR 6666 8888`) × `3`-size × `7`-model (`Global33`/`Global38`/`Global40` 10-phase, `Stroke495`, `Elapsed46`, `Coalesce50`, `Displacement3`) metrics:
+
+| Size | Profile | Total ms (`Δ vs Bal`, M / D / T) | Corners / End | O/D/Q/0 Clos (maxGap) | Cov / NormErr / Spread |
+|---|---|---|---:|---:|---|
+| `145 × 145` | `1.0.39A` | `66026` (-0.1%, 29134/19146/17746) | 91.32% / 89.87% | 100.00% (1.00 px) | 100.00% / 0.01340 / 0.61 |
+| `145 × 145` | **Quality** | `73170` (+10.7%, 35123/20301/17746) | **97.01%** / 89.45% | **100.00%** (1.00 px) | **100.00%** / **0.01172** / 0.61 |
+| `145 × 145` | **Balanced** | `66083` (+0.0%, 29198/19139/17746) | 91.42% / 89.80% | **100.00%** (1.00 px) | **100.00%** / 0.01338 / 0.61 |
+| `145 × 145` | **Fast** | **`58609`** (**-11.3%**, 23258/18091/17260) | 87.24% / 88.45% | 99.60% (1.00 px) | 99.96% / 0.01633 / 1.24 |
+| `217 × 218` | `1.0.39A` | `66870` (-0.1%, 29848/19276/17746) | 91.29% / 92.67% | 99.13% (0.17 px) | 99.99% / 0.00866 / 0.76 |
+| `217 × 218` | **Quality** | `75058` (+12.1%, 37114/20198/17746) | **96.76%** / 90.52% | 99.21% (0.40 px) | **100.00%** / **0.00760** / **0.59** |
+| `217 × 218` | **Balanced** | `66960` (+0.0%, 29918/19296/17746) | 91.38% / **92.77%** | 99.13% (0.17 px) | 99.99% / 0.00867 / **0.59** |
+| `217 × 218` | **Fast** | **`60422`** (**-9.8%**, 23923/19239/17260) | 85.78% / 90.31% | **100.00%** (0.45 px) | 99.85% / 0.01147 / 1.01 |
+| `290 × 290` | `1.0.39A` | `67842` (-0.2%, 30564/19532/17746) | 91.33% / 92.32% | 100.00% (0.17 px) | 99.97% / 0.00726 / 0.86 |
+| `290 × 290` | **Quality** | `75726` (+11.4%, 37641/20339/17746) | **96.88%** / **92.68%** | **100.00%** (0.33 px) | **100.00%** / **0.00618** / **0.53** |
+| `290 × 290` | **Balanced** | `68000` (+0.0%, 30656/19598/17746) | 91.56% / 92.05% | **100.00%** (0.17 px) | 99.97% / 0.00723 / 0.63 |
+| `290 × 290` | **Fast** | **`61157`** (**-10.1%**, 24183/19714/17260) | 87.06% / 90.05% | **100.00%** (0.41 px) | 99.78% / 0.01071 / 0.87 |
+
+- **Key trade-offs & notes**:
+  - `217 × 218 px` focus glyph corners (**Quality / Balanced / Fast**): `O` `100.00% / 98.71% / 96.23%`, `D` `91.73% / 79.35% / 68.32%`, `B` `93.24% / 83.26% / 72.75%`, `P` `99.56% / 95.44% / 92.65%`, `L` `100.00% / 100.00% / 94.71%`, `U` `99.26% / 98.90% / 93.01%`, `S` `99.47% / 99.16% / 97.16%`, `5` `99.71% / 99.56% / 97.06%`, `9` `100.00% / 98.97% / 95.74%`.
+  - **Quality** adds `+10.7%` to `+12.1%` scheduled time for highest geometric fidelity (`+5.3` to `+5.6 pp` overall corner hits; `+12.38 pp` on `D`, `+9.98 pp` on `B`); **Fast** trades `-4.18` to `-5.60 pp` corner hits (and compact `B`/`D` bevel wall simplification) for `-9.8%` to `-11.3%` faster draws while preserving closures and connector safety.
+  - Synthetic sampling metrics measure offline trajectory behavior under modeled assumptions only and do not substitute for live Dota 2 testing.
+- **Verification**: Release `ctest` (`6/6` passed: `unit_tests`, `sampling_lab_tests`, `lab_visual_fixture`, `lab_sampling_fixture`, `replay_zip_fixture`, `sampling_session_archive`) with `/W4 /WX`; `mapdrawer_tests.exe` printed `ALL UNIT TESTS PASSED.` (`SKIP: no accessible foreground input desktop; live Win32 cleanup unverified.`); `Balanced` matched `1.0.39A` bit-for-bit on unaffected glyphs; `MapDrawer.exe` PE `FileVersion=1.0.40.0`, SHA-256 `C621D841128C140C2E281677D95F76EEDE5FFEB29E17A87AF14F1C335E704130`.
+
 ## 1.0.39 — Loop Closure & Vertex Reliability
 
 Live A/B testing of `1.0.38` showed similar overall quality between **Stable** and **Adaptive Fast**, with intermittent missing lower-left corners and distorted `O`/`D` strokes despite identical intended geometry. Release `1.0.39` preserves **Stable** unchanged, retires **Adaptive Fast** from the selectable menu (retaining it internally for regression checks), and introduces two isolated rendering-consistency experiments.
