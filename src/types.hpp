@@ -84,12 +84,21 @@ enum class TimingProfile {
     SamplingFast1800 = 20,     // Default 1.0.26 Balanced: Fast 1800 (Mode 10 + 10.8px/6ms + Robust transitions)
     SamplingFast2000 = 21,     // 1.0.25 Control: Fast 2000 (Mode 10 + 12.0px/6ms + Robust transitions)
     SamplingGeometry = 22,     // Experimental 1.0.26: Geometry-Aware (Mode 11 + exact-vertex protection + Robust transitions)
-    Custom = 23
+    Custom = 23,
+    SamplingMovementPrecision = 24,
+    SamplingEndpointClosurePrecision = 25
+};
+
+enum class PrecisionExperiment {
+    None = 0,
+    Movement = 1,
+    EndpointClosure = 2
 };
 
 struct TimingConfig {
-    int version = 26;
+    int version = 27;
     ExecutionMode executionMode = ExecutionMode::ScheduleQpc;
+    PrecisionExperiment precisionExperiment = PrecisionExperiment::None;
     TimingProfile profile = TimingProfile::Reference1014;
     TimingProfile appliedProfile = TimingProfile::Reference1014;
     GlyphSet glyphSet = GlyphSet::Reference1014;

@@ -150,6 +150,8 @@ const wchar_t* timingProfileKeyName(TimingProfile profile) {
     case TimingProfile::SamplingFast1800:     return L"SamplingFast1800";
     case TimingProfile::SamplingFast2000:     return L"SamplingFast2000";
     case TimingProfile::SamplingGeometry:     return L"SamplingGeometry";
+    case TimingProfile::SamplingMovementPrecision: return L"SamplingMovementPrecision";
+    case TimingProfile::SamplingEndpointClosurePrecision: return L"SamplingEndpointClosurePrecision";
     case TimingProfile::Custom:               return L"Custom";
     }
     return L"Reference1014";
@@ -251,6 +253,12 @@ TimingProfile parseTimingProfileName(const std::wstring& name) {
         equalsInsensitive(name, L"SamplingAwareGeometry")) {
         return TimingProfile::SamplingGeometry;
     }
+    if (equalsInsensitive(name, L"SamplingMovementPrecision")) {
+        return TimingProfile::SamplingMovementPrecision;
+    }
+    if (equalsInsensitive(name, L"SamplingEndpointClosurePrecision")) {
+        return TimingProfile::SamplingEndpointClosurePrecision;
+    }
     if (equalsInsensitive(name, L"Custom")) {
         return TimingProfile::Custom;
     }
@@ -317,6 +325,17 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
     if (profile == TimingProfile::Reference1014 || profile == TimingProfile::Custom) {
         cfg.profile = profile;
         cfg.appliedProfile = profile;
+        return cfg;
+    }
+
+    if (profile == TimingProfile::SamplingMovementPrecision ||
+        profile == TimingProfile::SamplingEndpointClosurePrecision) {
+        cfg = makeTimingPreset(TimingProfile::SamplingFast1800);
+        cfg.profile = profile;
+        cfg.appliedProfile = profile;
+        cfg.precisionExperiment = profile == TimingProfile::SamplingMovementPrecision
+                                      ? PrecisionExperiment::Movement
+                                      : PrecisionExperiment::EndpointClosure;
         return cfg;
     }
 

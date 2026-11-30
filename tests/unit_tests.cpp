@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -791,7 +792,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
     // 1. Verify safe 1.0.14 Reference default, historical controls (1.0.9, 1.0.14, 1.0.18),
     // and 1.0.19 High-Speed Fidelity profiles.
     const md::TimingConfig defCfg;
-    CHECK(defCfg.version == 26);
+    CHECK(defCfg.version == 27);
     CHECK(defCfg.profile == md::TimingProfile::Reference1014);
     CHECK(defCfg.executionMode == md::ExecutionMode::ScheduleQpc);
     CHECK(defCfg.glyphSet == md::GlyphSet::Reference1014);
@@ -1015,7 +1016,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
 
     // 1.0.26 Experimental Geometry-Aware preset (Mode 11 + validated 1.0.22 Robust transitions):
     const md::TimingConfig sampGeoProf = md::makeTimingPreset(md::TimingProfile::SamplingGeometry);
-    CHECK(sampGeoProf.version == 26);
+    CHECK(sampGeoProf.version == 27);
     CHECK(sampGeoProf.interpolationMode == 11);
     CHECK(!sampGeoProf.holdCtrlThroughout);
     CHECK(std::abs(sampGeoProf.cruiseStepPx - 12.0) < 1e-6);
@@ -1168,7 +1169,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
         WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"Balanced1016", cfgPath.c_str());
         md::AppConfig recovered = md::loadConfig();
         CHECK(recovered.calib.valid);
-        CHECK(recovered.timing.version == 26);
+        CHECK(recovered.timing.version == 27);
         CHECK(recovered.timing.profile == md::TimingProfile::Reference1014);
         CHECK(recovered.timing.interpolationMode == 2);
 
@@ -1687,18 +1688,23 @@ std::vector<md::Vec2> traceResample(const std::vector<md::Vec2>& poly, size_t n 
     return out;
 }
 
-double traceSymRmse(const md::Stroke& intended, const std::vector<md::Vec2>& pred) {
-    if (pred.empty()) return 50.0;
+double traceSymRmse(const md::Stroke& intended, const std::vector<md::Vec2>& pred, double& worstPx) {
+    if (pred.empty()) {
+        worstPx = std::max(worstPx, traceDist(intended.front(), intended.back()));
+        return 50.0;
+    }
     const auto a = traceResample(intended, 48);
     const auto b = traceResample(pred, 48);
     double sumSq = 0.0;
     for (const auto& p : a) {
         const double d = tracePolyDist(p, pred);
         sumSq += d * d;
+        worstPx = std::max(worstPx, d);
     }
     for (const auto& p : b) {
         const double d = tracePolyDist(p, intended);
         sumSq += d * d;
+        worstPx = std::max(worstPx, d);
     }
     return std::sqrt(sumSq / static_cast<double>(a.size() + b.size()));
 }
@@ -1760,7 +1766,7 @@ std::vector<StrokeTrace> extractStrokeTraces(const md::DrawingPlan& plan,
     return traces;
 }
 
-enum class TestHypothesis { Global33, Global38, Global40, Stroke48, Stroke495, Stroke505, Elapsed46, Coalesce50 };
+enum class TestHypothesis { Global33, Global38, Global40, Stroke48, Stroke495, Stroke505, Elapsed46, Coalesce50, Displacement3 };
 
 struct HypothesisMetrics {
     double rmsePx = 0.0;
@@ -1768,9 +1774,18 @@ struct HypothesisMetrics {
     double corner25Pct = 0.0;
     double end25Pct = 0.0;
     double worstTipPx = 0.0;
+    double worstPathPx = 0.0;
+    size_t segmentMisses = 0;
+    size_t closureHits = 0;
+    size_t closureTrials = 0;
+    double worstStrokeSpreadPx = 0.0;
 };
 
-HypothesisMetrics evaluateHypothesis(const std::vector<StrokeTrace>& traces, TestHypothesis h, bool ignoreSeamTips = false) {
+HypothesisMetrics evaluateHypothesis(const std::vector<StrokeTrace>& traces, TestHypothesis h,
+                                     bool ignoreSeamTips = false, bool detail = false, size_t repeatStride = 0) {
+    HypothesisMetrics result;
+    std::vector<double> minStrokeRmse(repeatStride, std::numeric_limits<double>::infinity());
+    std::vector<double> maxStrokeRmse(repeatStride, 0.0);
     const bool mp = (h == TestHypothesis::Global33 || h == TestHypothesis::Global38 || h == TestHypothesis::Global40);
     const int nPh = mp ? 10 : 1;
     double sumRmse = 0.0, worstTip = 0.0;
@@ -1817,9 +1832,32 @@ HypothesisMetrics evaluateHypothesis(const std::vector<StrokeTrace>& traces, Tes
                     appendTraceSample(pred, {s.moves[last].x, s.moves[last].y});
                     first = last + 1;
                 }
+            } else if (h == TestHypothesis::Displacement3) {
+                for (const auto& move : s.moves) {
+                    const md::Vec2 p{move.x, move.y};
+                    if (pred.empty() || traceDist(pred.back(), p) >= 3.0) appendTraceSample(pred, p);
+                }
             }
 
-            sumRmse += traceSymRmse(s.intended, pred);
+            const double strokeRmse = traceSymRmse(s.intended, pred, result.worstPathPx);
+            sumRmse += strokeRmse;
+            if (repeatStride != 0) {
+                const size_t slot = nS % repeatStride;
+                minStrokeRmse[slot] = std::min(minStrokeRmse[slot], strokeRmse);
+                maxStrokeRmse[slot] = std::max(maxStrokeRmse[slot], strokeRmse);
+            }
+            if (detail) {
+                const auto& stroke = s.intended;
+                for (size_t i = 1; i < stroke.size(); ++i) {
+                    const md::Vec2 mid{(stroke[i - 1].x + stroke[i].x) * 0.5, (stroke[i - 1].y + stroke[i].y) * 0.5};
+                    if (tracePolyDist(mid, pred) > 2.5) ++result.segmentMisses;
+                }
+                if (stroke.size() >= 4 && traceSegDist(stroke.back(), stroke[0], stroke[1]) <= 1.2) {
+                    ++result.closureTrials;
+                    if (pred.size() > 1 && traceDist(pred.back(), stroke.back()) <= 2.5 &&
+                        traceSegDist(pred.back(), stroke[0], stroke[1]) <= 1.5) ++result.closureHits;
+                }
+            }
             ++nS;
             ++nSt;
             if (tracePolyDist(s.intended.front(), pred) <= 2.5) ++hitSt;
@@ -1852,13 +1890,15 @@ HypothesisMetrics evaluateHypothesis(const std::vector<StrokeTrace>& traces, Tes
         }
     }
 
-    return {
-        nS ? sumRmse / static_cast<double>(nS) : 0.0,
-        nSt ? 100.0 * static_cast<double>(hitSt) / static_cast<double>(nSt) : 100.0,
-        nC ? 100.0 * static_cast<double>(hitC) / static_cast<double>(nC) : 100.0,
-        nE ? 100.0 * static_cast<double>(hitE) / static_cast<double>(nE) : 100.0,
-        worstTip
-    };
+    result.rmsePx = nS ? sumRmse / static_cast<double>(nS) : 0.0;
+    result.start25Pct = nSt ? 100.0 * static_cast<double>(hitSt) / static_cast<double>(nSt) : 100.0;
+    result.corner25Pct = nC ? 100.0 * static_cast<double>(hitC) / static_cast<double>(nC) : 100.0;
+    result.end25Pct = nE ? 100.0 * static_cast<double>(hitE) / static_cast<double>(nE) : 100.0;
+    result.worstTipPx = worstTip;
+    for (size_t i = 0; i < repeatStride; ++i) {
+        result.worstStrokeSpreadPx = std::max(result.worstStrokeSpreadPx, maxStrokeRmse[i] - minStrokeRmse[i]);
+    }
+    return result;
 }
 
 void testSamplingAwareEngine1022() {
@@ -2876,6 +2916,281 @@ void testGeometryAwareEngine1026() {
     CHECK(s49G.end25Pct >= 99.5);
 }
 
+void hashScheduleInteger(std::uint64_t& hash, std::uint64_t value, size_t byteCount) {
+    for (size_t i = 0; i < byteCount; ++i) {
+        hash ^= static_cast<std::uint8_t>(value & 0xffU);
+        hash *= 1099511628211ULL;
+        value >>= 8U;
+    }
+}
+
+std::uint64_t scheduleFingerprint(const std::vector<md::ScheduledInputEvent>& events) {
+    std::uint64_t hash = 14695981039346656037ULL;
+    for (const auto& ev : events) {
+        const auto timeMicros = static_cast<std::int64_t>(std::llround(ev.timestampMs * 1000000.0));
+        const std::uint32_t subtype = ev.input.type == INPUT_MOUSE
+                                          ? ev.input.mi.dwFlags
+                                          : (static_cast<std::uint32_t>(ev.input.ki.wVk) << 16U) |
+                                                ev.input.ki.dwFlags;
+        hashScheduleInteger(hash, static_cast<std::uint64_t>(timeMicros), 8);
+        hashScheduleInteger(hash, static_cast<std::uint64_t>(ev.input.type), 1);
+        hashScheduleInteger(hash, subtype, 4);
+        hashScheduleInteger(hash, static_cast<std::uint32_t>(ev.px), 4);
+        hashScheduleInteger(hash, static_cast<std::uint32_t>(ev.py), 4);
+    }
+    return hash;
+}
+
+void testSamplingPrecisionExperiments1027() {
+    const md::ScreenRect rect217{25, 838, 242, 1056};
+    const md::TimingConfig pBalanced = md::makeTimingPreset(md::TimingProfile::SamplingFast1800);
+    const md::TimingConfig pFast2000 = md::makeTimingPreset(md::TimingProfile::SamplingFast2000);
+    const md::TimingConfig pMovement = md::makeTimingPreset(md::TimingProfile::SamplingMovementPrecision);
+    const md::TimingConfig pEndpoint = md::makeTimingPreset(md::TimingProfile::SamplingEndpointClosurePrecision);
+    const md::TimingConfig profiles[] = {pBalanced, pFast2000, pMovement, pEndpoint};
+    const char* profileNames[] = {"Balanced1800", "Fast2000", "Movement A", "Endpoint B"};
+    const wchar_t* corpus[] = {
+        L"SSSS", L"EEEE", L"FFFF", L"GGGG", L"PPPP", L"BBBB", L"DDDD", L"OOOO", L"RRRR",
+        L"IIII", L"HHHH", L"KKKK", L"TTTT", L"STOP FEEDING MID", L"UNDERSTAND", L"BUY BKB",
+        L"I HAVE A BIG DICK"
+    };
+    const wchar_t* singleLegCorpus[] = {L"IIII", L"HHHH", L"TTTT"};
+    const std::uint64_t balancedFingerprints[] = {
+        0x3a1466418baca8f0ULL, 0x0094cfc4ba50da0aULL, 0x078aa5ac88972ce0ULL,
+        0xe571190430c0ac83ULL, 0x40ec730eec88fc10ULL, 0xb9f2fddf485174c7ULL,
+        0xf98d5f196e0159ceULL, 0xc8e08a2a0933a1ccULL, 0xcf42f8784d2dbe62ULL,
+        0x2c9caaa13a5ea765ULL, 0x406b12cca7bac57aULL, 0x60781e580275fefeULL,
+        0xb96fc12152ec9688ULL, 0xab96630499f0dcacULL, 0xc3ee14f5cb6ab85dULL,
+        0x84f63ee0180d05eeULL, 0xc0e90a1560b82307ULL
+    };
+
+    CHECK(md::parseTimingProfileName(L"SamplingMovementPrecision") == md::TimingProfile::SamplingMovementPrecision);
+    CHECK(md::parseTimingProfileName(L"SamplingEndpointClosurePrecision") == md::TimingProfile::SamplingEndpointClosurePrecision);
+    CHECK(pBalanced.version == 27);
+    CHECK(pBalanced.precisionExperiment == md::PrecisionExperiment::None);
+    CHECK(pFast2000.precisionExperiment == md::PrecisionExperiment::None);
+    CHECK(pMovement.interpolationMode == 10 && pEndpoint.interpolationMode == 10);
+    CHECK(pMovement.precisionExperiment == md::PrecisionExperiment::Movement);
+    CHECK(pEndpoint.precisionExperiment == md::PrecisionExperiment::EndpointClosure);
+    CHECK(pMovement.glyphSet == pBalanced.glyphSet && pEndpoint.glyphSet == pBalanced.glyphSet);
+    CHECK(std::abs(pMovement.cruiseStepPx - pBalanced.cruiseStepPx) < 1e-9);
+    CHECK(std::abs(pEndpoint.cruiseStepPx - pBalanced.cruiseStepPx) < 1e-9);
+    CHECK(pMovement.initialSettleMs == pBalanced.initialSettleMs &&
+          pMovement.prePressSettleMs == pBalanced.prePressSettleMs &&
+          pMovement.ctrlSettleMs == pBalanced.ctrlSettleMs &&
+          pMovement.postPressSettleMs == pBalanced.postPressSettleMs &&
+          pMovement.releaseGapMs == pBalanced.releaseGapMs &&
+          pMovement.postReleaseSettleMs == pBalanced.postReleaseSettleMs &&
+          pMovement.finalSettleMs == pBalanced.finalSettleMs);
+    CHECK(pEndpoint.initialSettleMs == pBalanced.initialSettleMs &&
+          pEndpoint.prePressSettleMs == pBalanced.prePressSettleMs &&
+          pEndpoint.ctrlSettleMs == pBalanced.ctrlSettleMs &&
+          pEndpoint.postPressSettleMs == pBalanced.postPressSettleMs &&
+          pEndpoint.releaseGapMs == pBalanced.releaseGapMs &&
+          pEndpoint.postReleaseSettleMs == pBalanced.postReleaseSettleMs &&
+          pEndpoint.finalSettleMs == pBalanced.finalSettleMs);
+
+    for (size_t i = 0; i < sizeof(corpus) / sizeof(corpus[0]); ++i) {
+        const auto plan = md::planDrawing(corpus[i], rect217, pBalanced.glyphSet);
+        const auto events = md::collectScheduledEventsForTest(plan, pBalanced, POINT{10, 10}, false);
+        CHECK(!events.empty());
+        CHECK(scheduleFingerprint(events) == balancedFingerprints[i]);
+    }
+    auto compareEvent = [](const md::ScheduledInputEvent& a, const md::ScheduledInputEvent& b) {
+        const std::uint32_t subA = a.input.type == INPUT_MOUSE
+                                       ? a.input.mi.dwFlags
+                                       : (static_cast<std::uint32_t>(a.input.ki.wVk) << 16U) | a.input.ki.dwFlags;
+        const std::uint32_t subB = b.input.type == INPUT_MOUSE
+                                       ? b.input.mi.dwFlags
+                                       : (static_cast<std::uint32_t>(b.input.ki.wVk) << 16U) | b.input.ki.dwFlags;
+        return std::abs(a.timestampMs - b.timestampMs) < 1e-9 && a.input.type == b.input.type &&
+               subA == subB && a.px == b.px && a.py == b.py;
+    };
+    for (const wchar_t* phrase : singleLegCorpus) {
+        const auto plan = md::planDrawing(phrase, rect217, pBalanced.glyphSet);
+        const auto bal = md::collectScheduledEventsForTest(plan, pBalanced, POINT{10, 10}, false);
+        const auto mov = md::collectScheduledEventsForTest(plan, pMovement, POINT{10, 10}, false);
+        CHECK(bal.size() == mov.size());
+        for (size_t i = 0; i < std::min(bal.size(), mov.size()); ++i) CHECK(compareEvent(bal[i], mov[i]));
+    }
+    {
+        md::DrawingPlan corner;
+        corner.targetRect = rect217;
+        corner.strokes = {{{50.0, 50.0}, {90.0, 50.0}, {90.0, 90.0}}};
+        corner.totalInkPx = 80.0;
+        const auto eventsB = md::collectScheduledEventsForTest(corner, pBalanced, POINT{10, 10}, false);
+        const auto eventsEndpoint = md::collectScheduledEventsForTest(corner, pEndpoint, POINT{10, 10}, false);
+        size_t prefixB = 0, prefixEndpoint = 0;
+        while (prefixB < eventsB.size() &&
+               !(eventsB[prefixB].input.type == INPUT_MOUSE &&
+                 (eventsB[prefixB].input.mi.dwFlags & MOUSEEVENTF_MOVE) &&
+                 eventsB[prefixB].px == 90 && eventsB[prefixB].py == 50)) ++prefixB;
+        while (prefixEndpoint < eventsEndpoint.size() &&
+               !(eventsEndpoint[prefixEndpoint].input.type == INPUT_MOUSE &&
+                 (eventsEndpoint[prefixEndpoint].input.mi.dwFlags & MOUSEEVENTF_MOVE) &&
+                 eventsEndpoint[prefixEndpoint].px == 90 && eventsEndpoint[prefixEndpoint].py == 50)) ++prefixEndpoint;
+        CHECK(prefixB < eventsB.size() && prefixEndpoint < eventsEndpoint.size());
+        CHECK(prefixB == prefixEndpoint);
+        if (prefixB == prefixEndpoint && prefixB < eventsB.size() && prefixEndpoint < eventsEndpoint.size()) {
+            for (size_t i = 0; i <= prefixB; ++i) CHECK(compareEvent(eventsB[i], eventsEndpoint[i]));
+        }
+    }
+
+    const SyntheticClientLagConfig synNominal{
+        "Synthetic nominal", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+    };
+    const SyntheticClientLagConfig synDelayedState{
+        "Synthetic delayed move/control", 24.0, 12.0, 4.0, 0.0, 8.0, 0.0
+    };
+    const SyntheticClientLagConfig synPolledAsync{
+        "Synthetic 33.3ms polling", 20.0, 10.0, 4.0, 0.0, 6.0, 1000.0 / 30.0
+    };
+    FullStreamMetrics nominal[4], delayed[4], polled[4];
+    std::vector<StrokeTrace> traces[4];
+    std::vector<StrokeTrace> phraseTracesByProfile[4][17];
+    std::printf("\n=== 1.0.27 Sampling Precision Experiment Matrix (217x218 px) ===\n");
+    std::printf("Phrase             | Balanced | Fast2000 | Movement A | Endpoint B | Events / strokes\n");
+    for (size_t corpusIndex = 0; corpusIndex < sizeof(corpus) / sizeof(corpus[0]); ++corpusIndex) {
+        const wchar_t* phrase = corpus[corpusIndex];
+        const auto plan = md::planDrawing(phrase, rect217, pBalanced.glyphSet);
+        double durations[4]{};
+        size_t eventCount = 0;
+        for (size_t pi = 0; pi < 4; ++pi) {
+            const auto est = md::estimateExecution(plan, profiles[pi]);
+            const auto events = md::collectScheduledEventsForTest(plan, profiles[pi], POINT{10, 10}, false);
+            CHECK(est.inputEvents == events.size());
+            CHECK(est.moveEvents + est.keyEvents + est.mouseButtonEvents == est.inputEvents);
+            CHECK(std::abs(est.transitionDurationMs -
+                           md::estimateExecution(plan, pBalanced).transitionDurationMs) < 1e-6);
+            durations[pi] = est.durationMs;
+            if (pi == 0) eventCount = events.size();
+
+            double releaseGap = 1e9;
+            auto phraseTraces = extractStrokeTraces(plan, profiles[pi], releaseGap);
+            CHECK(phraseTraces.size() == plan.strokes.size());
+            if (phraseTraces.size() > 1) CHECK(releaseGap == 48.0);
+            double lastMoveMs = -1.0;
+            double lastReleaseMs = -1.0;
+            bool ctrlDown = false;
+            bool lmbDown = false;
+            for (const auto& ev : events) {
+                if (ev.input.type == INPUT_KEYBOARD && ev.input.ki.wVk == VK_CONTROL) {
+                    CHECK(!lmbDown);
+                    ctrlDown = (ev.input.ki.dwFlags & KEYEVENTF_KEYUP) == 0;
+                }
+                if (ev.input.type != INPUT_MOUSE) continue;
+                const DWORD flags = ev.input.mi.dwFlags;
+                if (flags & MOUSEEVENTF_MOVE) lastMoveMs = ev.timestampMs;
+                if (flags & MOUSEEVENTF_LEFTDOWN) {
+                    CHECK(ctrlDown && !lmbDown);
+                    CHECK(lastMoveMs >= 0.0 && ev.timestampMs - lastMoveMs == (lastReleaseMs < 0.0 ? 67.0 : 37.0));
+                    if (lastReleaseMs >= 0.0) CHECK(lastMoveMs - lastReleaseMs == 48.0);
+                    lmbDown = true;
+                }
+                if ((flags & MOUSEEVENTF_LEFTUP) && lmbDown) {
+                    CHECK(ctrlDown);
+                    lmbDown = false;
+                    lastReleaseMs = ev.timestampMs;
+                }
+            }
+            CHECK(!ctrlDown && !lmbDown);
+            for (auto& trace : phraseTraces) {
+                traces[pi].push_back(trace);
+                phraseTracesByProfile[pi][corpusIndex].push_back(std::move(trace));
+            }
+
+            const auto mNom = evaluateFullStreamTransitionRobustness(plan, profiles[pi], synNominal);
+            const auto mDel = evaluateFullStreamTransitionRobustness(plan, profiles[pi], synDelayedState);
+            const auto mPol = evaluateFullStreamTransitionRobustness(plan, profiles[pi], synPolledAsync);
+            nominal[pi].unintendedConnectorCount += mNom.unintendedConnectorCount;
+            nominal[pi].unintendedConnectorLengthPx += mNom.unintendedConnectorLengthPx;
+            nominal[pi].maxOffPathPx = std::max(nominal[pi].maxOffPathPx, mNom.maxOffPathPx);
+            nominal[pi].missingStarts += mNom.missingStarts;
+            nominal[pi].missingEndpoints += mNom.missingEndpoints;
+            delayed[pi].unintendedConnectorCount += mDel.unintendedConnectorCount;
+            delayed[pi].unintendedConnectorLengthPx += mDel.unintendedConnectorLengthPx;
+            delayed[pi].maxOffPathPx = std::max(delayed[pi].maxOffPathPx, mDel.maxOffPathPx);
+            delayed[pi].missingStarts += mDel.missingStarts;
+            delayed[pi].missingEndpoints += mDel.missingEndpoints;
+            polled[pi].unintendedConnectorCount += mPol.unintendedConnectorCount;
+            polled[pi].unintendedConnectorLengthPx += mPol.unintendedConnectorLengthPx;
+            polled[pi].maxOffPathPx = std::max(polled[pi].maxOffPathPx, mPol.maxOffPathPx);
+            polled[pi].missingStarts += mPol.missingStarts;
+            polled[pi].missingEndpoints += mPol.missingEndpoints;
+        }
+
+        std::printf("%-18ls | %6.3fs | %6.3fs | %8.3fs | %9.3fs | %5zu / %3zu\n",
+                    phrase, durations[0] / 1000.0, durations[1] / 1000.0,
+                    durations[2] / 1000.0, durations[3] / 1000.0,
+                    eventCount, plan.strokes.size());
+    }
+    for (size_t pi = 0; pi < 4; ++pi) {
+        CHECK(nominal[pi].unintendedConnectorCount == 0);
+        CHECK(nominal[pi].missingStarts == 0 && nominal[pi].missingEndpoints == 0);
+        CHECK(delayed[pi].unintendedConnectorCount == 0);
+        CHECK(delayed[pi].maxOffPathPx <= 1.5);
+        CHECK(delayed[pi].missingStarts == 0 && delayed[pi].missingEndpoints == 0);
+        CHECK(polled[pi].unintendedConnectorCount == 0);
+        CHECK(polled[pi].missingStarts == 0 && polled[pi].missingEndpoints == 0);
+    }
+    std::printf("--- Full-stream synthetic connector audit (nominal / delayed / polled): profile | conn, maxDev, missing start/end ---\n");
+    for (size_t pi = 0; pi < 4; ++pi) {
+        std::printf("%-12s | %zu/%zu/%zu connectors, delay max %.2fpx, missing %zu/%zu\n",
+                    profileNames[pi], nominal[pi].unintendedConnectorCount,
+                    delayed[pi].unintendedConnectorCount, polled[pi].unintendedConnectorCount,
+                    delayed[pi].maxOffPathPx, delayed[pi].missingStarts, delayed[pi].missingEndpoints);
+    }
+
+    std::printf("--- Vertex/endpoint residence and global 38 ms proxies (minimum ms; vertex coverage/worst px) ---\n");
+    for (size_t corpusIndex = 0; corpusIndex < sizeof(corpus) / sizeof(corpus[0]); ++corpusIndex) {
+        std::printf("%-18ls", corpus[corpusIndex]);
+        for (size_t pi = 0; pi < 4; ++pi) {
+            double cExact = 0, cNear = 0, eExact = 0, eNear = 0;
+            double worst38 = 0, hit38 = 0, worst45 = 0;
+            measureExactAndWorstGlyphMetrics(phraseTracesByProfile[pi][corpusIndex],
+                                             cExact, cNear, eExact, eNear, worst38, hit38, worst45);
+            std::printf(" | %s C %.0f/%.0f E %.0f/%.0f G38 %.1f%%/%.1f G45 %.1f",
+                        profileNames[pi], cExact, cNear, eExact, eNear, hit38, worst38, worst45);
+        }
+        std::printf("\n");
+    }
+
+    const TestHypothesis hypotheses[] = {
+        TestHypothesis::Elapsed46, TestHypothesis::Coalesce50,
+        TestHypothesis::Global33, TestHypothesis::Global38, TestHypothesis::Global40,
+        TestHypothesis::Stroke495, TestHypothesis::Displacement3
+    };
+    const char* hypothesisNames[] = {"Elapsed46", "Coalesce50", "Periodic33", "Periodic38", "Periodic40", "Stroke49.5", "Displace3px"};
+    std::printf("--- Sampling hypotheses: model | profile start/corner/end %%, RMSE, worst tip/path px, segment midpoint misses, closures ---\n");
+    for (size_t hi = 0; hi < sizeof(hypotheses) / sizeof(hypotheses[0]); ++hi) {
+        std::printf("%-11s", hypothesisNames[hi]);
+        for (size_t pi = 0; pi < 4; ++pi) {
+            const auto m = evaluateHypothesis(traces[pi], hypotheses[hi], false, true);
+            std::printf(" | %s %.1f/%.1f/%.1f RMSE %.2f worst %.1f/%.1f miss %zu close %zu/%zu",
+                        profileNames[pi], m.start25Pct, m.corner25Pct, m.end25Pct,
+                        m.rmsePx, m.worstTipPx, m.worstPathPx, m.segmentMisses, m.closureHits, m.closureTrials);
+        }
+        std::printf("\n");
+    }
+    std::printf("--- Per-input movement-triggered proxies: corner/end %%, worst path px, midpoint misses, closures, repeat RMSE spread px ---\n");
+    for (size_t hi : {0U, 1U}) {
+        std::printf("%s\n", hypothesisNames[hi]);
+        for (size_t ci = 0; ci < sizeof(corpus) / sizeof(corpus[0]); ++ci) {
+            std::printf("%-18ls", corpus[ci]);
+            for (size_t pi = 0; pi < 4; ++pi) {
+                const auto& phraseTraces = phraseTracesByProfile[pi][ci];
+                const bool repeatedGlyph = corpus[ci][0] == corpus[ci][1] && phraseTraces.size() % 4 == 0;
+                const auto m = evaluateHypothesis(phraseTraces, hypotheses[hi], false, true,
+                                                  repeatedGlyph ? phraseTraces.size() / 4 : 0);
+                std::printf(" | %s %.0f/%.0f w %.1f m %zu c %zu/%zu r %.2f", profileNames[pi],
+                            m.corner25Pct, m.end25Pct, m.worstPathPx, m.segmentMisses,
+                            m.closureHits, m.closureTrials, m.worstStrokeSpreadPx);
+            }
+            std::printf("\n");
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -2897,6 +3212,7 @@ int main() {
     testFullStreamTransitionAndAbComparison1024();
     testBalancedPromotionAndFast1800_2000_1025();
     testGeometryAwareEngine1026();
+    testSamplingPrecisionExperiments1027();
 
     Gdiplus::GdiplusShutdown(token);
 

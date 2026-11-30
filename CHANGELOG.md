@@ -2,7 +2,36 @@
 
 All notable releases and engineering iterations for **MapDrawer** use semantic versioning (`1.0.x`).
 
+## 1.0.27 — Isolated Mode 10 Precision Experiments
+- **Unchanged Balanced Baseline**: `SamplingFast1800` remains the default and retains its exact Mode 10 timing parameters; the new experiments are separate profile identifiers and do not alter its behavior.
+- **Movement Precision** (`SamplingMovementPrecision`): Preserves the 3.8 px / 8 ms short approach and 2.1 px / 8 ms corner steps. Protects bends with turn cosine below 0.48, or bevels below 0.90 with either leg at most 18 px or both at most 24 px. Extends the interior entry shoulder up to 4 px and the exit core/shoulder up to 3.8/5.5 px. Shifts up to 8 ms from exact-corner dwell to the first departure movement. Terminal landing and retrace rules stay unchanged.
+- **Endpoint & Closure Precision** (`SamplingEndpointClosurePrecision`): Changes only terminal protection. Targets loop closures, exposed final legs up to 18 px, axial tips up to 26 px, and standalone axial strokes. The selected landing shoulder/core extend up to 7.5/3.2 px. Retrace goes back up to 3.2 px (no more than 35% of the final segment) and returns to the endpoint on the same line. Leaves redundant interior seam overruns compact.
+- Both experiments inherit Balanced Mode 10 and its validated `52/22/15/24/12/36/14 ms` transition timings with `HoldCtrlThroughout=false`.
+- **Primary Tray Menu**: Balanced and High Quality remain primary, alongside **Experimental 1.0.27: Movement Precision** and **Experimental 1.0.27: Endpoint & Closure Precision**. Geometry-Aware Mode 11 is retained under Advanced / Diagnostics and labeled as a known live fidelity regression; no automatic promotion.
+- **Offline Verification**: The 17 Balanced MOVE/CTRL/LMB stream fingerprints match the `ea55643` release. Both experiments preserve 48 ms release-to-move and 37 ms subsequent move-to-press isolation (67 ms on the first stroke). Full-stream nominal, delayed, and polled simulations report zero unintended connectors and 0.68 px maximum delayed deviation.
+
+Scheduled duration at 217×218 px (seconds):
+
+| Input | Balanced | Fast 2000 | Movement | Endpoint |
+|---|---:|---:|---:|---:|
+| `STOP FEEDING MID` | 6.227 | 6.167 | 6.329 | 6.346 |
+| `I HAVE A BIG DICK` | 5.811 | 5.747 | 5.932 | 5.819 |
+| `UNDERSTAND` | 4.925 | 4.869 | 5.018 | 4.976 |
+| `BUY BKB` | 3.803 | 3.782 | 3.919 | 3.802 |
+
+| Sampling model | Balanced | Movement | Endpoint |
+|---|---|---|---|
+| Elapsed 46 ms | 72.1% / 100.0% / 14 of 24 / 2.5 px | 66.0% / 100.0% / 22 of 24 / 5.1 px | 72.1% / 89.9% / 24 of 24 / 3.7 px |
+| Coalescing 50 ms | 89.9% / 100.0% / 15 of 24 / 6.6 px | 92.3% / 100.0% / 16 of 24 / 6.6 px | 89.9% / 85.6% / 22 of 24 / 6.6 px |
+| Stroke-relative 49.5 ms | 87.9% / 100.0% / 16 of 24 / 2.4 px | 89.6% / 100.0% / 23 of 24 / 2.6 px | 87.9% / 97.1% / 22 of 24 / 3.2 px |
+| 3 px displacement filter | 97.6% / 99.3% / 24 of 24 / 3.0 px | 97.6% / 99.3% / 24 of 24 / 3.0 px | 97.6% / 99.3% / 24 of 24 / 3.0 px |
+
+Cells show corner retention / endpoint retention (within 2.5 px), closure hits / trials, and worst sampled path deviation. Under Elapsed 46, Movement improved `SSSS` corner retention (88% → 100%) but reduced `EEEE` (100% → 50%) and `GGGG` (94% → 88%); `SSSS` repeat RMSE spread narrowed from 0.21 to 0.08 px. Under Coalescing 50, Movement improved `BBBB` corners (82% → 100%), but four `DDDD` midpoint misses persisted. Endpoint registered all four `P` and `R` closures under both models (0/4 apiece for Balanced); `O` and `D` already closed under both models. Endpoint lost some exposed tips, including `I` and `T` under Coalescing 50. Full results for the 17-input corpus are emitted by `mapdrawer_tests.exe`. These are model-specific tradeoffs, not evidence of a live improvement. Keep Balanced as the default pending private-lobby A/B.
+
 ## 1.0.26 — Geometry-Aware Drawing Engine (`Fast 1800` Promoted to `Balanced` + `Mode 11`)
+
+Subsequent live testing showed Mode 11's offline fidelity gains did not carry over to `STOP FEEDING MID`; several glyphs lost geometry. The original 1.0.26 results below are historical, not a live recommendation.
+
 - **Live Dota 2 `1.0.25` Acceptance — `Fast 1800` Promoted to `Balanced` + Clean Tray Menu**:
   - Live Dota 2 testing confirmed `Balanced` (`1,583 px/s`), `Fast 1800`, and `Fast 2000` all avoided the `1.0.23` diagonal connector regression, and **`Fast 1800` (`SamplingFast1800`)** met user speed and quality expectations to become the new **`Balanced`** default (`timingVersion == 0` fresh installs and `Version=26` `Profile=Balanced`).
   - Simplified the primary Tray **Timing Profile** menu cleanly to **`Balanced (1.0.26: Fast 1800 + Robust Transitions)`**, **`High Quality (Safe 1.0.14 Reference, 300 px/s)`**, **`Experimental 1.0.26: Geometry-Aware`**, and **`Advanced / Diagnostics`** (preserving legacy `1.0.25 Balanced` [`SamplingFastSafeTrans`], `Fast 2000`, `1.0.20 Balanced`, `1.0.24` A/B controls, `1.0.23 Control`, and `1.0.9–1.0.22` profiles unchanged).
