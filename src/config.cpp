@@ -59,68 +59,10 @@ bool equalsInsensitive(const std::wstring& a, const wchar_t* b) {
     return _wcsicmp(a.c_str(), b) == 0;
 }
 
-TimingConfig readNumericTimingFields(const std::wstring& path, TimingConfig base) {
-    base.executionMode = (std::clamp(getIniInt(L"Timing", L"ExecutionMode",
-                                               static_cast<int>(base.executionMode), path), 0, 1) == 1)
-                             ? ExecutionMode::Legacy109Gtc
-                             : ExecutionMode::ScheduleQpc;
-    base.interpolationMode = std::clamp(getIniInt(L"Timing", L"InterpolationMode", base.interpolationMode, path), 0, 11);
-    base.glyphSet = (std::clamp(getIniInt(L"Timing", L"GlyphSet", static_cast<int>(base.glyphSet), path), 0, 1) == 1)
-                        ? GlyphSet::Targeted1019
-                        : GlyphSet::Reference1014;
-    base.holdCtrlThroughout = (getIniInt(L"Timing", L"HoldCtrlThroughout", base.holdCtrlThroughout ? 1 : 0, path) != 0);
-    base.initialSettleMs = std::clamp(getIniInt(L"Timing", L"InitialSettleMs", base.initialSettleMs, path), 5, 300);
-    base.ctrlSettleMs = std::clamp(getIniInt(L"Timing", L"CtrlSettleMs", base.ctrlSettleMs, path), 1, 150);
-    base.prePressSettleMs = std::clamp(getIniInt(L"Timing", L"PrePressSettleMs", base.prePressSettleMs, path), 1, 150);
-    base.postPressSettleMs = std::clamp(getIniInt(L"Timing", L"PostPressSettleMs", base.postPressSettleMs, path), 1, 150);
-    base.moveStepMs = std::clamp(getIniInt(L"Timing", L"MoveStepMs", base.moveStepMs, path), 0, 50);
-    base.moveStepPx = std::clamp(getIniDouble(L"Timing", L"MoveStepPx", base.moveStepPx, path), 1.0, 100.0);
-    base.cruiseStepPx = std::clamp(getIniDouble(L"Timing", L"CruiseStepPx", base.cruiseStepPx, path), 1.5, 40.0);
-    base.approachStepPx = std::clamp(getIniDouble(L"Timing", L"ApproachStepPx", base.approachStepPx, path), 1.0, 20.0);
-    base.approachStepMs = std::clamp(getIniInt(L"Timing", L"ApproachStepMs", base.approachStepMs, path), 1, 50);
-    base.nearCornerStepPx = std::clamp(getIniDouble(L"Timing", L"NearCornerStepPx", base.nearCornerStepPx, path), 1.0, 20.0);
-    base.bevelStepMs = std::clamp(getIniInt(L"Timing", L"BevelStepMs", base.bevelStepMs, path), 1, 50);
-    base.cornerStepPx = std::clamp(getIniDouble(L"Timing", L"CornerStepPx", base.cornerStepPx, path), 1.0, 20.0);
-    base.cornerStepMs = std::clamp(getIniInt(L"Timing", L"CornerStepMs", base.cornerStepMs, path), 1, 50);
-    base.reversalStepPx = std::clamp(getIniDouble(L"Timing", L"ReversalStepPx", base.reversalStepPx, path), 1.0, 20.0);
-    base.reversalStepMs = std::clamp(getIniInt(L"Timing", L"ReversalStepMs", base.reversalStepMs, path), 1, 50);
-    base.endpointStepPx = std::clamp(getIniDouble(L"Timing", L"EndpointStepPx", base.endpointStepPx, path), 1.0, 20.0);
-    base.endpointStepMs = std::clamp(getIniInt(L"Timing", L"EndpointStepMs", base.endpointStepMs, path), 1, 50);
-    base.precisionZonePx = std::clamp(getIniDouble(L"Timing", L"PrecisionZonePx", base.precisionZonePx, path), 2.0, 30.0);
-    base.cornerCosThreshold = std::clamp(getIniDouble(L"Timing", L"CornerCosThreshold", base.cornerCosThreshold, path), -0.5, 0.7);
-    base.minPrecisionSegPx = std::clamp(getIniDouble(L"Timing", L"MinPrecisionSegPx", base.minPrecisionSegPx, path), 0.0, 40.0);
-    base.shortApproachStepPx = std::clamp(getIniDouble(L"Timing", L"ShortApproachStepPx", base.shortApproachStepPx, path), 1.0, 20.0);
-    base.shortApproachStepMs = std::clamp(getIniInt(L"Timing", L"ShortApproachStepMs", base.shortApproachStepMs, path), 1, 50);
-    base.bevelPauseMs = std::clamp(getIniInt(L"Timing", L"BevelPauseMs", base.bevelPauseMs, path), 0, 100);
-    base.cornerPauseMs = std::clamp(getIniInt(L"Timing", L"CornerPauseMs", base.cornerPauseMs, path), 0, 100);
-    base.reversalPauseMs = std::clamp(getIniInt(L"Timing", L"ReversalPauseMs", base.reversalPauseMs, path), 0, 100);
-    base.endDwellMs = std::clamp(getIniInt(L"Timing", L"EndDwellMs", base.endDwellMs, path), 0, 100);
-    base.endLandingZonePx = std::clamp(getIniDouble(L"Timing", L"EndLandingZonePx", base.endLandingZonePx, path), 2.0, 30.0);
-    base.endCoreZonePx = std::clamp(getIniDouble(L"Timing", L"EndCoreZonePx", base.endCoreZonePx, path), 2.0, 20.0);
-    base.endApproachStepPx = std::clamp(getIniDouble(L"Timing", L"EndApproachStepPx", base.endApproachStepPx, path), 1.0, 20.0);
-    base.endApproachStepMs = std::clamp(getIniInt(L"Timing", L"EndApproachStepMs", base.endApproachStepMs, path), 1, 50);
-    base.endRetracePx = std::clamp(getIniDouble(L"Timing", L"EndRetracePx", base.endRetracePx, path), 0.0, 15.0);
-    base.endRetraceStepPx = std::clamp(getIniDouble(L"Timing", L"EndRetraceStepPx", base.endRetraceStepPx, path), 1.0, 10.0);
-    base.endRetraceStepMs = std::clamp(getIniInt(L"Timing", L"EndRetraceStepMs", base.endRetraceStepMs, path), 1, 50);
-    base.endRetracePreDwellMs = std::clamp(getIniInt(L"Timing", L"EndRetracePreDwellMs", base.endRetracePreDwellMs, path), 0, 100);
-    base.endRetracePostDwellMs = std::clamp(getIniInt(L"Timing", L"EndRetracePostDwellMs", base.endRetracePostDwellMs, path), 0, 100);
-    base.endRetraceMinSegPx = std::clamp(getIniDouble(L"Timing", L"EndRetraceMinSegPx", base.endRetraceMinSegPx, path), 4.0, 60.0);
-    base.endRetraceIndependentOnly = (getIniInt(L"Timing", L"EndRetraceIndependentOnly", base.endRetraceIndependentOnly ? 1 : 0, path) != 0);
-    base.selectiveSeamRetrace = (getIniInt(L"Timing", L"SelectiveSeamRetrace", base.selectiveSeamRetrace ? 1 : 0, path) != 0);
-    base.seamEndDwellMs = std::clamp(getIniInt(L"Timing", L"SeamEndDwellMs", base.seamEndDwellMs, path), 5, 60);
-    base.startTakeoffStepPx = std::clamp(getIniDouble(L"Timing", L"StartTakeoffStepPx", base.startTakeoffStepPx, path), 0.0, 20.0);
-    base.startTakeoffStepMs = std::clamp(getIniInt(L"Timing", L"StartTakeoffStepMs", base.startTakeoffStepMs, path), 0, 50);
-    base.vertexPreSplitMs = std::clamp(getIniInt(L"Timing", L"VertexPreSplitMs", base.vertexPreSplitMs, path), 0, 40);
-    base.cornerBudgetMs = std::clamp(getIniInt(L"Timing", L"CornerBudgetMs", base.cornerBudgetMs, path), 10, 90);
-    base.bevelBudgetMs = std::clamp(getIniInt(L"Timing", L"BevelBudgetMs", base.bevelBudgetMs, path), 5, 80);
-    base.endBudgetMs = std::clamp(getIniInt(L"Timing", L"EndBudgetMs", base.endBudgetMs, path), 15, 100);
-    base.strokePeriodMs = std::clamp(getIniDouble(L"Timing", L"StrokePeriodMs", base.strokePeriodMs, path), 20.0, 120.0);
-    base.strokePhaseMarginMs = std::clamp(getIniDouble(L"Timing", L"StrokePhaseMarginMs", base.strokePhaseMarginMs, path), 0.0, 25.0);
-    base.releaseGapMs = std::clamp(getIniInt(L"Timing", L"ReleaseGapMs", base.releaseGapMs, path), 0, 50);
-    base.postReleaseSettleMs = std::clamp(getIniInt(L"Timing", L"PostReleaseSettleMs", base.postReleaseSettleMs, path), 2, 150);
-    base.finalSettleMs = std::clamp(getIniInt(L"Timing", L"FinalSettleMs", base.finalSettleMs, path), 1, 150);
-    base.waitModifiersMs = std::clamp(getIniInt(L"Timing", L"WaitModifiersMs", base.waitModifiersMs, path), 0, 500);
-    return base;
+void persistTimingSelection(const TimingConfig& timing, const std::wstring& path) {
+    writeIniInt(L"Timing", L"Version", timing.version, path);
+    WritePrivateProfileStringW(L"Timing", L"Profile", timingProfileKeyName(timing.profile), path.c_str());
+    WritePrivateProfileStringW(L"Timing", L"AppliedProfile", timingProfileKeyName(timing.appliedProfile), path.c_str());
 }
 
 } // namespace
@@ -154,6 +96,7 @@ const wchar_t* timingProfileKeyName(TimingProfile profile) {
     case TimingProfile::SamplingEndpointClosurePrecision: return L"SamplingEndpointClosurePrecision";
     case TimingProfile::SamplingMovementFast: return L"SamplingMovementFast";
     case TimingProfile::SamplingMovementOptimized: return L"SamplingMovementOptimized";
+    case TimingProfile::SamplingSpeedOptimized: return L"SamplingSpeedOptimized";
     case TimingProfile::Custom:               return L"Custom";
     }
     return L"Reference1014";
@@ -254,14 +197,17 @@ TimingProfile parseTimingProfileName(const std::wstring& name) {
         equalsInsensitive(name, L"SamplingAwareGeometry")) {
         return TimingProfile::SamplingGeometry;
     }
-    if (equalsInsensitive(name, L"SamplingMovementPrecision") || equalsInsensitive(name, L"Balanced")) {
+    if (equalsInsensitive(name, L"SamplingMovementPrecision")) {
         return TimingProfile::SamplingMovementPrecision;
     }
-    if (equalsInsensitive(name, L"SamplingMovementFast")) {
+    if (equalsInsensitive(name, L"Balanced") || equalsInsensitive(name, L"SamplingMovementFast")) {
         return TimingProfile::SamplingMovementFast;
     }
     if (equalsInsensitive(name, L"SamplingMovementOptimized")) {
         return TimingProfile::SamplingMovementOptimized;
+    }
+    if (equalsInsensitive(name, L"SamplingSpeedOptimized") || equalsInsensitive(name, L"SpeedOptimized")) {
+        return TimingProfile::SamplingSpeedOptimized;
     }
     if (equalsInsensitive(name, L"SamplingEndpointClosurePrecision")) {
         return TimingProfile::SamplingEndpointClosurePrecision;
@@ -343,6 +289,13 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
         cfg.precisionExperiment = profile == TimingProfile::SamplingMovementPrecision
                                       ? PrecisionExperiment::Movement
                                       : PrecisionExperiment::EndpointClosure;
+        return cfg;
+    }
+
+    if (profile == TimingProfile::SamplingSpeedOptimized) {
+        cfg = makeTimingPreset(TimingProfile::SamplingMovementFast);
+        cfg.profile = cfg.appliedProfile = profile;
+        cfg.glyphSet = GlyphSet::SpeedOptimized;
         return cfg;
     }
 
@@ -726,83 +679,18 @@ AppConfig loadConfig() {
     }
 
     const int timingVersion = getIniInt(L"Timing", L"Version", 0, path);
-    if (timingVersion == 0) {
-        applyTimingPreset(cfg.timing, TimingProfile::SamplingMovementPrecision);
-        if (cfg.calib.valid) {
-            saveConfig(cfg);
-        }
-        return cfg;
+    const std::wstring profileName = getIniString(L"Timing", L"Profile", L"Balanced", path);
+    const TimingProfile storedProfile = parseTimingProfileName(profileName);
+    const TimingProfile profile = timingVersion >= 29 && storedProfile == TimingProfile::SamplingSpeedOptimized
+                                      ? TimingProfile::SamplingSpeedOptimized
+                                      : TimingProfile::SamplingMovementFast;
+    applyTimingPreset(cfg.timing, profile);
+    if (timingVersion != 29 || storedProfile != profile ||
+        !equalsInsensitive(profileName, timingProfileKeyName(profile)) ||
+        !equalsInsensitive(getIniString(L"Timing", L"AppliedProfile", L"", path), timingProfileKeyName(profile))) {
+        ensureParentDir(path);
+        persistTimingSelection(cfg.timing, path);
     }
-    if (timingVersion >= 18) {
-        const wchar_t* defaultName = timingVersion >= 28 ? L"SamplingMovementPrecision" :
-                                     timingVersion >= 26 ? L"SamplingFast1800" :
-                                     timingVersion == 25 ? L"SamplingFastSafeTrans" :
-                                     timingVersion >= 21 ? L"Fidelity1020" : L"Reference1014";
-        const std::wstring profStr = getIniString(L"Timing", L"Profile", defaultName, path);
-        const std::wstring appliedStr = getIniString(L"Timing", L"AppliedProfile", L"", path);
-
-        auto resolveForVersion = [&](const std::wstring& s) {
-            if (timingVersion <= 24 && equalsInsensitive(s, L"Balanced")) {
-                return TimingProfile::Fidelity1020;
-            }
-            if (timingVersion == 25 && equalsInsensitive(s, L"Balanced")) {
-                return TimingProfile::SamplingFastSafeTrans;
-            }
-            if (timingVersion <= 27 && equalsInsensitive(s, L"Balanced")) {
-                return TimingProfile::SamplingFast1800;
-            }
-            return parseTimingProfileName(s);
-        };
-        const TimingProfile requested = resolveForVersion(profStr);
-        const TimingProfile applied = appliedStr.empty() ? requested : resolveForVersion(appliedStr);
-        if (!appliedStr.empty() && requested != TimingProfile::Custom && requested != applied) {
-            applyTimingPreset(cfg.timing, requested);
-            cfg.timing.version = std::max(cfg.timing.version, timingVersion);
-            if (cfg.calib.valid) {
-                saveConfig(cfg);
-            }
-            return cfg;
-        }
-        cfg.timing = readNumericTimingFields(path, makeTimingPreset(requested));
-        cfg.timing.version = timingVersion;
-        cfg.timing.profile = requested;
-        cfg.timing.appliedProfile = applied;
-    } else if (timingVersion >= 13) {
-        const std::wstring profStr = getIniString(L"Timing", L"Profile", L"", path);
-        const bool wasBrokenExperimentalDefault =
-            (timingVersion == 16) &&
-            (profStr.empty() ||
-             equalsInsensitive(profStr, L"Balanced1016") ||
-             equalsInsensitive(profStr, L"HoldCtrl1016") ||
-             equalsInsensitive(profStr, L"Speed") ||
-             equalsInsensitive(profStr, L"AdaptiveHoldCtrl"));
-        if (wasBrokenExperimentalDefault) {
-            applyTimingPreset(cfg.timing, TimingProfile::Reference1014);
-            if (cfg.calib.valid) {
-                saveConfig(cfg);
-            }
-            return cfg;
-        }
-
-        // Keep Reference1014 as safe default and preserve explicit user presets/custom numbers without silent promotion.
-        const TimingProfile requested = equalsInsensitive(profStr, L"Balanced") ? TimingProfile::SamplingFast1800 :
-                                        parseTimingProfileName(profStr);
-        if (requested == TimingProfile::Reference1014 && !profStr.empty() &&
-            (equalsInsensitive(profStr, L"ExpLean300") || equalsInsensitive(profStr, L"ExpStep333"))) {
-            applyTimingPreset(cfg.timing, TimingProfile::Reference1014);
-            if (cfg.calib.valid) {
-                saveConfig(cfg);
-            }
-            return cfg;
-        }
-        cfg.timing = readNumericTimingFields(path, makeTimingPreset(requested));
-        cfg.timing.version = timingVersion;
-        cfg.timing.profile = requested;
-        cfg.timing.appliedProfile = requested;
-    } else if (cfg.calib.valid) {
-        saveConfig(cfg);
-    }
-
     return cfg;
 }
 

@@ -22,6 +22,7 @@
 #include <cstring>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -413,8 +414,10 @@ void testConfigPersistenceAndOverlays() {
     CHECK(md::saveConfig(cfg));
 
     md::AppConfig reloaded = md::loadConfig();
-    CHECK(reloaded.calib.valid);
-    CHECK(reloaded.calib.side == md::MinimapSide::Right);
+        CHECK(reloaded.calib.valid);
+        CHECK(reloaded.calib.side == md::MinimapSide::Right);
+        CHECK(reloaded.timing.profile == md::TimingProfile::SamplingMovementFast);
+        CHECK(reloaded.timing.version == 29);
     CHECK(std::abs(reloaded.calib.widthRatio - cfg.calib.widthRatio) < 1e-4);
     CHECK(std::abs(reloaded.calib.marginHorizRatio - cfg.calib.marginHorizRatio) < 1e-4);
 
@@ -792,7 +795,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
     // 1. Verify safe 1.0.14 Reference default, historical controls (1.0.9, 1.0.14, 1.0.18),
     // and 1.0.19 High-Speed Fidelity profiles.
     const md::TimingConfig defCfg;
-    CHECK(defCfg.version == 28);
+    CHECK(defCfg.version == 29);
     CHECK(defCfg.profile == md::TimingProfile::Reference1014);
     CHECK(defCfg.executionMode == md::ExecutionMode::ScheduleQpc);
     CHECK(defCfg.glyphSet == md::GlyphSet::Reference1014);
@@ -1016,7 +1019,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
 
     // 1.0.26 Experimental Geometry-Aware preset (Mode 11 + validated 1.0.22 Robust transitions):
     const md::TimingConfig sampGeoProf = md::makeTimingPreset(md::TimingProfile::SamplingGeometry);
-    CHECK(sampGeoProf.version == 28);
+    CHECK(sampGeoProf.version == 29);
     CHECK(sampGeoProf.interpolationMode == 11);
     CHECK(!sampGeoProf.holdCtrlThroughout);
     CHECK(std::abs(sampGeoProf.cruiseStepPx - 12.0) < 1e-6);
@@ -1163,257 +1166,53 @@ void testAdaptiveVelocityAndTimingProfiles() {
         WritePrivateProfileStringW(L"Calibration", L"WidthRatio", L"0.200926", cfgPath.c_str());
         WritePrivateProfileStringW(L"Calibration", L"HeightRatio", L"0.201852", cfgPath.c_str());
 
-        // Broken 1.0.16 config -> rescued to Reference1014.
-        WritePrivateProfileStringW(L"Timing", L"Version", L"16", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"Profile", L"Balanced1016", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"Balanced1016", cfgPath.c_str());
-        md::AppConfig recovered = md::loadConfig();
-        CHECK(recovered.calib.valid);
-        CHECK(recovered.timing.version == 28);
-        CHECK(recovered.timing.profile == md::TimingProfile::Reference1014);
-        CHECK(recovered.timing.interpolationMode == 2);
-
-        // Existing 1.0.18 Reference1014 config -> remains Reference1014 without silent promotion.
-        WritePrivateProfileStringW(L"Timing", L"Version", L"18", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"Profile", L"Reference1014", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"Reference1014", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"InterpolationMode", L"2", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"MoveStepMs", L"10", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"MoveStepPx", L"3.0", cfgPath.c_str());
-        DeleteFileW(cfgPath.c_str());
+        WritePrivateProfileStringW(L"Other", L"Keep", L"untouched", cfgPath.c_str());
         WritePrivateProfileStringW(L"Calibration", L"Valid", L"1", cfgPath.c_str());
         WritePrivateProfileStringW(L"Calibration", L"Side", L"0", cfgPath.c_str());
         WritePrivateProfileStringW(L"Calibration", L"MarginHorizRatio", L"0.013889", cfgPath.c_str());
         WritePrivateProfileStringW(L"Calibration", L"MarginBottomRatio", L"0.013889", cfgPath.c_str());
         WritePrivateProfileStringW(L"Calibration", L"WidthRatio", L"0.200926", cfgPath.c_str());
         WritePrivateProfileStringW(L"Calibration", L"HeightRatio", L"0.201852", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"Version", L"18", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"Profile", L"Reference1014", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"Reference1014", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"InterpolationMode", L"2", cfgPath.c_str());
-        md::AppConfig stayRef = md::loadConfig();
-        CHECK(stayRef.timing.profile == md::TimingProfile::Reference1014);
-        CHECK(stayRef.timing.glyphSet == md::GlyphSet::Reference1014);
-        CHECK(stayRef.timing.interpolationMode == 2);
-
-        // Explicit switch to ExpVel830 via Profile= in INI.
-        WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"Reference1014", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"Profile", L"ExpVel830", cfgPath.c_str());
-        md::AppConfig exp830 = md::loadConfig();
-        CHECK(exp830.timing.profile == md::TimingProfile::ExpVel830);
-        CHECK(exp830.timing.interpolationMode == 4);
-        CHECK(exp830.timing.glyphSet == md::GlyphSet::Reference1014);
-        CHECK(exp830.timing.moveStepMs == 6);
-        CHECK(std::abs(exp830.timing.cruiseStepPx - 5.1) < 1e-6);
-
-        // Explicit switch to Fidelity1019 & Fidelity1019Env via Profile= in INI.
-        WritePrivateProfileStringW(L"Timing", L"Profile", L"Fidelity1019", cfgPath.c_str());
-        md::AppConfig fid19Ini = md::loadConfig();
-        CHECK(fid19Ini.timing.profile == md::TimingProfile::Fidelity1019);
-        CHECK(fid19Ini.timing.interpolationMode == 5);
-        CHECK(fid19Ini.timing.glyphSet == md::GlyphSet::Targeted1019);
-
-        WritePrivateProfileStringW(L"Timing", L"Profile", L"Fidelity1019Env", cfgPath.c_str());
-        md::AppConfig fid19EnvIni = md::loadConfig();
-        CHECK(fid19EnvIni.timing.profile == md::TimingProfile::Fidelity1019Env);
-        CHECK(fid19EnvIni.timing.interpolationMode == 5);
-        CHECK(fid19EnvIni.timing.glyphSet == md::GlyphSet::Reference1014);
-
-        // Preserve existing Version=19 user Fidelity1019 selection without overwriting.
-        WritePrivateProfileStringW(L"Timing", L"Version", L"19", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"Profile", L"Fidelity1019", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"Fidelity1019", cfgPath.c_str());
-        md::AppConfig stay19 = md::loadConfig();
-        CHECK(stay19.timing.profile == md::TimingProfile::Fidelity1019);
-        CHECK(stay19.timing.interpolationMode == 5);
-
-        // Legacy Version=24 INI aliases & explicit Balanced -> Fidelity1020 preservation.
-        for (auto pair : {std::pair<const wchar_t*, md::TimingProfile>{L"Fidelity1020", md::TimingProfile::Fidelity1020},
-                          {L"Balanced", md::TimingProfile::Fidelity1020},
-                          {L"Balanced1020", md::TimingProfile::Fidelity1020},
-                          {L"LegacyBalanced", md::TimingProfile::Fidelity1020},
-                          {L"Fidelity1020Land", md::TimingProfile::Fidelity1020Land},
-                          {L"Fidelity1020Dwell", md::TimingProfile::Fidelity1020Dwell},
-                          {L"Fidelity1020Retrace", md::TimingProfile::Fidelity1020Retrace},
-                          {L"Fast", md::TimingProfile::Fidelity1020Retrace},
-                          {L"HighQuality", md::TimingProfile::Reference1014},
-                          {L"Fidelity1021", md::TimingProfile::Fidelity1021},
-                          {L"SamplingRobust", md::TimingProfile::SamplingRobust},
-                          {L"SamplingAwareRobust", md::TimingProfile::SamplingRobust},
-                          {L"SamplingStrokeRel", md::TimingProfile::SamplingStrokeRel},
-                          {L"SamplingAwareStrokeRel", md::TimingProfile::SamplingStrokeRel},
-                          {L"SamplingFast", md::TimingProfile::SamplingFast},
-                          {L"SamplingAwareFast", md::TimingProfile::SamplingFast},
-                          {L"Fast1023", md::TimingProfile::SamplingFast},
-                          {L"SamplingRobust1100", md::TimingProfile::SamplingRobust1100},
-                          {L"Robust1100", md::TimingProfile::SamplingRobust1100},
-                          {L"SamplingRobust1300", md::TimingProfile::SamplingRobust1300},
-                          {L"Robust1300", md::TimingProfile::SamplingRobust1300},
-                          {L"SamplingFastSafeTrans", md::TimingProfile::SamplingFastSafeTrans},
-                          {L"FastTransFix", md::TimingProfile::SamplingFastSafeTrans}}) {
-            WritePrivateProfileStringW(L"Timing", L"Version", L"24", cfgPath.c_str());
-            WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"", cfgPath.c_str());
-            WritePrivateProfileStringW(L"Timing", L"Profile", pair.first, cfgPath.c_str());
-            md::AppConfig loaded24 = md::loadConfig();
-            CHECK(loaded24.timing.profile == pair.second);
+        for (const auto* name : {L"Reference1014", L"ExpVel830", L"Fidelity1019", L"SamplingFast1800", L"SamplingMovementPrecision", L"Balanced"}) {
+            WritePrivateProfileStringW(L"Timing", L"Version", L"28", cfgPath.c_str());
+            WritePrivateProfileStringW(L"Timing", L"Profile", name, cfgPath.c_str());
+            WritePrivateProfileStringW(L"Timing", L"AppliedProfile", name, cfgPath.c_str());
+            WritePrivateProfileStringW(L"Timing", L"InterpolationMode", L"11", cfgPath.c_str());
+            WritePrivateProfileStringW(L"Timing", L"CruiseStepPx", L"6.0", cfgPath.c_str());
+            md::AppConfig migrated = md::loadConfig();
+            CHECK(migrated.calib.valid && migrated.calib.side == md::MinimapSide::Left);
+            CHECK(migrated.timing.version == 29);
+            CHECK(migrated.timing.profile == md::TimingProfile::SamplingMovementFast);
+            CHECK(migrated.timing.appliedProfile == md::TimingProfile::SamplingMovementFast);
+            CHECK(migrated.timing.interpolationMode == 10 && migrated.timing.glyphSet == md::GlyphSet::Targeted1019);
+            CHECK(migrated.timing.cruiseStepPx == 12.0 && migrated.timing.endRetracePx == 2.0);
+            wchar_t keep[32]{};
+            GetPrivateProfileStringW(L"Other", L"Keep", L"", keep, 32, cfgPath.c_str());
+            CHECK(std::wcscmp(keep, L"untouched") == 0);
+            CHECK(GetPrivateProfileIntW(L"Timing", L"Version", 0, cfgPath.c_str()) == 29);
         }
+        CHECK(md::parseTimingProfileName(L"Reference1014") == md::TimingProfile::Reference1014);
+        CHECK(md::parseTimingProfileName(L"SamplingFast1800") == md::TimingProfile::SamplingFast1800);
+        CHECK(md::parseTimingProfileName(L"SamplingMovementPrecision") == md::TimingProfile::SamplingMovementPrecision);
 
-        // Version=25 INI aliases: Balanced resolves to 1.0.25 Profile D (SamplingFastSafeTrans), plus Fast1800/Fast2000.
-        for (auto pair : {std::pair<const wchar_t*, md::TimingProfile>{L"Balanced", md::TimingProfile::SamplingFastSafeTrans},
-                          {L"SamplingFastSafeTrans", md::TimingProfile::SamplingFastSafeTrans},
-                          {L"FastTransFix", md::TimingProfile::SamplingFastSafeTrans},
-                          {L"Balanced1025", md::TimingProfile::SamplingFastSafeTrans},
-                          {L"Balanced1020", md::TimingProfile::Fidelity1020},
-                          {L"Fidelity1020", md::TimingProfile::Fidelity1020},
-                          {L"SamplingFast1800", md::TimingProfile::SamplingFast1800},
-                          {L"Fast1800", md::TimingProfile::SamplingFast1800},
-                          {L"SamplingFast2000", md::TimingProfile::SamplingFast2000},
-                          {L"Fast2000", md::TimingProfile::SamplingFast2000},
-                          {L"SamplingGeometry", md::TimingProfile::SamplingGeometry},
-                          {L"GeometryAware", md::TimingProfile::SamplingGeometry}}) {
-            WritePrivateProfileStringW(L"Timing", L"Version", L"25", cfgPath.c_str());
-            WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"", cfgPath.c_str());
-            WritePrivateProfileStringW(L"Timing", L"Profile", pair.first, cfgPath.c_str());
-            md::AppConfig loaded25 = md::loadConfig();
-            CHECK(loaded25.timing.profile == pair.second);
+        for (const auto name : {L"SamplingRobust", L"SamplingStrokeRel", L"SamplingFast", L"SamplingFast1800", L"SamplingFast2000", L"SamplingGeometry", L"SamplingMovementPrecision", L"SamplingEndpointClosurePrecision", L"SamplingMovementOptimized"}) {
+            CHECK(md::parseTimingProfileName(name) != md::TimingProfile::Reference1014);
         }
-
-        // Version=26 INI aliases: Balanced resolves to promoted Fast 1800 (SamplingFast1800), plus SamplingGeometry.
-        for (auto pair : {std::pair<const wchar_t*, md::TimingProfile>{L"Balanced", md::TimingProfile::SamplingFast1800},
-                          {L"SamplingFast1800", md::TimingProfile::SamplingFast1800},
-                          {L"Fast1800", md::TimingProfile::SamplingFast1800},
-                          {L"SamplingFast2000", md::TimingProfile::SamplingFast2000},
-                          {L"Fast2000", md::TimingProfile::SamplingFast2000},
-                          {L"SamplingFastSafeTrans", md::TimingProfile::SamplingFastSafeTrans},
-                          {L"Balanced1025", md::TimingProfile::SamplingFastSafeTrans},
-                          {L"SamplingGeometry", md::TimingProfile::SamplingGeometry},
-                          {L"GeometryAware", md::TimingProfile::SamplingGeometry},
-                          {L"Geom1026", md::TimingProfile::SamplingGeometry},
-                          {L"SamplingAwareGeometry", md::TimingProfile::SamplingGeometry}}) {
-            WritePrivateProfileStringW(L"Timing", L"Version", L"26", cfgPath.c_str());
-            WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"", cfgPath.c_str());
-            WritePrivateProfileStringW(L"Timing", L"Profile", pair.first, cfgPath.c_str());
-            md::AppConfig loaded26 = md::loadConfig();
-            CHECK(loaded26.timing.profile == pair.second);
-        }
-
-        // Upgrading with explicit Version=25 SamplingFastSafeTrans preserves explicit selection without silent overwrite.
-        WritePrivateProfileStringW(L"Timing", L"Version", L"25", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"Profile", L"SamplingFastSafeTrans", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"SamplingFastSafeTrans", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"InterpolationMode", L"10", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"CruiseStepPx", L"9.5", cfgPath.c_str());
-        md::AppConfig preserved25 = md::loadConfig();
-        CHECK(preserved25.timing.profile == md::TimingProfile::SamplingFastSafeTrans);
-        CHECK(preserved25.timing.interpolationMode == 10);
-        CHECK(std::abs(preserved25.timing.cruiseStepPx - 9.5) < 1e-4);
-
-        // Preserve existing Version=23/24 Fidelity1020 and Version=22 SamplingRobust without silent promotion.
-        WritePrivateProfileStringW(L"Timing", L"Version", L"24", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"Profile", L"Fidelity1020", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"Fidelity1020", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"InterpolationMode", L"6", cfgPath.c_str());
-        md::AppConfig preserved24Legacy = md::loadConfig();
-        CHECK(preserved24Legacy.timing.profile == md::TimingProfile::Fidelity1020);
-        CHECK(preserved24Legacy.timing.interpolationMode == 6);
-
-        WritePrivateProfileStringW(L"Timing", L"Version", L"23", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"Profile", L"Fidelity1020", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"Fidelity1020", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"InterpolationMode", L"6", cfgPath.c_str());
-        md::AppConfig preserved23 = md::loadConfig();
-        CHECK(preserved23.timing.profile == md::TimingProfile::Fidelity1020);
-        CHECK(preserved23.timing.interpolationMode == 6);
-
-        WritePrivateProfileStringW(L"Timing", L"Version", L"22", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"Profile", L"SamplingRobust", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"SamplingRobust", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"InterpolationMode", L"8", cfgPath.c_str());
-        md::AppConfig preserved22 = md::loadConfig();
-        CHECK(preserved22.timing.profile == md::TimingProfile::SamplingRobust);
-        CHECK(preserved22.timing.interpolationMode == 8);
-
-        WritePrivateProfileStringW(L"Timing", L"Version", L"21", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"Profile", L"Fidelity1020", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"AppliedProfile", L"Fidelity1020", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"InterpolationMode", L"6", cfgPath.c_str());
-        WritePrivateProfileStringW(L"Timing", L"EndDwellMs", L"37", cfgPath.c_str());
-        md::AppConfig preserved21 = md::loadConfig();
-        CHECK(preserved21.timing.profile == md::TimingProfile::Fidelity1020);
-        CHECK(preserved21.timing.interpolationMode == 6);
-        CHECK(preserved21.timing.endDwellMs == 37);
-
-        // Save/load round-trip of explicit SamplingStrokeRel, SamplingFast, & SamplingFast1800/2000 profiles.
-        md::AppConfig srCfg = preserved21;
-        md::applyTimingPreset(srCfg.timing, md::TimingProfile::SamplingStrokeRel);
-        srCfg.timing.strokePeriodMs = 48.75;
-        srCfg.timing.strokePhaseMarginMs = 7.25;
-        CHECK(md::saveConfig(srCfg));
-        md::AppConfig srLoaded = md::loadConfig();
-        CHECK(srLoaded.timing.profile == md::TimingProfile::SamplingStrokeRel);
-        CHECK(srLoaded.timing.interpolationMode == 9);
-        CHECK(std::abs(srLoaded.timing.strokePeriodMs - 48.75) < 1e-4);
-        CHECK(std::abs(srLoaded.timing.strokePhaseMarginMs - 7.25) < 1e-4);
-
-        md::AppConfig sfCfg = srLoaded;
-        md::applyTimingPreset(sfCfg.timing, md::TimingProfile::SamplingFast);
-        sfCfg.timing.selectiveSeamRetrace = false;
-        sfCfg.timing.seamEndDwellMs = 24;
-        sfCfg.timing.startTakeoffStepPx = 2.5;
-        sfCfg.timing.startTakeoffStepMs = 11;
-        CHECK(md::saveConfig(sfCfg));
-        md::AppConfig sfLoaded = md::loadConfig();
-        CHECK(sfLoaded.timing.profile == md::TimingProfile::SamplingFast);
-        CHECK(sfLoaded.timing.interpolationMode == 10);
-        CHECK(!sfLoaded.timing.selectiveSeamRetrace);
-        CHECK(sfLoaded.timing.seamEndDwellMs == 24);
-        CHECK(std::abs(sfLoaded.timing.startTakeoffStepPx - 2.5) < 1e-4);
-        CHECK(sfLoaded.timing.startTakeoffStepMs == 11);
-
-        md::AppConfig f18Cfg = sfLoaded;
-        md::applyTimingPreset(f18Cfg.timing, md::TimingProfile::SamplingFast1800);
-        CHECK(md::saveConfig(f18Cfg));
-        md::AppConfig f18Loaded = md::loadConfig();
-        CHECK(f18Loaded.timing.profile == md::TimingProfile::SamplingFast1800);
-        CHECK(f18Loaded.timing.interpolationMode == 10);
-        CHECK(std::abs(f18Loaded.timing.cruiseStepPx - 10.8) < 1e-4);
-
-        md::AppConfig geoCfg = f18Loaded;
-        md::applyTimingPreset(geoCfg.timing, md::TimingProfile::SamplingGeometry);
-        CHECK(md::saveConfig(geoCfg));
-        md::AppConfig geoLoaded = md::loadConfig();
-        CHECK(geoLoaded.timing.profile == md::TimingProfile::SamplingGeometry);
-        CHECK(geoLoaded.timing.interpolationMode == 11);
-        CHECK(std::abs(geoLoaded.timing.cruiseStepPx - 12.0) < 1e-4);
-        CHECK(geoLoaded.timing.vertexPreSplitMs == 0);
-
-        for (const auto* version : {L"27", L"28"}) {
-            for (const auto* name : {L"Balanced", L"", L"SamplingFast1800", L"SamplingMovementPrecision"}) {
-                WritePrivateProfileStringW(L"Timing", L"Version", version, cfgPath.c_str());
-                WritePrivateProfileStringW(L"Timing", L"Profile", *name ? name : nullptr, cfgPath.c_str());
-                WritePrivateProfileStringW(L"Timing", L"AppliedProfile", nullptr, cfgPath.c_str());
-                const bool movement = std::wcscmp(name, L"SamplingMovementPrecision") == 0 ||
-                                      (version[1] == L'8' && std::wcscmp(name, L"SamplingFast1800") != 0);
-                CHECK(md::loadConfig().timing.profile == (movement ? md::TimingProfile::SamplingMovementPrecision :
-                                                                      md::TimingProfile::SamplingFast1800));
-            }
-        }
-        for (const auto profile : {md::TimingProfile::SamplingMovementFast, md::TimingProfile::SamplingMovementOptimized}) {
-            md::applyTimingPreset(geoCfg.timing, profile);
-            CHECK(md::saveConfig(geoCfg));
-            const auto loaded = md::loadConfig().timing;
-            CHECK(loaded.profile == profile && loaded.appliedProfile == profile);
-            CHECK(loaded.cruiseStepPx == geoCfg.timing.cruiseStepPx && loaded.precisionExperiment == geoCfg.timing.precisionExperiment);
-        }
+        md::AppConfig speedCfg;
+        md::applyTimingPreset(speedCfg.timing, md::TimingProfile::SamplingSpeedOptimized);
+        CHECK(md::saveConfig(speedCfg));
+        const auto speedLoaded = md::loadConfig().timing;
+        CHECK(speedLoaded.profile == md::TimingProfile::SamplingSpeedOptimized);
+        CHECK(speedLoaded.glyphSet == md::GlyphSet::SpeedOptimized);
+        CHECK(speedLoaded.cruiseStepPx == 12.0 && speedLoaded.precisionExperiment == md::PrecisionExperiment::Movement);
 
         DeleteFileW(cfgPath.c_str());
         md::AppConfig freshCfg = md::loadConfig();
-        CHECK(freshCfg.timing.profile == md::TimingProfile::SamplingMovementPrecision);
-        CHECK(freshCfg.timing.interpolationMode == 10);
+        CHECK(freshCfg.timing.profile == md::TimingProfile::SamplingMovementFast);
+        CHECK(freshCfg.timing.version == 29 && freshCfg.timing.interpolationMode == 10);
         CHECK(freshCfg.timing.glyphSet == md::GlyphSet::Targeted1019);
-        CHECK(std::abs(freshCfg.timing.cruiseStepPx - 10.8) < 1e-6);
-        CHECK(freshCfg.timing.initialSettleMs == 52 && freshCfg.timing.prePressSettleMs == 22 && freshCfg.timing.ctrlSettleMs == 15);
-        CHECK(freshCfg.timing.postPressSettleMs == 24 && freshCfg.timing.releaseGapMs == 12 && freshCfg.timing.postReleaseSettleMs == 36 && freshCfg.timing.finalSettleMs == 14);
+        CHECK(freshCfg.timing.cruiseStepPx == 12.0);
+        CHECK(freshCfg.timing.precisionExperiment == md::PrecisionExperiment::Movement);
 
         if (hadBackup) {
             HANDLE h = CreateFileW(cfgPath.c_str(), GENERIC_WRITE, 0, nullptr,
@@ -2967,13 +2766,19 @@ void testSamplingPrecisionProfiles() {
     const md::TimingConfig pEndpoint = md::makeTimingPreset(md::TimingProfile::SamplingEndpointClosurePrecision);
     const md::TimingConfig pMovementFast = md::makeTimingPreset(md::TimingProfile::SamplingMovementFast);
     const md::TimingConfig pOptimized = md::makeTimingPreset(md::TimingProfile::SamplingMovementOptimized);
-    const md::TimingConfig profiles[] = {pBalanced, pFast2000, pMovement, pEndpoint, pMovementFast, pOptimized};
-    const char* profileNames[] = {"Legacy1800", "Fast2000", "Balanced", "Endpoint", "MoveFast", "MoveOpt"};
+    const auto pSpeed = md::makeTimingPreset(md::TimingProfile::SamplingSpeedOptimized);
+    CHECK(pSpeed.glyphSet == md::GlyphSet::SpeedOptimized);
+    auto pCruise = pSpeed;
+    pCruise.glyphSet = pMovementFast.glyphSet;
+    auto pPaths = pMovementFast;
+    pPaths.glyphSet = pSpeed.glyphSet;
+    const md::TimingConfig profiles[] = {pMovementFast, pCruise, pPaths, pSpeed, pBalanced, pFast2000, pMovement, pEndpoint, pOptimized};
+    const char* profileNames[] = {"Balanced", "CruiseOnly", "PathsOnly", "SpeedOpt", "Legacy1800", "Fast2000", "LegacyMove", "Endpoint", "MoveOpt"};
     constexpr size_t profileCount = sizeof(profiles) / sizeof(profiles[0]);
-    const wchar_t* corpus[] = {
+    constexpr const wchar_t* corpus[] = {
         L"SSSS", L"EEEE", L"FFFF", L"GGGG", L"PPPP", L"BBBB", L"DDDD", L"OOOO", L"RRRR",
         L"IIII", L"HHHH", L"KKKK", L"TTTT", L"STOP FEEDING MID", L"UNDERSTAND", L"BUY BKB",
-        L"I HAVE A BIG DICK"
+        L"I HAVE A BIG DICK", L"AAAA", L"YYYY", L"EFHKARTY"
     };
     const wchar_t* singleLegCorpus[] = {L"IIII", L"HHHH", L"TTTT"};
     const std::uint64_t balancedFingerprints[] = {
@@ -2993,16 +2798,24 @@ void testSamplingPrecisionProfiles() {
         0xb96fc12152ec9688ULL, 0x907c8abfc2e416c7ULL, 0xb2f4e5f379289120ULL,
         0xe11bd32500a8c03aULL, 0x5dac873216d64e50ULL
     };
-    CHECK(md::parseTimingProfileName(L"Balanced") == md::TimingProfile::SamplingMovementPrecision);
-    CHECK(pMovementFast.cruiseStepPx == 12.0 && pOptimized.cruiseStepPx == 10.8);
-    for (const auto& cfg : {pMovementFast, pOptimized}) {
+    const std::uint64_t movementFastFingerprints[] = {
+        0x5d8018bf96ef2e86ULL, 0x0b24685786e34776ULL, 0xa7f6e7e12c9d4bd7ULL,
+        0x568246d2a71d9e3eULL, 0x23a8f534da49eea5ULL, 0x7adac8dee1d714a3ULL,
+        0x3ca9427dcdb08b64ULL, 0xbc14f924e4a69b55ULL, 0x1eb9f266cf305f4fULL,
+        0x596163e70e693747ULL, 0x2d7a91a283594b3fULL, 0x297df3d1729f9d8aULL,
+        0x3a77f46c5b9b7968ULL, 0x1eaa5ab50289bfcbULL, 0xb5ad7157e0aa877fULL,
+        0x0c8dffe268068eb0ULL, 0x88f6b87a2a87c50bULL
+    };
+    CHECK(md::parseTimingProfileName(L"Balanced") == md::TimingProfile::SamplingMovementFast);
+    CHECK(pMovementFast.cruiseStepPx == 12.0 && pSpeed.cruiseStepPx == 12.0 && pOptimized.cruiseStepPx == 10.8);
+    for (const auto& cfg : {pMovementFast, pSpeed, pOptimized}) {
         CHECK(cfg.interpolationMode == 10 && cfg.moveStepMs == 6 && !cfg.holdCtrlThroughout);
         CHECK(cfg.initialSettleMs == 52 && cfg.prePressSettleMs == 22 && cfg.ctrlSettleMs == 15);
         CHECK(cfg.postPressSettleMs == 24 && cfg.releaseGapMs == 12 && cfg.postReleaseSettleMs == 36 && cfg.finalSettleMs == 14);
     }
     CHECK(md::parseTimingProfileName(L"SamplingMovementPrecision") == md::TimingProfile::SamplingMovementPrecision);
     CHECK(md::parseTimingProfileName(L"SamplingEndpointClosurePrecision") == md::TimingProfile::SamplingEndpointClosurePrecision);
-    CHECK(pBalanced.version == 28);
+    CHECK(pMovementFast.version == 29);
     CHECK(pBalanced.precisionExperiment == md::PrecisionExperiment::None);
     CHECK(pFast2000.precisionExperiment == md::PrecisionExperiment::None);
     CHECK(pMovement.interpolationMode == 10 && pEndpoint.interpolationMode == 10);
@@ -3026,13 +2839,15 @@ void testSamplingPrecisionProfiles() {
           pEndpoint.postReleaseSettleMs == pBalanced.postReleaseSettleMs &&
           pEndpoint.finalSettleMs == pBalanced.finalSettleMs);
 
-    for (size_t i = 0; i < sizeof(corpus) / sizeof(corpus[0]); ++i) {
+    for (size_t i = 0; i < sizeof(movementFastFingerprints) / sizeof(movementFastFingerprints[0]); ++i) {
         const auto plan = md::planDrawing(corpus[i], rect217, pBalanced.glyphSet);
         const auto events = md::collectScheduledEventsForTest(plan, pBalanced, POINT{10, 10}, false);
         CHECK(!events.empty());
         CHECK(scheduleFingerprint(events) == balancedFingerprints[i]);
         CHECK(scheduleFingerprint(md::collectScheduledEventsForTest(plan, pMovement, POINT{10, 10}, false)) ==
               movementFingerprints[i]);
+        CHECK(scheduleFingerprint(md::collectScheduledEventsForTest(plan, pMovementFast, POINT{10, 10}, false)) ==
+              movementFastFingerprints[i]);
     }
     auto compareEvent = [](const md::ScheduledInputEvent& a, const md::ScheduledInputEvent& b) {
         const std::uint32_t subA = a.input.type == INPUT_MOUSE
@@ -3111,6 +2926,40 @@ void testSamplingPrecisionProfiles() {
         corner.totalInkPx = 18.5;
         CHECK(scheduleFingerprint(md::collectScheduledEventsForTest(corner, pMovement, POINT{10, 10}, false)) ==
               scheduleFingerprint(md::collectScheduledEventsForTest(corner, pMovementFast, POINT{10, 10}, false)));
+        CHECK(scheduleFingerprint(md::collectScheduledEventsForTest(corner, pMovementFast, POINT{10, 10}, false)) ==
+              scheduleFingerprint(md::collectScheduledEventsForTest(corner, pCruise, POINT{10, 10}, false)));
+        corner.strokes[0].back().x = 125.0;
+        corner.totalInkPx = 75.0;
+        CHECK(md::estimateExecution(corner, pCruise).expectedStraightPxPerSec >
+              md::estimateExecution(corner, pMovementFast).expectedStraightPxPerSec);
+    }
+
+    for (const wchar_t ch : std::wstring(L"EFHKARTY")) {
+        const std::wstring text(4, ch);
+        const auto original = md::planDrawing(text, rect217, pMovementFast.glyphSet);
+        const auto optimized = md::planDrawing(text, rect217, pSpeed.glyphSet);
+        CHECK(original.lines == optimized.lines && !original.strokes.empty() && !optimized.strokes.empty());
+        for (const auto& pair : {std::make_pair(&original, &optimized), std::make_pair(&optimized, &original)}) {
+            for (const auto& stroke : pair.first->strokes) {
+                for (size_t i = 1; i < stroke.size(); ++i) {
+                    for (int step = 0; step <= 8; ++step) {
+                        const double t = step / 8.0;
+                        const md::Vec2 p{stroke[i - 1].x + (stroke[i].x - stroke[i - 1].x) * t,
+                                         stroke[i - 1].y + (stroke[i].y - stroke[i - 1].y) * t};
+                        double nearest = 1e9;
+                        for (const auto& other : pair.second->strokes) nearest = std::min(nearest, tracePolyDist(p, other));
+                        CHECK(nearest < 1e-6);
+                    }
+                }
+            }
+        }
+        const auto before = md::estimateExecution(original, pMovementFast);
+        const auto after = md::estimateExecution(optimized, pPaths);
+        const bool merged = std::wstring_view(L"HRTY").find(ch) != std::wstring_view::npos;
+        if (merged) CHECK(optimized.strokes.size() < original.strokes.size() && after.durationMs < before.durationMs);
+        else CHECK(after.durationMs == before.durationMs && optimized.strokes.size() == original.strokes.size());
+        std::printf("Path candidate %lc: %.0f -> %.0f ms, %zu -> %zu strokes\n", ch, before.durationMs,
+                    after.durationMs, original.strokes.size(), optimized.strokes.size());
     }
 
     const SyntheticClientLagConfig synNominal{
@@ -3125,22 +2974,26 @@ void testSamplingPrecisionProfiles() {
     FullStreamMetrics nominal[profileCount], delayed[profileCount], polled[profileCount];
     std::vector<StrokeTrace> traces[profileCount];
     std::vector<StrokeTrace> phraseTracesByProfile[profileCount][sizeof(corpus) / sizeof(corpus[0])];
-    std::printf("\n=== 1.0.28 Sampling Precision Profile Matrix (217x218 px) ===\n");
-    std::printf("Phrase             | Legacy1800 | Fast2000 | Balanced | Endpoint | MoveFast | MoveOpt | Events / strokes\n");
+    std::printf("\n=== 1.0.29 Speed Matrix (217x218 px) ===\n");
+    std::printf("Phrase | profile duration, movement/dwell/transition (ms), effective cruise (px/s), strokes\n");
     for (size_t corpusIndex = 0; corpusIndex < sizeof(corpus) / sizeof(corpus[0]); ++corpusIndex) {
         const wchar_t* phrase = corpus[corpusIndex];
-        const auto plan = md::planDrawing(phrase, rect217, pBalanced.glyphSet);
-        double durations[profileCount]{};
-        size_t eventCount = 0;
+        const auto original = md::planDrawing(phrase, rect217, pMovementFast.glyphSet);
+        const auto optimized = md::planDrawing(phrase, rect217, pSpeed.glyphSet);
+        std::printf("%-18ls", phrase);
         for (size_t pi = 0; pi < profileCount; ++pi) {
+            const auto& plan = profiles[pi].glyphSet == pSpeed.glyphSet ? optimized : original;
             const auto est = md::estimateExecution(plan, profiles[pi]);
             const auto events = md::collectScheduledEventsForTest(plan, profiles[pi], POINT{10, 10}, false);
             CHECK(est.inputEvents == events.size());
             CHECK(est.moveEvents + est.keyEvents + est.mouseButtonEvents == est.inputEvents);
-            CHECK(std::abs(est.transitionDurationMs -
-                           md::estimateExecution(plan, pBalanced).transitionDurationMs) < 1e-6);
-            durations[pi] = est.durationMs;
-            if (pi == 0) eventCount = events.size();
+            CHECK(est.transitionDurationMs == 8.0 + 109.0 * static_cast<double>(plan.strokes.size()));
+            CHECK(est.durationMs == est.moveDurationMs + est.dwellDurationMs + est.transitionDurationMs);
+            if (pi < 4) {
+                std::printf(" | %s %.0f, %.0f/%.0f/%.0f, %.0f, %zu", profileNames[pi], est.durationMs,
+                            est.moveDurationMs, est.dwellDurationMs, est.transitionDurationMs,
+                            est.expectedStraightPxPerSec, plan.strokes.size());
+            }
 
             double releaseGap = 1e9;
             auto phraseTraces = extractStrokeTraces(plan, profiles[pi], releaseGap);
@@ -3196,9 +3049,7 @@ void testSamplingPrecisionProfiles() {
             polled[pi].missingEndpoints += mPol.missingEndpoints;
         }
 
-        std::printf("%-18ls", phrase);
-        for (double ms : durations) std::printf(" | %6.3fs", ms / 1000.0);
-        std::printf(" | %5zu / %3zu\n", eventCount, plan.strokes.size());
+        std::printf("\n");
     }
     for (size_t pi = 0; pi < profileCount; ++pi) {
         CHECK(nominal[pi].unintendedConnectorCount == 0);
@@ -3237,7 +3088,7 @@ void testSamplingPrecisionProfiles() {
         TestHypothesis::Stroke495, TestHypothesis::Displacement3
     };
     const char* hypothesisNames[] = {"Elapsed46", "Coalesce50", "Periodic33", "Periodic38", "Periodic40", "Stroke49.5", "Displace3px"};
-    std::printf("--- Sampling hypotheses: model | profile start/corner/end %%, RMSE, worst tip/path px, segment midpoint misses, closures ---\n");
+    std::printf("--- Sampling hypotheses (each profile's intended traversal): model | start/corner/end %%, RMSE, worst tip/path px, midpoint misses, closures ---\n");
     for (size_t hi = 0; hi < sizeof(hypotheses) / sizeof(hypotheses[0]); ++hi) {
         std::printf("%-11s", hypothesisNames[hi]);
         for (size_t pi = 0; pi < profileCount; ++pi) {

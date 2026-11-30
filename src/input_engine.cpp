@@ -734,7 +734,9 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
         exitCorePx = std::min(timing.endCoreZonePx, exitShoulderPx * 0.55);
     }
 
-    const double baselineCruisePx = isFastSampling && timing.profile == TimingProfile::SamplingMovementFast ? 10.8 : cruisePx;
+    const bool speedOptimized = isFastSampling && timing.profile == TimingProfile::SamplingSpeedOptimized;
+    const double baselineCruisePx = isFastSampling && (timing.profile == TimingProfile::SamplingMovementFast || speedOptimized)
+                                        ? 10.8 : cruisePx;
     const double shortCeilingPx = std::max(entryShoulderPx + exitShoulderPx + std::max(baselineCruisePx, isFastSampling ? 3.0 : 6.0),
                                             endpointHardened ? timing.minPrecisionSegPx : 0.0);
     const int geoTier = isGeoAware ? classifyGeoSegmentTier(stroke, vi, segLen, entryTurnCos, exitTurnCos, timing) : 0;
@@ -794,6 +796,9 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
         approachMs = std::max(1, timing.shortApproachStepMs);
     }
     const double shoulderEntryStart = std::max(0.0, segLen - exitShoulderPx);
+    const double cruiseRunPx = shoulderEntryStart - entryShoulderPx;
+    double maxCruisePx = cruisePx;
+    if (speedOptimized && cruiseRunPx >= 44.0) maxCruisePx = cruiseRunPx >= 60.0 ? 15.0 : 13.8;
 
     const int targetX = static_cast<int>(std::lround(x1));
     const int targetY = static_cast<int>(std::lround(y1));
@@ -826,6 +831,9 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
                 stepPx = approachPx;
                 stepMs = approachMs;
             }
+        } else if (!isShortPrecisionSegment && isCruiseStep && d >= entryShoulderPx &&
+                   maxCruisePx > cruisePx && shoulderEntryStart - d >= maxCruisePx + 2.0) {
+            stepPx = maxCruisePx;
         } else if (!isShortPrecisionSegment &&
                    exitShoulderPx > 0.0 &&
                    d < shoulderEntryStart &&

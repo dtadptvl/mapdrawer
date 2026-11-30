@@ -265,6 +265,22 @@ const std::array<GlyphDef, 4> kTargeted1019Glyphs = {{
     }},
 }};
 
+const std::array<GlyphDef, 4> kSpeedOptimizedGlyphs = {{
+    {'H', 0.68, {
+        {{0.00, 1.00}, {0.00, 0.48}, {0.00, 0.00}, {0.00, 0.48},
+         {0.68, 0.48}, {0.68, 0.00}, {0.68, 0.48}, {0.68, 1.00}}
+    }},
+    {'R', 0.68, {
+        {{0.00, 1.00}, {0.00, 0.00}, {0.64, 0.00}, {0.64, 0.48}, {0.00, 0.48}, {0.33, 0.48}, {0.68, 1.00}}
+    }},
+    {'T', 0.68, {
+        {{0.00, 0.00}, {0.68, 0.00}, {0.34, 0.00}, {0.34, 1.00}}
+    }},
+    {'Y', 0.70, {
+        {{0.00, 0.00}, {0.35, 0.48}, {0.70, 0.00}, {0.35, 0.48}, {0.35, 1.00}}
+    }},
+}};
+
 char toAsciiUpper(wchar_t ch) {
     if (ch >= L'a' && ch <= L'z') {
         return static_cast<char>(ch - L'a' + L'A');
@@ -282,7 +298,12 @@ const GlyphDef* getGlyph(wchar_t ch, GlyphSet glyphSet) {
     if (c == 0) {
         return nullptr;
     }
-    if (glyphSet == GlyphSet::Targeted1019) {
+    if (glyphSet == GlyphSet::SpeedOptimized) {
+        for (const auto& g : kSpeedOptimizedGlyphs) {
+            if (g.ch == c) return &g;
+        }
+    }
+    if (glyphSet == GlyphSet::Targeted1019 || glyphSet == GlyphSet::SpeedOptimized) {
         for (const auto& g : kTargeted1019Glyphs) {
             if (g.ch == c) {
                 return &g;

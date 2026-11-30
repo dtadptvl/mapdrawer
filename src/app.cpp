@@ -35,34 +35,8 @@ constexpr UINT_PTR TIMER_HOOK_UNINSTALL = 4;
 
 constexpr UINT MENU_RESET_CALIB = 1001;
 constexpr UINT MENU_EXIT = 1002;
-constexpr UINT MENU_PROFILE_REFERENCE_1014 = 1010;
-constexpr UINT MENU_PROFILE_LEGACY_109_EXACT = 1011;
-constexpr UINT MENU_PROFILE_QUALITY_1014 = 1012;
-constexpr UINT MENU_PROFILE_EXP_VEL_830 = 1013;
-constexpr UINT MENU_PROFILE_EXP_VEL_830_STEP8 = 1014;
-constexpr UINT MENU_PROFILE_EXP_VEL_830_SAFE = 1015;
-constexpr UINT MENU_PROFILE_EXP_FAST_400 = 1016;
-constexpr UINT MENU_PROFILE_FIDELITY_1019 = 1017;
-constexpr UINT MENU_PROFILE_FIDELITY_1019_ENV = 1018;
-constexpr UINT MENU_PROFILE_FIDELITY_1020 = 1019;
-constexpr UINT MENU_PROFILE_FIDELITY_1020_LAND = 1020;
-constexpr UINT MENU_PROFILE_FIDELITY_1020_DWELL = 1021;
-constexpr UINT MENU_PROFILE_FIDELITY_1020_RETRACE = 1022;
-constexpr UINT MENU_PROFILE_FIDELITY_1021 = 1023;
-constexpr UINT MENU_PROFILE_SAMPLING_ROBUST = 1024;
-constexpr UINT MENU_PROFILE_SAMPLING_STROKE_REL = 1025;
-constexpr UINT MENU_PROFILE_SAMPLING_FAST = 1026;
-constexpr UINT MENU_PROFILE_SAMPLING_ROBUST_1100 = 1027;
-constexpr UINT MENU_PROFILE_SAMPLING_ROBUST_1300 = 1028;
-constexpr UINT MENU_PROFILE_SAMPLING_FAST_SAFE_TRANS = 1029;
-
-constexpr UINT MENU_PROFILE_SAMPLING_FAST_1800 = 1030;
-constexpr UINT MENU_PROFILE_SAMPLING_FAST_2000 = 1031;
-constexpr UINT MENU_PROFILE_SAMPLING_GEOMETRY = 1032;
-constexpr UINT MENU_PROFILE_SAMPLING_MOVEMENT_PRECISION = 1033;
-constexpr UINT MENU_PROFILE_SAMPLING_ENDPOINT_CLOSURE_PRECISION = 1034;
-constexpr UINT MENU_PROFILE_SAMPLING_MOVEMENT_FAST = 1035;
-constexpr UINT MENU_PROFILE_SAMPLING_MOVEMENT_OPTIMIZED = 1036;
+constexpr UINT MENU_PROFILE_BALANCED = 1035;
+constexpr UINT MENU_PROFILE_SPEED_OPTIMIZED = 1037;
 
 struct ProfileMenuEntry {
     UINT id;
@@ -72,37 +46,8 @@ struct ProfileMenuEntry {
 };
 
 constexpr ProfileMenuEntry kStandardProfileMenuEntries[] = {
-    {MENU_PROFILE_SAMPLING_MOVEMENT_PRECISION, TimingProfile::SamplingMovementPrecision, L"Balanced (Movement Precision)", false},
-    {MENU_PROFILE_REFERENCE_1014, TimingProfile::Reference1014, L"High Quality (Safe 1.0.14 Reference, 300 px/s)", true},
-    {MENU_PROFILE_SAMPLING_MOVEMENT_FAST, TimingProfile::SamplingMovementFast, L"Experimental 1.0.28: Movement Fast", false},
-    {MENU_PROFILE_SAMPLING_MOVEMENT_OPTIMIZED, TimingProfile::SamplingMovementOptimized, L"Experimental 1.0.28: Movement Optimized", false},
-};
-
-// Historical and superseded A/B controls (including 1.0.25 Balanced/Fast 2000 and 1.0.23 regression baseline) preserved under Advanced / Diagnostics.
-constexpr ProfileMenuEntry kAdvancedProfileMenuEntries[] = {
-    {MENU_PROFILE_SAMPLING_FAST_1800, TimingProfile::SamplingFast1800, L"Legacy Balanced (1.0.27): Fast 1800", false},
-    {MENU_PROFILE_SAMPLING_ENDPOINT_CLOSURE_PRECISION, TimingProfile::SamplingEndpointClosurePrecision, L"Experimental 1.0.27: Endpoint && Closure Precision", false},
-    {MENU_PROFILE_SAMPLING_GEOMETRY, TimingProfile::SamplingGeometry, L"1.0.26 Control: Geometry-Aware Mode 11 (Known Live Fidelity Regression)", false},
-    {MENU_PROFILE_SAMPLING_FAST_SAFE_TRANS, TimingProfile::SamplingFastSafeTrans, L"Legacy Balanced (1.0.25): Fast 1583 + Robust Transitions", false},
-    {MENU_PROFILE_SAMPLING_FAST_2000, TimingProfile::SamplingFast2000, L"1.0.25 Control: Fast 2000 (12.0px/6ms)", true},
-    {MENU_PROFILE_FIDELITY_1020, TimingProfile::Fidelity1020, L"Legacy Fallback: 1.0.20 Balanced Combined (~850 px/s)", false},
-    {MENU_PROFILE_FIDELITY_1020_RETRACE, TimingProfile::Fidelity1020Retrace, L"Legacy Standard: 1.0.20 Fast Endpoint Retrace (~850 px/s)", true},
-    {MENU_PROFILE_SAMPLING_ROBUST, TimingProfile::SamplingRobust, L"1.0.22 / 1.0.24 Control A: Sampling Robust (~850 px/s)", false},
-    {MENU_PROFILE_SAMPLING_ROBUST_1100, TimingProfile::SamplingRobust1100, L"1.0.24 Control B: Sampling Robust 1100 (6.6px/6ms)", false},
-    {MENU_PROFILE_SAMPLING_ROBUST_1300, TimingProfile::SamplingRobust1300, L"1.0.24 Control C: Sampling Robust 1300 (7.8px/6ms)", false},
-    {MENU_PROFILE_SAMPLING_STROKE_REL, TimingProfile::SamplingStrokeRel, L"1.0.22 Control: Sampling-Aware Stroke-Relative (49.5ms)", true},
-    {MENU_PROFILE_SAMPLING_FAST, TimingProfile::SamplingFast, L"1.0.23 Control: Sampling-Aware Fast (Known Live Regression)", true},
-    {MENU_PROFILE_FIDELITY_1021, TimingProfile::Fidelity1021, L"1.0.21 Control: Refined Fidelity (~850 px/s)", false},
-    {MENU_PROFILE_FIDELITY_1020_LAND, TimingProfile::Fidelity1020Land, L"1.0.20 Control: Landing Zone Only (15px, 25ms)", false},
-    {MENU_PROFILE_FIDELITY_1020_DWELL, TimingProfile::Fidelity1020Dwell, L"1.0.20 Control: Dwell Only (42ms)", true},
-    {MENU_PROFILE_FIDELITY_1019, TimingProfile::Fidelity1019, L"1.0.19 Control: Short-Seg Precision (Fidelity1019)", false},
-    {MENU_PROFILE_FIDELITY_1019_ENV, TimingProfile::Fidelity1019Env, L"1.0.19 Control: Envelope Only + 1.0.14 Glyphs", true},
-    {MENU_PROFILE_EXP_VEL_830, TimingProfile::ExpVel830, L"1.0.18 Control: 830px/s Adaptive (ExpVel830)", false},
-    {MENU_PROFILE_EXP_VEL_830_STEP8, TimingProfile::ExpVel830Step8, L"1.0.18 Control: 830px/s Step-8ms (125Hz)", false},
-    {MENU_PROFILE_EXP_VEL_830_SAFE, TimingProfile::ExpVel830Safe, L"1.0.18 Control: 830px/s + 120ms Safe Trans", true},
-    {MENU_PROFILE_QUALITY_1014, TimingProfile::Quality1014, L"Historical Control: 1.0.14 Adaptive Fast", false},
-    {MENU_PROFILE_LEGACY_109_EXACT, TimingProfile::Legacy109Exact, L"Historical Control: 1.0.9 Exact GTC Engine", false},
-    {MENU_PROFILE_EXP_FAST_400, TimingProfile::ExpFast400, L"Fallback Candidate: 400px/s Dense", false},
+    {MENU_PROFILE_BALANCED, TimingProfile::SamplingMovementFast, L"Balanced", false},
+    {MENU_PROFILE_SPEED_OPTIMIZED, TimingProfile::SamplingSpeedOptimized, L"Experimental — Speed Optimized", false},
 };
 
 bool isModifierKey(DWORD vk) {
@@ -293,16 +238,6 @@ void Application::showTrayContextMenu() {
         };
         appendEntries(profileMenu, kStandardProfileMenuEntries, std::size(kStandardProfileMenuEntries));
 
-        HMENU advMenu = CreatePopupMenu();
-        if (advMenu) {
-            appendEntries(advMenu, kAdvancedProfileMenuEntries, std::size(kAdvancedProfileMenuEntries));
-            AppendMenuW(profileMenu, MF_SEPARATOR, 0, nullptr);
-            AppendMenuW(profileMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(advMenu), L"Advanced / Diagnostics");
-        }
-        if (m_cfg.timing.profile == TimingProfile::Custom) {
-            AppendMenuW(profileMenu, MF_SEPARATOR, 0, nullptr);
-            AppendMenuW(profileMenu, MF_STRING | MF_CHECKED | MF_GRAYED, 0, L"Custom (config.ini)");
-        }
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(profileMenu), L"Timing Profile");
     }
 
@@ -333,14 +268,15 @@ void Application::showTrayContextMenu() {
                 if (cmd == entries[i].id) {
                     applyTimingPreset(m_cfg.timing, entries[i].profile);
                     saveConfig(m_cfg);
+                    if (m_inputOpen) {
+                        closeInputDialog(false);
+                    }
                     return true;
                 }
             }
             return false;
         };
-        if (!tryApplyFrom(kStandardProfileMenuEntries, std::size(kStandardProfileMenuEntries))) {
-            tryApplyFrom(kAdvancedProfileMenuEntries, std::size(kAdvancedProfileMenuEntries));
-        }
+        tryApplyFrom(kStandardProfileMenuEntries, std::size(kStandardProfileMenuEntries));
     }
 }
 

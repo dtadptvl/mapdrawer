@@ -2,6 +2,23 @@
 
 All notable releases and engineering iterations for **MapDrawer** use semantic versioning (`1.0.x`).
 
+## 1.0.29 — Movement Fast Production Consolidation
+
+- **Balanced** is exactly the live-preferred 1.0.28 Movement Fast schedule (`12 px / 6 ms`). Obsolete profile selections migrate to Balanced without changing calibration. Historical profiles remain internal regression controls.
+- **Experimental — Speed Optimized** uses `13.8 px / 6 ms` on interior cruise runs of at least 44 px and `15 px / 6 ms` at 60 px, leaving a 2 px buffer before the landing shoulder. Both profiles keep the 10.8 px precision reference, original departure timing, existing duplicate-pixel suppression, and validated input transitions.
+- Experimental `H`, `R`, `T`, and `Y` merge strokes along existing ink. `EEEE` and `FFFF` became 48 ms and 28 ms slower after retrace cost, so those merges were dropped; `A` and `K` keep their validated paths. Letter widths and layout are unchanged, and preview and execution share the plan.
+
+| Scheduled input | Balanced | Cruise only | Paths only | Speed Optimized | Strokes |
+|---|---:|---:|---:|---:|---:|
+| `STOP FEEDING MID` | 6.310 s | 6.307 s | 6.254 s | 6.251 s | 18 → 17 |
+| `I HAVE A BIG DICK` | 5.863 s | 5.821 s | 5.749 s | 5.705 s | 19 → 17 |
+| `UNDERSTAND` | 4.972 s | 4.934 s | 4.850 s | 4.811 s | 14 → 12 |
+| `BUY BKB` | 3.892 s | 3.875 s | 3.836 s | 3.819 s | 8 → 7 |
+
+At 217×218 px, gains were **0.9–3.2%** (59–161 ms), below the 10–15% target. Faster cruise was not uniformly faster: it added 4 ms on `RRRR`. Cruise alone saved 3–42 ms on the four phrases; paths alone saved 56–122 ms. Effective cruise across those phrases rose from 1,922–1,945 to 1,959–2,093 px/s. On `UNDERSTAND`, movement/dwell/transition changed from 1,972/1,466/1,534 ms to 1,991/1,504/1,316 ms. Path-only reductions on `HHHH`, `RRRR`, `TTTT`, and `YYYY` were 420, 428, 252, and 208 ms respectively.
+
+**Verification:** Windows x64 Release build, production unit suite, and all five unchanged Sampling Lab/fixture tests passed. All 17 Balanced streams match 1.0.28 Movement Fast. Both profiles had zero unintended connectors and no missing stroke starts or endpoints under nominal, delayed, and polled full-stream simulation; maximum delayed off-path deviation was 0.68 px. In the Elapsed 46 ms model, Speed Optimized’s corner retention was 63.1% vs. 59.4% and worst path deviation was 5.7 vs. 4.9 px. Coalescing 50 ms showed 93.5% vs. 92.4% corner retention and four segment midpoint misses each. Both models showed 100% endpoint retention on their respective intended traversals. Changed stroke boundaries change which vertices and endpoints are counted; these are not proof of a live improvement.
+
 ## 1.0.28 — Movement Precision Stabilization
 
 - Promoted live-validated `SamplingMovementPrecision` to **Balanced** for fresh installs. Its 1.0.27 schedule, endpoint behavior, and transition timings are unchanged. The previous Balanced and Endpoint & Closure Precision remain in Advanced / Diagnostics; saved selections retain their original behavior.
