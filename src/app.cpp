@@ -36,9 +36,9 @@ constexpr UINT_PTR TIMER_HOOK_UNINSTALL = 4;
 constexpr UINT MENU_RESET_CALIB = 1001;
 constexpr UINT MENU_EXIT = 1002;
 constexpr UINT MENU_PROFILE_STABLE = 1043;
-constexpr UINT MENU_PROFILE_TRANSITION_30 = 1045;
-constexpr UINT MENU_PROFILE_ACTIVE_VERTEX_FAST = 1046;
-constexpr UINT MENU_PROFILE_FORCED_LOD = 1047;
+constexpr UINT MENU_PROFILE_CLOSURE_PRECISION = 1048;
+constexpr UINT MENU_PROFILE_BEVEL_PRECISION = 1049;
+constexpr UINT MENU_PROFILE_FAST_STROKE_START = 1050;
 
 struct ProfileMenuEntry {
     UINT id;
@@ -48,10 +48,10 @@ struct ProfileMenuEntry {
 };
 
 constexpr ProfileMenuEntry kStandardProfileMenuEntries[] = {
-    {MENU_PROFILE_STABLE, TimingProfile::SamplingActiveVertex, L"Stable", false},
-    {MENU_PROFILE_TRANSITION_30, TimingProfile::SamplingTransition30, L"Experimental A — Transition 30", false},
-    {MENU_PROFILE_ACTIVE_VERTEX_FAST, TimingProfile::SamplingActiveVertexFast, L"Experimental B — Active Vertex Fast", false},
-    {MENU_PROFILE_FORCED_LOD, TimingProfile::SamplingForcedLod, L"Experimental C — Forced LOD", false},
+    {MENU_PROFILE_STABLE, TimingProfile::SamplingActiveVertexFast, L"Stable", false},
+    {MENU_PROFILE_CLOSURE_PRECISION, TimingProfile::SamplingClosurePrecision, L"Experimental A — Closure Precision", false},
+    {MENU_PROFILE_BEVEL_PRECISION, TimingProfile::SamplingBevelPrecision, L"Experimental B — Bevel Precision", false},
+    {MENU_PROFILE_FAST_STROKE_START, TimingProfile::SamplingFastStrokeStart, L"Experimental C — Fast Stroke Start", false},
 };
 
 bool isModifierKey(DWORD vk) {

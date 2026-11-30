@@ -383,6 +383,8 @@ void testFocusLossSafetyAndPixelMapping() {
     CHECK(!stats.completed);
     CHECK(stats.abortedFocusLost);
     CHECK(stats.strokesDrawn == 0);
+    CHECK(stats.inputEventsSent == 0);
+    CHECK(!stats.inputSendFailed);
     md::setTargetProcessNameForTest(nullptr);
 }
 
@@ -417,8 +419,8 @@ void testConfigPersistenceAndOverlays() {
     md::AppConfig reloaded = md::loadConfig();
         CHECK(reloaded.calib.valid);
         CHECK(reloaded.calib.side == md::MinimapSide::Right);
-        CHECK(reloaded.timing.profile == md::TimingProfile::SamplingActiveVertex);
-        CHECK(reloaded.timing.version == 34);
+        CHECK(reloaded.timing.profile == md::TimingProfile::SamplingActiveVertexFast);
+        CHECK(reloaded.timing.version == 35);
     CHECK(std::abs(reloaded.calib.widthRatio - cfg.calib.widthRatio) < 1e-4);
     CHECK(std::abs(reloaded.calib.marginHorizRatio - cfg.calib.marginHorizRatio) < 1e-4);
 
@@ -521,12 +523,24 @@ void testConfigPersistenceAndOverlays() {
 }
 
 void testSimulatedCanvasExecution() {
-    // Create a local window on the active test desktop to verify real SendInput strokes,
-    // Ctrl key state, zero unintended connections, cursor restoration, and real timing.
+    POINT userCursor{};
+    HDESK desktop = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+    const bool sawForeground = desktop && GetForegroundWindow() && GetCursorPos(&userCursor);
+    if (desktop) CloseDesktop(desktop);
+    if (!sawForeground) {
+        std::printf("SKIP: no accessible foreground input desktop; live Win32 cleanup unverified.\n");
+        return;
+    }
+
+    enum class CanvasExit { Complete, Cancel, LoseForeground };
     struct CanvasLog {
-        bool ctrlDown = false;
+        CanvasExit action = CanvasExit::Complete;
         bool mouseDown = false;
-        std::atomic<bool>* abortAtDown = nullptr;
+        bool interruptedOnMove = false;
+        bool withdrewForeground = false;
+        size_t downsWithCtrl = 0;
+        size_t strokeUps = 0;
+        std::atomic<bool>* abortFlag = nullptr;
         std::vector<std::vector<POINT>> capturedStrokes;
         std::vector<POINT> currentStroke;
     };
@@ -535,29 +549,42 @@ void testSimulatedCanvasExecution() {
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(WNDCLASSEXW);
-    wc.lpfnWndProc = [](HWND hwnd, UINT msg, WPARAM, LPARAM lParam) -> LRESULT {
+    wc.lpfnWndProc = [](HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) -> LRESULT {
         switch (msg) {
         case WM_LBUTTONDOWN: {
             g_log.mouseDown = true;
-            g_log.ctrlDown = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
             POINT p{static_cast<LONG>(static_cast<short>(LOWORD(lParam))),
                     static_cast<LONG>(static_cast<short>(HIWORD(lParam)))};
             ClientToScreen(hwnd, &p);
             g_log.currentStroke.clear();
-            if (g_log.ctrlDown) g_log.currentStroke.push_back(p);
-            if (g_log.abortAtDown) g_log.abortAtDown->store(true, std::memory_order_relaxed);
+            if ((GetKeyState(VK_CONTROL) & 0x8000) != 0) {
+                ++g_log.downsWithCtrl;
+                g_log.currentStroke.push_back(p);
+            }
             return 0;
         }
         case WM_MOUSEMOVE: {
             if (g_log.mouseDown && (GetKeyState(VK_CONTROL) & 0x8000) != 0) {
                 POINT p{static_cast<LONG>(static_cast<short>(LOWORD(lParam))),
-                        static_cast<LONG>(static_cast<short>(HIWORD(lParam)))};
+                         static_cast<LONG>(static_cast<short>(HIWORD(lParam)))};
                 ClientToScreen(hwnd, &p);
+                if (g_log.action != CanvasExit::Complete && !g_log.interruptedOnMove &&
+                    !g_log.currentStroke.empty() &&
+                    (p.x != g_log.currentStroke.front().x || p.y != g_log.currentStroke.front().y)) {
+                    g_log.interruptedOnMove = true;
+                    if (g_log.action == CanvasExit::Cancel) {
+                        g_log.abortFlag->store(true, std::memory_order_relaxed);
+                    } else if (GetForegroundWindow() == hwnd) {
+                        ShowWindow(hwnd, SW_HIDE);
+                        g_log.withdrewForeground = GetForegroundWindow() != hwnd;
+                    }
+                }
                 g_log.currentStroke.push_back(p);
             }
             return 0;
         }
         case WM_LBUTTONUP: {
+            if (g_log.mouseDown) ++g_log.strokeUps;
             g_log.mouseDown = false;
             if (g_log.currentStroke.size() >= 2) {
                 g_log.capturedStrokes.push_back(g_log.currentStroke);
@@ -566,7 +593,7 @@ void testSimulatedCanvasExecution() {
             return 0;
         }
         }
-        return DefWindowProcW(hwnd, msg, 0, lParam);
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
     };
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.lpszClassName = L"MD_TestCanvasWnd";
@@ -575,16 +602,19 @@ void testSimulatedCanvasExecution() {
     HWND hwnd = CreateWindowExW(WS_EX_TOPMOST, wc.lpszClassName, L"TestCanvas",
                                 WS_POPUP | WS_VISIBLE, 100, 100, 400, 400,
                                 nullptr, nullptr, wc.hInstance, nullptr);
+    CHECK(hwnd != nullptr);
     if (!hwnd) return;
     SetForegroundWindow(hwnd);
     UpdateWindow(hwnd);
 
-    // Pump initial paint/activation messages
-    MSG m{};
-    while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
-        TranslateMessage(&m);
-        DispatchMessageW(&m);
-    }
+    auto pumpMessages = [] {
+        MSG m{};
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+    };
+    pumpMessages();
 
     if (GetForegroundWindow() == hwnd) {
         // Point target checker to this test executable so we can exercise live SendInput
@@ -596,57 +626,78 @@ void testSimulatedCanvasExecution() {
         md::setTargetProcessNameForTest(exeName.c_str());
 
         auto runCanvasCheck = [&](const wchar_t* label, const md::DrawingPlan& plan,
-                                  const md::TimingConfig& timing, bool cancelAtDown = false) {
-            g_log.ctrlDown = false;
-            g_log.mouseDown = false;
-            g_log.capturedStrokes.clear();
-            g_log.currentStroke.clear();
+                                  const md::TimingConfig& timing, CanvasExit action = CanvasExit::Complete,
+                                  bool restoreOnAbort = false) {
+            CHECK(GetForegroundWindow() == hwnd);
+            if (GetForegroundWindow() != hwnd) return;
 
-            POINT origCursor{550, 550};
-            SetCursorPos(origCursor.x, origCursor.y);
+            g_log = {CanvasExit::Complete, false, false, false, 0, 0, nullptr, {}, {}};
+            const POINT seed{450, 450};
+            POINT origCursor{};
+            const bool seeded = SetCursorPos(seed.x, seed.y) && GetCursorPos(&origCursor) &&
+                                std::abs(seed.x - origCursor.x) <= 1 && std::abs(seed.y - origCursor.y) <= 1;
+            CHECK(seeded);
+            if (!seeded) return;
+            pumpMessages();
+
             std::atomic<bool> abortFlag{false};
-            if (cancelAtDown) g_log.abortAtDown = &abortFlag;
-
             md::DrawStats stats{};
-            HANDLE threadDone = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-            DWORD tid = 0;
             struct ThreadArg {
                 const md::DrawingPlan* plan;
                 const md::TimingConfig* timing;
                 std::atomic<bool>* abortFlag;
                 md::DrawStats* stats;
-                HANDLE done;
-            } arg{&plan, &timing, &abortFlag, &stats, threadDone};
+                bool restoreOnAbort;
+            } arg{&plan, &timing, &abortFlag, &stats, restoreOnAbort};
 
             HANDLE hThread = CreateThread(nullptr, 0, [](LPVOID p) -> DWORD {
                 auto* a = static_cast<ThreadArg*>(p);
-                *a->stats = md::executeDrawingPlan(*a->plan, *a->timing, *a->abortFlag, true);
-                SetEvent(a->done);
+                *a->stats = md::executeDrawingPlan(*a->plan, *a->timing, *a->abortFlag, a->restoreOnAbort);
                 return 0;
-            }, &arg, 0, &tid);
+            }, &arg, 0, nullptr);
+            CHECK(hThread != nullptr);
+            if (!hThread) return;
+            g_log.action = action;
+            g_log.abortFlag = &abortFlag;
 
-            while (MsgWaitForMultipleObjects(1, &threadDone, FALSE, 15000, QS_ALLINPUT) == WAIT_OBJECT_0 + 1) {
-                while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
-                    TranslateMessage(&m);
-                    DispatchMessageW(&m);
-                }
+            DWORD waitResult;
+            while ((waitResult = MsgWaitForMultipleObjectsEx(1, &hThread, 15000, QS_ALLINPUT,
+                                                             MWMO_INPUTAVAILABLE)) == WAIT_OBJECT_0 + 1) {
+                pumpMessages();
             }
+            CHECK(waitResult == WAIT_OBJECT_0);
+            if (waitResult != WAIT_OBJECT_0) abortFlag.store(true, std::memory_order_relaxed);
             WaitForSingleObject(hThread, INFINITE);
             CloseHandle(hThread);
-            CloseHandle(threadDone);
-            while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
-                TranslateMessage(&m);
-                DispatchMessageW(&m);
-            }
-            g_log.abortAtDown = nullptr;
+            g_log.abortFlag = nullptr;
+            g_log.action = CanvasExit::Complete;
 
-            POINT afterCursor{};
-            const auto restoreDeadline = GetTickCount64() + 100;
-            while (GetCursorPos(&afterCursor) &&
-                   (std::abs(afterCursor.x - origCursor.x) > 1 || std::abs(afterCursor.y - origCursor.y) > 1) &&
-                   GetTickCount64() < restoreDeadline) {
+            const bool interrupted = action != CanvasExit::Complete;
+            const bool expectedRestore = !interrupted || restoreOnAbort;
+            POINT firstCursor{}, afterCursor{};
+            bool readCursor = false;
+            bool atOrigin = false;
+            bool ctrlReleased = false;
+            bool lmbReleased = false;
+            const auto observationStart = GetTickCount64();
+            ULONGLONG observationMs = 0;
+            bool immediateRestore = false;
+            for (bool firstObservation = true;; firstObservation = false) {
+                if (!firstObservation) pumpMessages();
+                readCursor = GetCursorPos(&afterCursor) != FALSE;
+                atOrigin = readCursor && std::abs(afterCursor.x - origCursor.x) <= 1 &&
+                           std::abs(afterCursor.y - origCursor.y) <= 1;
+                ctrlReleased = (GetAsyncKeyState(VK_CONTROL) & 0x8000) == 0;
+                lmbReleased = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) == 0;
+                if (firstObservation) {
+                    firstCursor = afterCursor;
+                    immediateRestore = atOrigin;
+                }
+                observationMs = GetTickCount64() - observationStart;
+                if ((expectedRestore && atOrigin && ctrlReleased && lmbReleased) || observationMs >= 100) break;
                 Sleep(1);
             }
+            pumpMessages();
             const auto est = md::estimateExecution(plan, timing);
 
             std::printf("Simulated Win32 Canvas execution for \"%ls\":\n", label);
@@ -654,35 +705,61 @@ void testSimulatedCanvasExecution() {
                         stats.completed ? 1 : 0, stats.strokesDrawn, plan.strokes.size(),
                         g_log.capturedStrokes.size(), stats.elapsedMs, est.durationMs,
                         stats.inputEventsSent, stats.failedInputEvents);
+            const char* cursorStatus = !readCursor ? "unreadable" : expectedRestore
+                ? (atOrigin ? (immediateRestore ? "immediate" : "observed after wait") : "not restored")
+                : (atOrigin ? "unexpectedly restored" : "not restored (by policy)");
+            std::printf("  cursor=%s after %llu ms (origin %ld,%ld; immediate %ld,%ld; final %ld,%ld); Ctrl released=%d LMB released=%d\n",
+                        cursorStatus, observationMs, origCursor.x, origCursor.y, firstCursor.x, firstCursor.y,
+                        afterCursor.x, afterCursor.y, ctrlReleased, lmbReleased);
 
-            CHECK(stats.completed == !cancelAtDown);
+            CHECK(stats.completed == !interrupted);
+            CHECK(stats.abortedFocusLost == interrupted);
             CHECK(!stats.inputSendFailed);
             CHECK(stats.failedInputEvents == 0);
-            if (cancelAtDown) {
-                CHECK(g_log.ctrlDown && !g_log.mouseDown);
-                CHECK(stats.strokesDrawn < plan.strokes.size());
+            if (interrupted) {
+                CHECK(g_log.interruptedOnMove);
+                CHECK(g_log.downsWithCtrl == 1);
+                CHECK(stats.strokesDrawn == 0);
+                CHECK(abortFlag.load(std::memory_order_relaxed));
+                if (action == CanvasExit::LoseForeground) {
+                    CHECK(g_log.withdrewForeground);
+                    CHECK(GetForegroundWindow() != hwnd);
+                } else {
+                    CHECK(GetForegroundWindow() == hwnd);
+                    CHECK(g_log.strokeUps == 1 && !g_log.mouseDown);
+                }
             } else {
                 CHECK(stats.strokesDrawn == plan.strokes.size());
                 CHECK(g_log.capturedStrokes.size() == plan.strokes.size());
+                CHECK(g_log.downsWithCtrl == plan.strokes.size());
+                CHECK(g_log.strokeUps == plan.strokes.size() && !g_log.mouseDown);
             }
-            CHECK(std::abs(afterCursor.x - origCursor.x) <= 1);
-            CHECK(std::abs(afterCursor.y - origCursor.y) <= 1);
-            CHECK((GetAsyncKeyState(VK_CONTROL) & 0x8000) == 0);
-            CHECK((GetAsyncKeyState(VK_LBUTTON) & 0x8000) == 0);
+            CHECK(readCursor);
+            CHECK(atOrigin == expectedRestore);
+            CHECK(ctrlReleased);
+            CHECK(lmbReleased);
         };
 
         md::ScreenRect box{120, 120, 380, 380};
         runCanvasCheck(L"STOP FEEDING MID (Ref1014)", md::planDrawing(L"STOP FEEDING MID", box), md::TimingConfig{});
         const md::TimingConfig fidCfg = md::makeTimingPreset(md::TimingProfile::Fidelity1019);
         runCanvasCheck(L"A BARK? (Fidelity1019)", md::planDrawing(L"A BARK?", box, fidCfg.glyphSet), fidCfg);
-        const auto transition30 = md::makeTimingPreset(md::TimingProfile::SamplingTransition30);
+        auto transition30 = md::makeTimingPreset(md::TimingProfile::SamplingTransition30);
         const auto holdPlan = md::planDrawing(L"HI", box, transition30.glyphSet);
         runCanvasCheck(L"HI (Transition 30)", holdPlan, transition30);
-        runCanvasCheck(L"HI (Transition 30, cancel)", holdPlan, transition30, true);
+        transition30.postPressSettleMs = 250;
+        runCanvasCheck(L"HI (Transition 30, cancel and restore)", holdPlan, transition30, CanvasExit::Cancel, true);
+
+        auto fastStart = md::makeTimingPreset(md::TimingProfile::SamplingFastStrokeStart);
+        const auto fastPlan = md::planDrawing(L"HI", box, fastStart.glyphSet);
+        runCanvasCheck(L"HI (Fast Stroke Start)", fastPlan, fastStart);
+        fastStart.postPressSettleMs = 250;
+        runCanvasCheck(L"HI (mid-stroke focus loss, no restore)", fastPlan, fastStart, CanvasExit::LoseForeground);
+        SetCursorPos(userCursor.x, userCursor.y);
 
         md::setTargetProcessNameForTest(nullptr);
     } else {
-        std::printf("Note: headless/non-foreground desktop prevented live SetForegroundWindow canvas test.\n");
+        std::printf("SKIP: test canvas could not acquire foreground; live Win32 cleanup unverified.\n");
     }
 
     DestroyWindow(hwnd);
@@ -833,7 +910,7 @@ void testRemoteAndInjectedInputHandling() {
 
 void testAdaptiveVelocityAndTimingProfiles() {
     const md::TimingConfig defCfg;
-    CHECK(defCfg.version == 34);
+    CHECK(defCfg.version == 35);
     CHECK(defCfg.profile == md::TimingProfile::Reference1014);
     CHECK(defCfg.executionMode == md::ExecutionMode::ScheduleQpc);
     CHECK(defCfg.glyphSet == md::GlyphSet::Reference1014);
@@ -1057,7 +1134,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
 
     // 1.0.26 Experimental Geometry-Aware preset (Mode 11 + validated 1.0.22 Robust transitions):
     const md::TimingConfig sampGeoProf = md::makeTimingPreset(md::TimingProfile::SamplingGeometry);
-    CHECK(sampGeoProf.version == 34);
+    CHECK(sampGeoProf.version == 35);
     CHECK(sampGeoProf.interpolationMode == 11);
     CHECK(!sampGeoProf.holdCtrlThroughout);
     CHECK(std::abs(sampGeoProf.cruiseStepPx - 12.0) < 1e-6);
@@ -1218,31 +1295,33 @@ void testAdaptiveVelocityAndTimingProfiles() {
         WritePrivateProfileStringW(L"Calibration", L"WidthRatio", L"0.200926", cfgPath.c_str());
         WritePrivateProfileStringW(L"Calibration", L"HeightRatio", L"0.201852", cfgPath.c_str());
         WritePrivateProfileStringW(L"Other", L"Keep", L"untouched", cfgPath.c_str());
-        for (const auto* name : {L"Legacy109Exact", L"Reference1014", L"ExpVel830", L"Fidelity1019", L"Fidelity1020", L"SamplingRobust", L"SamplingStrokeRel", L"SamplingFast", L"SamplingFast1800", L"SamplingFast2000", L"SamplingGeometry", L"SamplingMovementPrecision", L"SamplingEndpointClosurePrecision", L"SamplingMovementFast", L"SamplingMovementOptimized", L"SamplingSpeedOptimized", L"SamplingGlyphPrecision", L"SamplingScaleAwarePrecision", L"SamplingPrecisionEfficiency", L"PrecisionEfficiency", L"SpeedOptimized", L"Balanced", L"Fast", L"HighQuality", L"Balanced1025", L"Unknown", L"SamplingHoldCtrlSafe", L"SamplingHoldCtrlFast", L"SamplingAdaptiveGlyph", L"SamplingActiveVertex"}) {
-            WritePrivateProfileStringW(L"Timing", L"Version", L"33", cfgPath.c_str());
+        using Profile = md::TimingProfile;
+        for (const auto* name : {L"Legacy109Exact", L"Reference1014", L"ExpVel830", L"Fidelity1019", L"Fidelity1020", L"SamplingRobust", L"SamplingStrokeRel", L"SamplingFast", L"SamplingFast1800", L"SamplingFast2000", L"SamplingGeometry", L"SamplingMovementPrecision", L"SamplingEndpointClosurePrecision", L"SamplingMovementFast", L"SamplingMovementOptimized", L"SamplingSpeedOptimized", L"SamplingGlyphPrecision", L"SamplingScaleAwarePrecision", L"SamplingPrecisionEfficiency", L"PrecisionEfficiency", L"SpeedOptimized", L"Balanced", L"Fast", L"HighQuality", L"Balanced1025", L"Unknown", L"SamplingHoldCtrlSafe", L"SamplingHoldCtrlFast", L"SamplingAdaptiveGlyph", L"SamplingActiveVertex", L"SamplingTransition30", L"SamplingForcedLod", L"SamplingActiveVertexFast", L"Stable"}) {
+            WritePrivateProfileStringW(L"Timing", L"Version", L"34", cfgPath.c_str());
             WritePrivateProfileStringW(L"Timing", L"Profile", name, cfgPath.c_str());
             WritePrivateProfileStringW(L"Timing", L"AppliedProfile", name, cfgPath.c_str());
             WritePrivateProfileStringW(L"Timing", L"InterpolationMode", L"11", cfgPath.c_str());
             WritePrivateProfileStringW(L"Timing", L"CruiseStepPx", L"6.0", cfgPath.c_str());
             md::AppConfig migrated = md::loadConfig();
             CHECK(migrated.calib.valid && migrated.calib.side == md::MinimapSide::Left);
-            CHECK(migrated.timing.version == 34);
-            CHECK(migrated.timing.profile == md::TimingProfile::SamplingActiveVertex);
-            CHECK(migrated.timing.appliedProfile == md::TimingProfile::SamplingActiveVertex);
+            CHECK(migrated.timing.version == 35);
+            CHECK(migrated.timing.profile == Profile::SamplingActiveVertexFast);
+            CHECK(migrated.timing.appliedProfile == Profile::SamplingActiveVertexFast);
             CHECK(migrated.timing.interpolationMode == 10 && migrated.timing.glyphSet == md::GlyphSet::GlyphPrecision);
-            CHECK(migrated.timing.activeVertexProtection && !migrated.timing.reduceActiveVertexDwell &&
+            CHECK(migrated.timing.activeVertexProtection && migrated.timing.reduceActiveVertexDwell &&
                   !migrated.timing.holdCtrlThroughout && migrated.timing.glyphLod == md::GlyphLod::Original);
+            CHECK(!migrated.timing.closurePrecision && !migrated.timing.bevelPrecision && migrated.timing.postPressSettleMs == 24);
             CHECK(migrated.timing.precisionExperiment == md::PrecisionExperiment::GlyphPrecision);
             CHECK(migrated.timing.cruiseStepPx == 12.0 && migrated.timing.endRetracePx == 2.0);
             wchar_t canonical[64]{};
             GetPrivateProfileStringW(L"Timing", L"Profile", L"", canonical, 64, cfgPath.c_str());
-            CHECK(std::wcscmp(canonical, L"SamplingActiveVertex") == 0);
+            CHECK(std::wcscmp(canonical, L"SamplingActiveVertexFast") == 0);
             GetPrivateProfileStringW(L"Timing", L"AppliedProfile", L"", canonical, 64, cfgPath.c_str());
-            CHECK(std::wcscmp(canonical, L"SamplingActiveVertex") == 0);
+            CHECK(std::wcscmp(canonical, L"SamplingActiveVertexFast") == 0);
             wchar_t keep[32]{};
             GetPrivateProfileStringW(L"Other", L"Keep", L"", keep, 32, cfgPath.c_str());
             CHECK(std::wcscmp(keep, L"untouched") == 0);
-            CHECK(GetPrivateProfileIntW(L"Timing", L"Version", 0, cfgPath.c_str()) == 34);
+            CHECK(GetPrivateProfileIntW(L"Timing", L"Version", 0, cfgPath.c_str()) == 35);
         }
         for (const auto name : {L"Legacy109Exact", L"Reference1014", L"ExpVel830", L"Fidelity1019", L"Fidelity1020", L"SamplingRobust", L"SamplingStrokeRel", L"SamplingFast", L"SamplingFast1800", L"SamplingFast2000", L"SamplingGeometry", L"SamplingMovementPrecision", L"SamplingEndpointClosurePrecision", L"SamplingMovementFast", L"SamplingMovementOptimized", L"SamplingSpeedOptimized", L"SpeedOptimized", L"SamplingGlyphPrecision", L"GlyphPrecision", L"SamplingScaleAwarePrecision", L"ScaleAwarePrecision", L"SamplingPrecisionEfficiency", L"PrecisionEfficiency", L"Balanced", L"Fast", L"HighQuality", L"Balanced1025", L"Unknown"}) {
             CHECK(md::parseTimingProfileName(name) != md::TimingProfile::Custom);
@@ -1252,13 +1331,18 @@ void testAdaptiveVelocityAndTimingProfiles() {
         CHECK(discardedCfg.timing.profile == md::TimingProfile::SamplingGlyphPrecision);
         CHECK(discardedCfg.timing.glyphSet == md::GlyphSet::GlyphPrecision);
 
-        using Profile = md::TimingProfile;
-        CHECK(md::parseTimingProfileName(L"Stable") == Profile::SamplingActiveVertex);
+        CHECK(md::parseTimingProfileName(L"Stable") == Profile::SamplingActiveVertexFast);
+        for (const auto obsolete : {Profile::SamplingActiveVertex, Profile::SamplingTransition30, Profile::SamplingForcedLod}) {
+            const auto* key = md::timingProfileKeyName(obsolete);
+            CHECK(md::parseTimingProfileName(key) == obsolete);
+            WritePrivateProfileStringW(L"Timing", L"Profile", key, cfgPath.c_str());
+            CHECK(md::loadConfig().timing.profile == Profile::SamplingActiveVertexFast);
+        }
         const struct { Profile profile; const wchar_t* key; } activeProfiles[] = {
-            {Profile::SamplingActiveVertex, L"SamplingActiveVertex"},
-            {Profile::SamplingTransition30, L"SamplingTransition30"},
             {Profile::SamplingActiveVertexFast, L"SamplingActiveVertexFast"},
-            {Profile::SamplingForcedLod, L"SamplingForcedLod"},
+            {Profile::SamplingClosurePrecision, L"SamplingClosurePrecision"},
+            {Profile::SamplingBevelPrecision, L"SamplingBevelPrecision"},
+            {Profile::SamplingFastStrokeStart, L"SamplingFastStrokeStart"},
         };
         for (const auto& [profile, key] : activeProfiles) {
             CHECK(md::parseTimingProfileName(key) == profile);
@@ -1266,12 +1350,14 @@ void testAdaptiveVelocityAndTimingProfiles() {
             md::applyTimingPreset(discardedCfg.timing, profile);
             CHECK(md::saveConfig(discardedCfg));
             const auto loaded = md::loadConfig().timing;
-            CHECK(loaded.version == 34 && loaded.profile == profile && loaded.appliedProfile == profile);
-            CHECK(loaded.activeVertexProtection);
-            CHECK(loaded.holdCtrlThroughout == (profile == Profile::SamplingTransition30));
-            CHECK(loaded.holdCtrlMoveToPressMs == (profile == Profile::SamplingTransition30 ? 30 : -1));
-            CHECK(loaded.reduceActiveVertexDwell == (profile == Profile::SamplingActiveVertexFast));
-            CHECK(loaded.glyphLod == (profile == Profile::SamplingForcedLod ? md::GlyphLod::Forced : md::GlyphLod::Original));
+            CHECK(loaded.version == 35 && loaded.profile == profile && loaded.appliedProfile == profile);
+            CHECK(loaded.activeVertexProtection && loaded.reduceActiveVertexDwell && !loaded.holdCtrlThroughout);
+            CHECK(loaded.holdCtrlMoveToPressMs == -1 && loaded.glyphLod == md::GlyphLod::Original);
+            CHECK(loaded.closurePrecision == (profile == Profile::SamplingClosurePrecision));
+            CHECK(loaded.bevelPrecision == (profile == Profile::SamplingBevelPrecision));
+            CHECK(loaded.postPressSettleMs == (profile == Profile::SamplingFastStrokeStart ? 18 : 24));
+            WritePrivateProfileStringW(L"Timing", L"Version", L"34", cfgPath.c_str());
+            CHECK(md::loadConfig().timing.profile == Profile::SamplingActiveVertexFast);
         }
         const auto historicalSafe = md::makeTimingPreset(Profile::SamplingHoldCtrlSafe);
         const auto historicalFast = md::makeTimingPreset(Profile::SamplingHoldCtrlFast);
@@ -1284,8 +1370,9 @@ void testAdaptiveVelocityAndTimingProfiles() {
 
         DeleteFileW(cfgPath.c_str());
         md::AppConfig freshCfg = md::loadConfig();
-        CHECK(freshCfg.timing.profile == Profile::SamplingActiveVertex && freshCfg.timing.activeVertexProtection);
-        CHECK(freshCfg.timing.version == 34 && freshCfg.timing.interpolationMode == 10);
+        CHECK(freshCfg.timing.profile == Profile::SamplingActiveVertexFast);
+        CHECK(freshCfg.timing.activeVertexProtection && freshCfg.timing.reduceActiveVertexDwell);
+        CHECK(freshCfg.timing.version == 35 && freshCfg.timing.interpolationMode == 10);
         CHECK(freshCfg.timing.glyphSet == md::GlyphSet::GlyphPrecision);
         CHECK(freshCfg.timing.cruiseStepPx == 12.0);
         CHECK(freshCfg.timing.precisionExperiment == md::PrecisionExperiment::GlyphPrecision);
@@ -1679,6 +1766,55 @@ struct HypothesisMetrics {
     size_t segSampleTrials = 0;
 };
 
+std::vector<md::Vec2> sampleHypothesis(const StrokeTrace& s, TestHypothesis h, double ph = 0.0) {
+    std::vector<md::Vec2> pred;
+    if (s.moves.empty()) return pred;
+    auto runPer = [&](double period, bool strokeRel) {
+        const double origin = strokeRel ? s.tDown : (ph * period);
+        auto tick = static_cast<std::int64_t>(std::floor((s.tDown - origin) / period));
+        size_t cur = 0;
+        for (;; ++tick) {
+            const double at = origin + static_cast<double>(tick) * period;
+            if (at >= s.tUp) break;
+            if (at < s.tDown) continue;
+            while (cur + 1 < s.moves.size() && s.moves[cur + 1].tMs <= at) ++cur;
+            appendTraceSample(pred, {s.moves[cur].x, s.moves[cur].y});
+        }
+    };
+    if (h == TestHypothesis::Global33) runPer(1000.0 / 30.0, false);
+    else if (h == TestHypothesis::Global38) runPer(38.0, false);
+    else if (h == TestHypothesis::Global40) runPer(40.0, false);
+    else if (h == TestHypothesis::Stroke48) runPer(48.0, true);
+    else if (h == TestHypothesis::Stroke495) runPer(49.5, true);
+    else if (h == TestHypothesis::Stroke505) runPer(50.5, true);
+    else if (h == TestHypothesis::Elapsed46) {
+        appendTraceSample(pred, {s.moves[0].x, s.moves[0].y});
+        double last = s.tDown;
+        for (size_t i = 1; i < s.moves.size(); ++i) {
+            if (s.moves[i].tMs - last >= 46.0) {
+                appendTraceSample(pred, {s.moves[i].x, s.moves[i].y});
+                last = s.moves[i].tMs;
+            }
+        }
+    } else if (h == TestHypothesis::Coalesce50) {
+        appendTraceSample(pred, {s.moves[0].x, s.moves[0].y});
+        for (size_t first = 1; first < s.moves.size();) {
+            const double flush = s.moves[first].tMs + 50.0;
+            if (flush >= s.tUp) break;
+            size_t last = first;
+            while (last + 1 < s.moves.size() && s.moves[last + 1].tMs < flush) ++last;
+            appendTraceSample(pred, {s.moves[last].x, s.moves[last].y});
+            first = last + 1;
+        }
+    } else if (h == TestHypothesis::Displacement3) {
+        for (const auto& move : s.moves) {
+            const md::Vec2 p{move.x, move.y};
+            if (pred.empty() || traceDist(pred.back(), p) >= 3.0) appendTraceSample(pred, p);
+        }
+    }
+    return pred;
+}
+
 HypothesisMetrics evaluateHypothesis(const std::vector<StrokeTrace>& traces, TestHypothesis h,
                                      bool ignoreSeamTips = false, bool detail = false, size_t repeatStride = 0,
                                      double normScalePx = 0.0) {
@@ -1694,51 +1830,7 @@ HypothesisMetrics evaluateHypothesis(const std::vector<StrokeTrace>& traces, Tes
     for (int pi = 0; pi < nPh; ++pi) {
         const double ph = static_cast<double>(pi) / static_cast<double>(nPh);
         for (const auto& s : traces) {
-            std::vector<md::Vec2> pred;
-            auto runPer = [&](double period, bool strokeRel) {
-                const double origin = strokeRel ? s.tDown : (ph * period);
-                auto tick = static_cast<std::int64_t>(std::floor((s.tDown - origin) / period));
-                size_t cur = 0;
-                for (;; ++tick) {
-                    const double at = origin + static_cast<double>(tick) * period;
-                    if (at >= s.tUp) break;
-                    if (at < s.tDown) continue;
-                    while (cur + 1 < s.moves.size() && s.moves[cur + 1].tMs <= at) ++cur;
-                    appendTraceSample(pred, {s.moves[cur].x, s.moves[cur].y});
-                }
-            };
-            if (h == TestHypothesis::Global33) runPer(1000.0 / 30.0, false);
-            else if (h == TestHypothesis::Global38) runPer(38.0, false);
-            else if (h == TestHypothesis::Global40) runPer(40.0, false);
-            else if (h == TestHypothesis::Stroke48) runPer(48.0, true);
-            else if (h == TestHypothesis::Stroke495) runPer(49.5, true);
-            else if (h == TestHypothesis::Stroke505) runPer(50.5, true);
-            else if (h == TestHypothesis::Elapsed46) {
-                appendTraceSample(pred, {s.moves[0].x, s.moves[0].y});
-                double last = s.tDown;
-                for (size_t i = 1; i < s.moves.size(); ++i) {
-                    if (s.moves[i].tMs - last >= 46.0) {
-                        appendTraceSample(pred, {s.moves[i].x, s.moves[i].y});
-                        last = s.moves[i].tMs;
-                    }
-                }
-            } else if (h == TestHypothesis::Coalesce50) {
-                appendTraceSample(pred, {s.moves[0].x, s.moves[0].y});
-                for (size_t first = 1; first < s.moves.size();) {
-                    const double flush = s.moves[first].tMs + 50.0;
-                    if (flush >= s.tUp) break;
-                    size_t last = first;
-                    while (last + 1 < s.moves.size() && s.moves[last + 1].tMs < flush) ++last;
-                    appendTraceSample(pred, {s.moves[last].x, s.moves[last].y});
-                    first = last + 1;
-                }
-            } else if (h == TestHypothesis::Displacement3) {
-                for (const auto& move : s.moves) {
-                    const md::Vec2 p{move.x, move.y};
-                    if (pred.empty() || traceDist(pred.back(), p) >= 3.0) appendTraceSample(pred, p);
-                }
-            }
-
+            const auto pred = sampleHypothesis(s, h, ph);
             const double strokeRmse = traceSymRmse(s.intended, pred, result.worstPathPx);
             sumRmse += strokeRmse;
             if (repeatStride != 0) {
@@ -2896,13 +2988,13 @@ void testSamplingPrecisionProfiles() {
     const md::TimingConfig pGlyphPrecision = md::makeTimingPreset(md::TimingProfile::SamplingGlyphPrecision);
     const md::TimingConfig pScaleAware = md::makeTimingPreset(md::TimingProfile::SamplingScaleAwarePrecision);
     const md::TimingConfig pPrecisionEff = md::makeTimingPreset(md::TimingProfile::SamplingPrecisionEfficiency);
-    CHECK(pGlyphPrecision.version == 34);
+    CHECK(pGlyphPrecision.version == 35);
     CHECK(pGlyphPrecision.glyphSet == md::GlyphSet::GlyphPrecision);
     CHECK(pGlyphPrecision.precisionExperiment == md::PrecisionExperiment::GlyphPrecision);
-    CHECK(pScaleAware.version == 34);
+    CHECK(pScaleAware.version == 35);
     CHECK(pScaleAware.glyphSet == md::GlyphSet::GlyphPrecision);
     CHECK(pScaleAware.precisionExperiment == md::PrecisionExperiment::ScaleAwarePrecision);
-    CHECK(pPrecisionEff.version == 34);
+    CHECK(pPrecisionEff.version == 35);
     CHECK(pPrecisionEff.glyphSet == md::GlyphSet::GlyphPrecision);
     CHECK(pPrecisionEff.precisionExperiment == md::PrecisionExperiment::PrecisionEfficiency);
     const md::TimingConfig profiles[] = {
@@ -2958,7 +3050,7 @@ void testSamplingPrecisionProfiles() {
     }
     CHECK(md::parseTimingProfileName(L"SamplingMovementPrecision") == md::TimingProfile::SamplingMovementPrecision);
     CHECK(md::parseTimingProfileName(L"SamplingEndpointClosurePrecision") == md::TimingProfile::SamplingEndpointClosurePrecision);
-    CHECK(pMovementFast.version == 34);
+    CHECK(pMovementFast.version == 35);
     CHECK(pBalanced.precisionExperiment == md::PrecisionExperiment::None);
     CHECK(pFast2000.precisionExperiment == md::PrecisionExperiment::None);
     CHECK(pMovement.interpolationMode == 10 && pEndpoint.interpolationMode == 10);
@@ -4177,32 +4269,160 @@ void testGlyphLod1034() {
     }
 }
 
-void testExperimentMatrix1034() {
+bool sameStrokeTiming(const StrokeTrace& reference, const StrokeTrace& actual) {
+    return reference.tUp - reference.tDown == actual.tUp - actual.tDown &&
+           std::equal(reference.moves.begin(), reference.moves.end(), actual.moves.begin(), actual.moves.end(),
+                      [&](const auto& a, const auto& b) {
+                          return a.x == b.x && a.y == b.y && a.tMs - reference.tDown == b.tMs - actual.tDown;
+                      });
+}
+
+bool sameStrokeWindow1035(const StrokeTrace& a, size_t aStart, size_t aEnd,
+                          const StrokeTrace& b, size_t bStart, size_t bEnd) {
+    if (aStart >= aEnd || bStart >= bEnd) return false;
+    return std::equal(a.moves.begin() + aStart, a.moves.begin() + aEnd,
+                      b.moves.begin() + bStart, b.moves.begin() + bEnd,
+                      [&](const auto& x, const auto& y) {
+                          return x.x == y.x && x.y == y.y &&
+                                 x.tMs - a.moves[aStart].tMs == y.tMs - b.moves[bStart].tMs;
+                      });
+}
+
+std::vector<size_t> vertexArrivals1035(const StrokeTrace& trace) {
+    std::vector<size_t> arrivals;
+    auto it = trace.moves.begin();
+    for (const auto& vertex : trace.intended) {
+        it = std::find_if(it, trace.moves.end(), [&](const auto& p) {
+            return p.x == std::lround(vertex.x) && p.y == std::lround(vertex.y);
+        });
+        if (it == trace.moves.end()) break;
+        arrivals.push_back(static_cast<size_t>(it - trace.moves.begin()));
+    }
+    return arrivals;
+}
+
+bool checkPrecisionFootprint1035(const StrokeTrace& reference, const StrokeTrace& actual, bool closure) {
+    const auto a = vertexArrivals1035(reference);
+    const auto b = vertexArrivals1035(actual);
+    CHECK(a.size() == reference.intended.size() && a.size() == b.size());
+    if (a.size() != reference.intended.size() || a.size() != b.size()) return false;
+    const auto terminal = a.size() - 1;
+    CHECK(reference.moves.front().x == actual.moves.front().x && reference.moves.front().y == actual.moves.front().y);
+    if (closure) {
+        CHECK(terminal == 12);
+        if (terminal != 12) return false;
+        CHECK(sameStrokeWindow1035(reference, 0, a[1] + 1, actual, 0, b[1] + 1));
+        CHECK(sameStrokeWindow1035(reference, a[2], a[11] + 1, actual, b[2], b[11] + 1));
+        if (b.back() + 1 < actual.moves.size()) {
+            CHECK(actual.moves.back().x == actual.moves[b.back()].x && actual.moves.back().y == actual.moves[b.back()].y);
+            return true;
+        }
+        return false;
+    }
+    CHECK(sameStrokeWindow1035(reference, a.back(), reference.moves.size(), actual, b.back(), actual.moves.size()));
+    CHECK(reference.tUp - reference.moves[a.back()].tMs == actual.tUp - actual.moves[b.back()].tMs);
+    return false;
+}
+
+void checkStrokeTransitions1035(const std::vector<md::ScheduledInputEvent>& events, size_t strokeCount, int settleMs,
+                                std::uint64_t baselineFingerprint) {
+    auto isMouse = [](const auto& ev, DWORD flag) {
+        return ev.input.type == INPUT_MOUSE && (ev.input.mi.dwFlags & flag) != 0;
+    };
+    auto isCtrl = [](const auto& ev, bool up) {
+        return ev.input.type == INPUT_KEYBOARD && ev.input.ki.wVk == VK_CONTROL &&
+               ((ev.input.ki.dwFlags & KEYEVENTF_KEYUP) != 0) == up;
+    };
+    size_t downs = 0;
+    double previousUp = 0.0;
+    for (size_t i = 0; i + 3 < events.size(); ++i) {
+        const auto& ev = events[i];
+        if (isMouse(ev, MOUSEEVENTF_LEFTUP)) {
+            previousUp = ev.timestampMs;
+            CHECK(isCtrl(events[i + 1], true));
+            CHECK(events[i + 1].timestampMs - ev.timestampMs == (i == 0 ? 0.0 : 12.0));
+        }
+        if (isMouse(ev, MOUSEEVENTF_LEFTDOWN)) {
+            CHECK(i >= 2);
+            if (i < 2) return;
+            CHECK(isMouse(events[i - 2], MOUSEEVENTF_MOVE) && isCtrl(events[i - 1], false));
+            CHECK(events[i - 2].timestampMs - previousUp == (downs == 0 ? 0.0 : 48.0));
+            CHECK(events[i - 1].timestampMs - events[i - 2].timestampMs == (downs == 0 ? 52.0 : 22.0));
+            CHECK(ev.timestampMs - events[i - 1].timestampMs == 15.0);
+            CHECK(isMouse(events[i + 1], MOUSEEVENTF_MOVE) && events[i + 1].timestampMs - ev.timestampMs >= settleMs);
+            ++downs;
+        }
+    }
+    CHECK(downs == strokeCount);
+    if (settleMs == 24) return;
+    auto normalized = events;
+    downs = 0;
+    for (auto& ev : normalized) {
+        ev.timestampMs += (24 - settleMs) * static_cast<double>(downs);
+        if (isMouse(ev, MOUSEEVENTF_LEFTDOWN)) ++downs;
+    }
+    CHECK(scheduleFingerprint(normalized) == baselineFingerprint);
+}
+
+void logExperimentModel1035(const md::DrawingPlan& plan, const std::vector<StrokeTrace>& traces,
+                            TestHypothesis model, const char* modelName) {
+    const auto m = evaluateHypothesis(traces, model, false, true, 0, plan.glyphHeightPx);
+    double startPx = 0.0, endPx = 0.0, bJoinPx = 0.0, bClosurePx = 0.0, dBevelPx = 0.0;
+    for (size_t i = 0; i < traces.size(); ++i) {
+        const auto& trace = traces[i];
+        auto pred = sampleHypothesis(trace, model);
+        if (pred.empty()) continue;
+        startPx = std::max(startPx, traceDist(pred.front(), trace.intended.front()));
+        endPx = std::max(endPx, traceDist(pred.back(), trace.intended.back()));
+        if (plan.strokeGlyphs[i] == 'B' && trace.intended.size() == 13) {
+            bClosurePx = std::max(bClosurePx, traceDist(pred.back(), trace.intended.back()));
+            const auto& join = trace.intended[1];
+            const auto passed = std::find_if(pred.begin(), pred.end(), [&](md::Vec2 p) {
+                return p.x >= (join.x + trace.intended[2].x) * 0.5;
+            });
+            if (passed != pred.end()) pred.erase(passed + 1, pred.end());
+            bJoinPx = std::max(bJoinPx, tracePolyDist(join, pred));
+        } else if (plan.strokeGlyphs[i] == 'D' && trace.intended.size() == 8) {
+            for (size_t j : {2, 3, 4, 5}) dBevelPx = std::max(dBevelPx, tracePolyDist(trace.intended[j], pred));
+        }
+    }
+    std::printf(" %s=%.4f/%.2f/%.2f/%.2f", modelName, m.normGeoError, m.segmentCoveragePct, startPx, endPx);
+    if (std::find(plan.strokeGlyphs.begin(), plan.strokeGlyphs.end(), 'B') != plan.strokeGlyphs.end()) {
+        std::printf("(B:%.2f/%.2fpx)", bJoinPx, bClosurePx);
+    }
+    if (std::find(plan.strokeGlyphs.begin(), plan.strokeGlyphs.end(), 'D') != plan.strokeGlyphs.end()) {
+        std::printf("(D:%.2fpx)", dBevelPx);
+    }
+}
+
+void testExperimentMatrix1035() {
     using Profile = md::TimingProfile;
     const md::ScreenRect rects[] = {{25, 838, 242, 1056}, {10, 570, 155, 715}};
     const struct {
         const wchar_t* text;
         struct { std::uint64_t schedule, plan; } archived[2];
     } cases[] = {
-        {L"LLLLLLLL SSSSSSSS", {{0x8cbfb6fc52f06297ULL, 0xe25929a45c370f35ULL}, {0x99eee226e820b987ULL, 0x10659b754d936697ULL}}},
-        {L"55555555 99999999", {{0xb73145f0b7f638d4ULL, 0xfcd369d7a72fb484ULL}, {0x289ac2426b0fbd57ULL, 0x4e63cbf19a3a38f6ULL}}},
-        {L"BBBBBB DDDD",      {{0xeb26b3ea2d8b3849ULL, 0x529519c799ad34d8ULL}, {0x7a25ed505bbae7e4ULL, 0xcd51fe54ef12e008ULL}}},
-        {L"BBBBBBBB DDDDDDDD", {{0xfa648bf0f651daeeULL, 0x52dd24692da0fcfdULL}, {0x6aba1aaab1beba92ULL, 0xfb0cf590d8d3c381ULL}}},
-        {L"LS59LS59 UFEAGQ",  {{0x3bbe9330f4407775ULL, 0xe5158f93357a9f4eULL}, {0x53af747843c5ef4fULL, 0x2453dd0f6140dad1ULL}}},
-        {L"STOP FEEDING MID", {{0x3b7cb38df7f4b0c0ULL, 0xa187c026018bde21ULL}, {0x56ca27625abc375aULL, 0xddf574ff985bcd11ULL}}},
-        {L"I HAVE A BIG DICK", {{0xebc1821d5c509f59ULL, 0xa8cded333d5bf6e5ULL}, {0x787d8b833d5ecbc3ULL, 0x7c943b21d9d7093ULL}}},
-        {L"UNDERSTAND",       {{0x15b67faa10433fe0ULL, 0x1477a320679610d7ULL}, {0x6ad84596eefaea63ULL, 0x401cf0b9c83610d2ULL}}},
-        {L"BUY BKB",          {{0x11a8e94e53e13299ULL, 0x4877bbd26498639eULL}, {0xe52a90952f54e1c6ULL, 0x96d4a2373ab8121dULL}}},
+        {L"BBBBBB DDDD", {{0x274eaa58aca02cacULL, 0x529519c799ad34d8ULL}, {0x97e66bcc3354b848ULL, 0xcd51fe54ef12e008ULL}}},
+        {L"BBBBBBBB DDDDDDDD", {{0x89ef39ea236d2f8eULL, 0x52dd24692da0fcfdULL}, {0xef125339263af8d9ULL, 0xfb0cf590d8d3c381ULL}}},
+        {L"IIIIIIII", {{0xe230e0827684e4c1ULL, 0x6c05a70c1df3df1dULL}, {0x4026c514e2f638d0ULL, 0xb63a9d174438064dULL}}},
+        {L"HHHHHHHH", {{0x1185af54069e2930ULL, 0x44ae6c845503f1fdULL}, {0x4d4fb02e55ffb4beULL, 0x134e39c48d2f2a40ULL}}},
+        {L"UUUUUUUU", {{0x3639c6d887e93f50ULL, 0x42e1cc902fbf9859ULL}, {0xdba479b94bcb88a3ULL, 0xb276fa475281a624ULL}}},
+        {L"EEEEEEEE FFFFFFFF", {{0x4b5ce8e7118c0dd9ULL, 0xc8738b5347ac66e1ULL}, {0xa3304325e94cb0e3ULL, 0x5677ed81704619e6ULL}}},
+        {L"LS59LS59 UFEAGQ", {{0x74d781cb77479757ULL, 0xe5158f93357a9f4eULL}, {0xd1e71f1ddab3395dULL, 0x2453dd0f6140dad1ULL}}},
+        {L"STOP FEEDING MID", {{0xfdd144c2f4dda86eULL, 0xa187c026018bde21ULL}, {0xf47ae3ad21b1a4fbULL, 0xddf574ff985bcd11ULL}}},
+        {L"I HAVE A BIG DICK", {{0xebd6a6b36ab22426ULL, 0xa8cded333d5bf6e5ULL}, {0x64b3f134e58d5783ULL, 0x07c943b21d9d7093ULL}}},
+        {L"UNDERSTAND", {{0xb64c8f75ce03cb49ULL, 0x1477a320679610d7ULL}, {0x22d5035628c6b55eULL, 0x401cf0b9c83610d2ULL}}},
+        {L"BUY BKB", {{0xecd59c0762d7ce8cULL, 0x4877bbd26498639eULL}, {0x102fd38daec19041ULL, 0x96d4a2373ab8121dULL}}},
     };
     const struct { const char* name; md::TimingConfig cfg; } profiles[] = {
-        {"Stable", md::makeTimingPreset(Profile::SamplingActiveVertex)},
-        {"A", md::makeTimingPreset(Profile::SamplingTransition30)},
-        {"B", md::makeTimingPreset(Profile::SamplingActiveVertexFast)},
-        {"C", md::makeTimingPreset(Profile::SamplingForcedLod)},
+        {"Stable", md::makeTimingPreset(Profile::SamplingActiveVertexFast)},
+        {"A", md::makeTimingPreset(Profile::SamplingClosurePrecision)},
+        {"B", md::makeTimingPreset(Profile::SamplingBevelPrecision)},
+        {"C", md::makeTimingPreset(Profile::SamplingFastStrokeStart)},
     };
+    const SyntheticClientLagConfig delayedPress{"LeftDown22", 0.0, 0.0, 0.0, 22.0, 0.0, 0.0};
     const SyntheticClientLagConfig lags[] = {
-        {"Nominal", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0},
-        {"Delayed24", 24.0, 12.0, 4.0, 0.0, 8.0, 0.0},
+        {"Nominal"}, delayedPress, {"Delayed24", 24.0, 12.0, 4.0, 0.0, 8.0, 0.0},
         {"Polled", 20.0, 10.0, 4.0, 0.0, 6.0, 1000.0 / 30.0},
     };
     const struct { const char* name; TestHypothesis model; } models[] = {
@@ -4212,88 +4432,92 @@ void testExperimentMatrix1034() {
     const auto& baseCfg = profiles[0].cfg;
     CHECK(baseCfg.glyphSet == md::GlyphSet::GlyphPrecision && baseCfg.precisionExperiment == md::PrecisionExperiment::GlyphPrecision);
     CHECK(baseCfg.interpolationMode == 10 && baseCfg.cruiseStepPx == 12.0 && baseCfg.moveStepMs == 6);
-    std::printf("\n=== 1.0.34 offline experiment matrix (ccfdc63 Active Vertex control) ===\n");
-    std::printf("Model columns: normalized error/segment coverage%% vs own geometry; shape: max bidirectional vertex deviation (px); "
-                "lag columns: connectors/missing starts/missing ends/max off-path px\n");
+    std::printf("\n=== 1.0.35 offline experiment matrix (27da75e Active Vertex Fast control; not live results) ===\n");
+    std::printf("Sampler: normalized error/coverage%%/worst start px/worst end px (B: worst join/closure; D: worst bevel); "
+                "~22 delays LEFTDOWN only before sampling; lag: connectors/missing starts/missing ends/max off-path px\n");
+    bool changedClosure = false, changedBevelB = false, changedBevelD = false;
     for (size_t ri = 0; ri < 2; ++ri) {
         const auto& rect = rects[ri];
+        std::array<double, 4> totals{};
         for (const auto& entry : cases) {
             const auto basePlan = md::planDrawing(entry.text, rect, baseCfg.glyphSet);
-            const auto baseline = md::collectScheduledEventsForTest(basePlan, baseCfg, POINT{10, 10}, true);
-            CHECK(scheduleFingerprint(baseline) == entry.archived[ri].schedule);
-            CHECK(planFingerprint(basePlan) == entry.archived[ri].plan);
+            const auto& archive = entry.archived[ri];
             const auto baseEst = md::estimateExecution(basePlan, baseCfg);
-            for (const auto& [name, cfg] : profiles) {
-                CHECK(cfg.activeVertexProtection && cfg.glyphSet == baseCfg.glyphSet &&
-                      cfg.precisionExperiment == baseCfg.precisionExperiment);
+            double releaseGap = 0.0;
+            const auto baseTraces = extractStrokeTraces(basePlan, baseCfg, releaseGap);
+            for (size_t pi = 0; pi < totals.size(); ++pi) {
+                const auto& [name, cfg] = profiles[pi];
+                CHECK(cfg.closurePrecision == (pi == 1) && cfg.bevelPrecision == (pi == 2));
+                CHECK(cfg.postPressSettleMs == (pi == 3 ? 18 : 24));
+                CHECK(cfg.activeVertexProtection && cfg.reduceActiveVertexDwell && !cfg.holdCtrlThroughout);
                 const auto plan = md::planDrawing(entry.text, rect, cfg.glyphSet, cfg.glyphLod);
+                CHECK(planFingerprint(plan) == archive.plan && plan.strokeGlyphs == basePlan.strokeGlyphs);
+                CHECK(plan.strokeGlyphs.size() == plan.strokes.size());
+                if (plan.strokeGlyphs.size() != plan.strokes.size()) continue;
+                const auto events = md::collectScheduledEventsForTest(plan, cfg, POINT{10, 10}, true);
                 const auto est = md::estimateExecution(plan, cfg);
-                CHECK(plan.lines == basePlan.lines && plan.glyphHeightPx == basePlan.glyphHeightPx &&
-                      plan.glyphWidthScalePx == basePlan.glyphWidthScalePx && plan.strokes.size() == basePlan.strokes.size());
-                auto withoutProtection = cfg;
-                withoutProtection.activeVertexProtection = false;
-                const auto inactiveEst = md::estimateExecution(plan, withoutProtection);
-                CHECK(est.moveEvents >= inactiveEst.moveEvents);
-                const size_t addedMoves = est.moveEvents >= inactiveEst.moveEvents ? est.moveEvents - inactiveEst.moveEvents : 0;
-                CHECK(addedMoves % 2 == 0);
-                const size_t retraces = addedMoves / 2;
-                double shapePx = 0.0;
-                if (cfg.glyphLod == md::GlyphLod::Forced) {
-                    CHECK(scheduleFingerprint(md::collectScheduledEventsForTest(basePlan, cfg, POINT{10, 10}, true)) ==
-                          entry.archived[ri].schedule);
-                    for (size_t i = 0; i < std::min(plan.strokes.size(), basePlan.strokes.size()); ++i) {
-                        const auto& original = basePlan.strokes[i];
-                        const auto& selected = plan.strokes[i];
-                        for (auto p : original) shapePx = std::max(shapePx, tracePolyDist(p, selected));
-                        for (auto p : selected) shapePx = std::max(shapePx, tracePolyDist(p, original));
-                    }
-                } else {
-                    CHECK(planFingerprint(plan) == entry.archived[ri].plan);
-                }
-                if (cfg.holdCtrlThroughout) {
-                    checkHoldCtrlSchedule(plan, cfg, 30, md::collectScheduledEventsForTest(basePlan, baseCfg, POINT{10, 10}, false),
-                                          md::collectScheduledEventsForTest(plan, cfg, POINT{10, 10}, false));
-                    CHECK(!plan.strokes.empty());
-                    const double savedMs = 7.0 * (static_cast<double>(plan.strokes.size()) - 1.0);
+                const auto traces = extractStrokeTraces(plan, cfg, releaseGap);
+                CHECK(traces.size() == plan.strokes.size() && traces.size() == baseTraces.size());
+                if (traces.size() != plan.strokes.size() || traces.size() != baseTraces.size()) continue;
+                const double savedMs = (24 - cfg.postPressSettleMs) * static_cast<double>(traces.size());
+                CHECK(est.transitionDurationMs + savedMs == baseEst.transitionDurationMs);
+                if (savedMs != 0.0) {
                     CHECK(est.durationMs + savedMs == baseEst.durationMs);
-                    CHECK(est.transitionDurationMs + savedMs == baseEst.transitionDurationMs);
                     CHECK(est.moveDurationMs == baseEst.moveDurationMs && est.dwellDurationMs == baseEst.dwellDurationMs);
                 }
-                if (cfg.reduceActiveVertexDwell) {
-                    const double savedMs = baseEst.durationMs - est.durationMs;
-                    CHECK(savedMs >= 0.0 && savedMs <= 4.0 * retraces);
-                    CHECK(est.transitionDurationMs == baseEst.transitionDurationMs && est.moveDurationMs == baseEst.moveDurationMs);
-                    CHECK(est.moveEvents == baseEst.moveEvents && est.dwellDurationMs + savedMs == baseEst.dwellDurationMs);
-                }
-
-                double releaseGap = 0.0;
-                const auto traces = extractStrokeTraces(plan, cfg, releaseGap);
-                CHECK(traces.size() == plan.strokes.size());
-                if (traces.size() > 1) CHECK(releaseGap == 48.0);
-                for (const auto& trace : traces) {
+                checkStrokeTransitions1035(events, traces.size(), cfg.postPressSettleMs, archive.schedule);
+                size_t changedStrokes = 0, vertices = 0, closureReturns = 0;
+                for (size_t i = 0; i < traces.size(); ++i) {
+                    const auto& trace = traces[i];
+                    const auto& reference = baseTraces[i];
+                    const char glyph = plan.strokeGlyphs[i];
+                    vertices += trace.intended.size();
                     for (const auto& move : trace.moves) {
                         CHECK(tracePolyDist({move.x, move.y}, trace.intended) <= std::sqrt(0.5) + 1e-6);
                     }
+                    if (savedMs != 0.0 || sameStrokeTiming(reference, trace)) continue;
+                    ++changedStrokes;
+                    CHECK((cfg.closurePrecision && glyph == 'B') || (cfg.bevelPrecision && (glyph == 'B' || glyph == 'D')));
+                    changedClosure |= cfg.closurePrecision && glyph == 'B';
+                    changedBevelB |= cfg.bevelPrecision && glyph == 'B';
+                    changedBevelD |= cfg.bevelPrecision && glyph == 'D';
+                    closureReturns += checkPrecisionFootprint1035(reference, trace, cfg.closurePrecision);
                 }
-                size_t vertices = 0;
-                for (const auto& stroke : plan.strokes) vertices += stroke.size();
-                std::printf("%dx%d %-21ls %-6s ms=%.3f (move=%.3f dwell=%.3f trans=%.3f) moves=%zu retraces=%zu vertices=%zu strokes=%zu shape=%.4f",
-                            rect.width(), rect.height(), entry.text, name, est.durationMs, est.moveDurationMs, est.dwellDurationMs,
-                            est.transitionDurationMs, est.moveEvents, retraces, vertices, plan.strokes.size(), shapePx);
+                if (savedMs == 0.0 && changedStrokes == 0) CHECK(scheduleFingerprint(events) == archive.schedule);
+                if (savedMs != 0.0) changedStrokes = traces.size();
+                totals[pi] += est.durationMs;
+                std::printf("%dx%d %-21ls %-6s ms=%.3f (%+.3f vs Stable; move=%.3f dwell=%.3f trans=%.3f) events=%zu moves=%zu vertices=%zu strokes=%zu changed=%zu closureReturns=%zu",
+                            rect.width(), rect.height(), entry.text, name, est.durationMs, est.durationMs - baseEst.durationMs,
+                            est.moveDurationMs, est.dwellDurationMs, est.transitionDurationMs, est.inputEvents, est.moveEvents,
+                            vertices, plan.strokes.size(), changedStrokes, closureReturns);
+                auto delayed = traces;
+                for (auto& trace : delayed) {
+                    trace.tDown += delayedPress.leftDownDelayMs;
+                    const auto after = std::upper_bound(trace.moves.begin(), trace.moves.end(), trace.tDown,
+                                                       [](double t, const auto& move) { return t < move.tMs; });
+                    trace.moves.erase(trace.moves.begin(), after - 1);
+                    trace.moves.front().tMs = trace.tDown;
+                }
                 for (const auto& [modelName, model] : models) {
-                    const auto m = evaluateHypothesis(traces, model, false, true, 0, plan.glyphHeightPx);
-                    std::printf(" %s=%.4f/%.2f", modelName, m.normGeoError, m.segmentCoveragePct);
+                    logExperimentModel1035(plan, traces, model, modelName);
+                    std::printf(" ~22");
+                    logExperimentModel1035(plan, delayed, model, modelName);
                 }
                 for (const auto& lag : lags) {
                     const auto m = evaluateFullStreamTransitionRobustness(plan, cfg, lag);
                     std::printf(" %s=%zu/%zu/%zu/%.2f", lag.name, m.unintendedConnectorCount, m.missingStarts,
                                 m.missingEndpoints, m.maxOffPathPx);
-                    if (lag.cursorCommitDelayMs == 0.0) CHECK(m.unintendedConnectorCount == 0);
+                    if (&lag == &lags[0]) CHECK(m.unintendedConnectorCount == 0);
                 }
                 std::printf("\n");
             }
         }
+        for (size_t pi = 0; pi < totals.size(); ++pi) {
+            std::printf("%dx%d total %-6s %.3f ms (%+.3f vs Stable)\n", rect.width(), rect.height(),
+                        profiles[pi].name, totals[pi], totals[pi] - totals[0]);
+        }
     }
+    CHECK(changedClosure && changedBevelB && changedBevelD);
 }
 
 } // namespace
@@ -4324,7 +4548,7 @@ int main() {
     testTransitionSettling1034();
     testActiveVertexDwell1034();
     testGlyphLod1034();
-    testExperimentMatrix1034();
+    testExperimentMatrix1035();
 
     Gdiplus::GdiplusShutdown(token);
 

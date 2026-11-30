@@ -695,6 +695,7 @@ DrawingPlan planDrawing(const std::wstring& rawText,
                 ps = cleanSparseVertices(ps);
                 if (ps.size() >= 2) {
                     allStrokes.push_back(std::move(ps));
+                    plan.strokeGlyphs.push_back(g->ch);
                 }
             }
             cursorX += g->width * chosenScaleX;

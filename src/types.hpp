@@ -100,7 +100,10 @@ enum class TimingProfile {
     SamplingAdaptiveGlyph = 35,
     SamplingTransition30 = 36,
     SamplingActiveVertexFast = 37,
-    SamplingForcedLod = 38
+    SamplingForcedLod = 38,
+    SamplingClosurePrecision = 39,
+    SamplingBevelPrecision = 40,
+    SamplingFastStrokeStart = 41
 };
 
 enum class GlyphLod {
@@ -120,7 +123,7 @@ enum class PrecisionExperiment {
 };
 
 struct TimingConfig {
-    int version = 34;
+    int version = 35;
     ExecutionMode executionMode = ExecutionMode::ScheduleQpc;
     PrecisionExperiment precisionExperiment = PrecisionExperiment::None;
     TimingProfile profile = TimingProfile::Reference1014;
@@ -131,6 +134,8 @@ struct TimingConfig {
     int holdCtrlMoveToPressMs = -1;
     bool activeVertexProtection = false;
     bool reduceActiveVertexDwell = false;
+    bool closurePrecision = false;
+    bool bevelPrecision = false;
     GlyphLod glyphLod = GlyphLod::Original;
     int initialSettleMs = 70;
     int ctrlSettleMs = 35;
@@ -198,6 +203,7 @@ struct DrawingPlan {
     double glyphWidthScalePx = 0.0;
     double totalInkPx = 0.0;
     double totalTravelPx = 0.0;
+    std::vector<char> strokeGlyphs;
 };
 
 } // namespace md

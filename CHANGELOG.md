@@ -2,6 +2,38 @@
 
 All notable releases and engineering iterations for **MapDrawer** use semantic versioning (`1.0.x`).
 
+## 1.0.35 — Closure, Bevel & Stroke Start Optimization
+
+In the user's live 1.0.34 tests, Stable drew well and Active Vertex Fast retained good visual quality. Transition 30 caused unintended diagonal connectors; Forced LOD made `B` and `D` too angular. Neither remains selectable. Occasional `B` bowl gaps and distorted `D` bevels remain.
+
+- **Stable** (`SamplingActiveVertexFast`, default) is exactly 1.0.34 Experiment B: Mode 10, `12 px / 6 ms` cruise, original glyph geometry, interior micro-retrace with up to `4 ms` less surplus dwell at eligible vertices, and `48 / 37 / 24 ms` release-to-move, subsequent move-to-press, and post-press intervals. Ctrl is released between strokes. INI `Version=35` retains Active Vertex Fast and migrates obsolete selections, including the old Stable preset, without changing calibration or unrelated settings.
+- **A — Closure Precision** (`SamplingClosurePrecision`) targets the `B` bowl join and terminal overlap, leaving interior bevel timing unchanged. Existing seam classification is a possible contributor to bowl gaps, not a confirmed cause.
+- **B — Bevel Precision** (`SamplingBevelPrecision`) targets dense consecutive bevels in `B` and `D`, preserving geometry, seams, and endpoint handling.
+- **C — Fast Stroke Start** (`SamplingFastStrokeStart`) reduces only `PostPressSettleMs` from `24` to `18 ms`. This saves `6 ms` of scheduled time per stroke, but acceptance depends on live start-segment fidelity and connector checks.
+
+Offline scheduled milliseconds: **Stable (A / B / C delta)**. Positive deltas take longer; negative deltas save time.
+
+| Input | 217 × 218 px | 145 × 145 px |
+|---|---:|---:|
+| `BBBBBB DDDD` | 6824 (+252 / +112 / −60) | 6374 (+204 / 0 / −60) |
+| `BBBBBBBB DDDDDDDD` | 10076 (+328 / +228 / −96) | 9692 (+264 / −4 / −96) |
+| `IIIIIIII` | 1776 (0 / 0 / −48) | 1688 (0 / 0 / −48) |
+| `HHHHHHHH` | 5112 (0 / 0 / −144) | 4864 (0 / 0 / −144) |
+| `UUUUUUUU` | 3056 (0 / 0 / −48) | 2848 (0 / 0 / −48) |
+| `EEEEEEEE FFFFFFFF` | 8400 (0 / 0 / −192) | 8552 (0 / 0 / −192) |
+| `LS59LS59 UFEAGQ` | 6589 (0 / 0 / −108) | 6863 (0 / 0 / −108) |
+| `STOP FEEDING MID` | 6396 (0 / −4 / −108) | 6228 (0 / 0 / −108) |
+| `I HAVE A BIG DICK` | 5934 (+34 / +14 / −114) | 5673 (+34 / −1 / −114) |
+| `UNDERSTAND` | 4997 (0 / +28 / −84) | 4786 (0 / +14 / −84) |
+| `BUY BKB` | 3866 (+99 / +43 / −48) | 3515 (+123 / +42 / −48) |
+
+- **A:** Added 36 terminal retrace-and-return pairs across both sizes (one per targeted `B`). The worst modeled `B` final-closure miss fell from `9.91` to `2.55 px` across three sampling models; 13 of 24 comparisons improved, one worsened, and the initial join metric was unchanged. Dense medium B/D added `112 ms` movement and `216 ms` dwell, with no transition change.
+- **B:** Kept original `B`/`D` vertices and seam timing; widened approach/departure precision zones for selected bevels and reused stationary time for movement. Dense medium B/D added `606 ms` movement and saved `378 ms` dwell; compact added `350 ms` movement and saved `354 ms` dwell. Worst nominal `D` bevel miss fell from `4.14` to `3.44 px`, but 4 of 30 comparisons worsened. Nominal segment coverage was `95.56–100%` for Stable/C, `99.22–100%` for A, and `100%` for B.
+- **C:** Saved `48–192 ms` per message, entirely in transitions. Nominal start error matched Stable (`0.32–0.69 px` worst per case). Delaying `LEFTDOWN` alone by `22 ms` raised it to `1.73–2.54 px`, including `2.06–2.22 px` for the short `I` strokes. The full-stream models counted no unintended connectors in any profile; that same kind of synthetic pass did not predict Transition 30's live failure.
+- **Verification:** All 22 Stable plan and complete schedule fingerprints matched 1.0.34 Active Vertex Fast (`27da75e`); geometry and stroke counts matched across all profiles. All six Release CTest suites passed, including the foreground Win32 canvas. Normal completion and cancellation with restoration enabled returned within `±1 px` immediately. Focus loss released Ctrl/LMB without moving the cursor back, matching production's abort policy. The earlier out-of-tolerance restoration failure did not recur; its cause remains unconfirmed.
+
+All three experiments derive independently from Stable and have not been live-validated. Use a [controlled private lobby](README.md#private-lobby-ab-testing) for A/B comparisons; offline sampling results do not establish how Dota 2 renders strokes.
+
 ## 1.0.34 — Active Vertex & Speed Optimization
 
 In the user's live 1.0.33 tests, the production control drew well and HoldCtrl Safe rendered well at `37 ms` move-to-press but was no faster. HoldCtrl Fast at `22 ms` caused severe unintended connectors and was rejected. Active Vertex improved rendering across repeated tests, especially `L`, `S`, `5`, and `9`. Adaptive Glyph was inconclusive because the tested sizes likely did not trigger simplification.
@@ -30,7 +62,7 @@ Scheduled time in milliseconds: **Stable / A / B / C**. These are offline estima
 - **C:** The medium dense B/D case saved `408 ms` (`304 ms` movement, `104 ms` dwell, unchanged transitions), with `168 → 144` vertices and `36 → 54` retraces. Compact `BBBBBB DDDD` and `STOP FEEDING MID` took `150 ms` and `12 ms` longer. Execution coverage against the selected paths was `94.87–100%`; the largest measured original-to-simplified shape deviation was `5.23 px` (bidirectional vertex-to-path distance). Shape changes are not counted as execution misses.
 - **Verification:** All 18 Stable plans and complete event streams matched 1.0.33 Active Vertex (`ccfdc63`). Windows x64 Release and all six CTest suites passed. The initial foreground Win32 run completed Transition 30 and released Ctrl/LMB after both completion and cancellation, but an immediate cursor-position check failed. The final pass did not acquire foreground, so live cursor restoration was not reverified. `mapdrawer_tests.exe` reports per-case movement, dwell, transition time, retraces, vertices, normalized error, coverage, and connectors.
 
-The experiments do not stack and have not been live-validated in 1.0.34. Compare each separately against Stable in a [controlled private lobby](README.md#private-lobby-ab-testing).
+The experiments do not stack. Live testing was pending at release; subsequent results are recorded under 1.0.35.
 
 ## 1.0.33 — Engine Optimization
 

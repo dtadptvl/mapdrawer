@@ -12,7 +12,7 @@ Use **`MapDrawerSamplingLab.exe`**, not the production tray utility, to run a sa
 - **Focus-Safe Non-Activating Overlays**: Every overlay uses `WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED` so Dota 2 never loses focus, minimizes, or triggers Alt-Tab.
 - **On-Screen Drag Calibration**: Supports both left-sided and right-sided minimaps, persists calibration to `%LOCALAPPDATA%\Dota2MinimapDrawer\config.ini`, and adapts automatically when resolution or window dimensions change.
 - **Real-Time Input Preview**: Intercepts typing cleanly via a temporary `WH_KEYBOARD_LL` hook while open (preventing unintended in-game actions), automatically uppercases Latin letters/digits, and renders the exact stroke geometry used for execution.
-- **Four timing profiles**: **Stable** is the unchanged 1.0.33 Active Vertex profile. Three independent Mode 10 experiments test shorter inter-stroke settling, reduced corner dwell, and simplified `B`/`D` geometry.
+- **Four timing profiles**: **Stable** is the user-approved 1.0.34 Active Vertex Fast profile. Three independent Mode 10 experiments test `B` closure, `B`/`D` bevel consistency, and a shorter post-press delay.
 - **Safe input execution**: The preview shares the drawing plan and time estimate; tagged `SendInput` supports Parsec/DeskIn, restores the cursor, and aborts on focus loss. See the [changelog](CHANGELOG.md) for timing and verification.
 
 ## Hotkeys & Controls
@@ -79,7 +79,7 @@ build\Release\mapdrawer_tests.exe
 
 - `src/font.*`: Geometric glyph vector table (`A-Z`, `0-9`, punctuation) supporting `GlyphSet::Reference1014`, `GlyphSet::Targeted1019` (2-stroke `'A'`, strengthened `'P'`/`'R'`/`'?'`, footless single-stroke `'1'`), and `GlyphSet::GlyphPrecision` (`Targeted1019` plus lower extended `'Q'` diagonal tail), `13`-point rounded-bevel `'B'`, rectangular `'O'`/`'0'`, and uppercase text normalization.
 - `src/layout.*`: Smart readability-aware word wrapping (`UNDER / STAND`, `UNBELI / EVABLE`, short/medium words intact), piecewise binary-search sizing across the `26.0 px` threshold, bounded vertical scaling (`<= 1.45x`), readable time-budget height ceilings (`{68, 60, 54} px` on 1080p), active `GlyphSet` propagation through measurement/wrapping/balancing/placement, unclipped descender/tail bounds checking (refined `'Q'` tail `y=1.08`), near-collinear cleanup, and sequential reading order.
-- `src/config.*`: INI persistence (`Version=34`). Obsolete selections migrate to **Stable** without changing calibration or unrelated settings.
+- `src/config.*`: INI persistence (`Version=35`). Obsolete selections migrate to **Stable** without changing calibration or unrelated settings; an existing Active Vertex Fast selection remains selected as Stable.
 - `src/dota_window.*`: Foreground `dota2.exe` identification and client-area tracking.
 - `src/hook_input.*`: `dwExtraInfo` self-input tagging (`selfInputExtraInfo`), external/remote-injected hook acceptance, hook-level `ModifierTracker`, and `VK_PACKET`/zero-scancode translation.
 - `src/input_engine.*`: Shared Mode 10 planner and tagged `SendInput` scheduler.
@@ -101,21 +101,21 @@ build\Release\mapdrawer_tests.exe
 
 | Tray profile | INI key | Behavior |
 |---|---|---|
-| **Stable** (default) | `SamplingActiveVertex` | Unchanged 1.0.33 Active Vertex: `12 px / 6 ms` cruise, original glyph geometry, interior micro-retrace, endpoint protection, and `48 / 37 / 24 ms` inter-stroke intervals |
-| **Experimental A — Transition 30** | `SamplingTransition30` | Holds Ctrl across strokes; `48 / 30 / 24 ms` saves `7 ms` per inter-stroke gap; first-stroke and final cleanup timing are unchanged |
-| **Experimental B — Active Vertex Fast** | `SamplingActiveVertexFast` | Saves up to `4 ms` per eligible vertex, only from stationary dwell above the minimum after a complete interior micro-retrace and return |
-| **Experimental C — Forced LOD** | `SamplingForcedLod` | Uses simplified `B` and `D` paths at every size, preserving layout, stroke count, closures, and seam overlap |
+| **Stable** (default) | `SamplingActiveVertexFast` | Unchanged 1.0.34 Experiment B: `12 px / 6 ms` cruise, original glyph geometry, interior micro-retrace with reduced surplus dwell, and `48 / 37 / 24 ms` stroke intervals |
+| **Experimental A — Closure Precision** | `SamplingClosurePrecision` | Targets the `B` bowl join and terminal overlap without changing the glyph paths or bevel timing |
+| **Experimental B — Bevel Precision** | `SamplingBevelPrecision` | Targets consecutive bevels in `B` and `D` without changing the glyph paths or seam handling |
+| **Experimental C — Fast Stroke Start** | `SamplingFastStrokeStart` | Reduces the delay after `LEFTDOWN` from `24` to `18 ms`, saving `6 ms` of scheduled time per stroke |
 
-The intervals are release-to-move, subsequent move-to-press, and post-press. All experiments derive directly from Stable and do not stack.
+The intervals are release-to-move, subsequent move-to-press, and post-press. Ctrl is released between strokes in all four profiles. The experiments derive independently from Stable and do not stack.
 
 ## Verification Scope
 
-The [changelog](CHANGELOG.md#1034--active-vertex--speed-optimization) records the user’s live 1.0.33 results, including the rejected `22 ms` move-to-press profile. The 1.0.34 experiments have not been live-validated; offline models are diagnostic, not a substitute for in-game testing.
+The [changelog](CHANGELOG.md#1035--closure-bevel--stroke-start-optimization) records the user's live 1.0.34 results. Transition 30 drew diagonal connectors and Forced LOD made `B` and `D` too angular; both are retired from the tray. The 1.0.35 experiments have not been live-validated. Offline models are diagnostic and cannot establish identical in-game behavior.
 
 ## Private-Lobby A/B Testing
 
 1. Fix resolution, calibration, and recording settings. Alternate each experiment separately against **Stable** via **Timing Profile** in the tray; wait for ink to clear between runs.
-2. For A, check unintended connectors first and stop if they appear; also check Ctrl/LMB release after completion, cancellation, and focus loss. For B, repeat `LLLLLLLL SSSSSSSS` and `55555555 99999999`. For C, compare `BBBBBB DDDD` and `BBBBBBBB DDDDDDDD` at medium and compact sizes.
+2. At medium and compact sizes, compare `BBBBBB DDDD` and `BBBBBBBB DDDDDDDD`: inspect `B` bowl closures for A, and `B`/`D` bevel consistency for B. For C, use short marks and multi-stroke phrases to check for missing first segments or unintended connectors; stop if either appears.
 3. Compare the last visible full drawing and total time. Keep **Stable** for normal use until an experiment passes live validation.
 
 ## Display Mode Compatibility & Limitations
