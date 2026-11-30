@@ -93,6 +93,7 @@ const wchar_t* timingProfileKeyName(TimingProfile profile) {
     case TimingProfile::SamplingSpeedOptimized: return L"SamplingSpeedOptimized";
     case TimingProfile::SamplingGlyphPrecision: return L"SamplingGlyphPrecision";
     case TimingProfile::SamplingScaleAwarePrecision: return L"SamplingScaleAwarePrecision";
+    case TimingProfile::SamplingPrecisionEfficiency: return L"SamplingPrecisionEfficiency";
     case TimingProfile::Custom:               return L"Custom";
     }
     return L"Reference1014";
@@ -212,6 +213,10 @@ TimingProfile parseTimingProfileName(const std::wstring& name) {
         equalsInsensitive(name, L"ScaleAware")) {
         return TimingProfile::SamplingScaleAwarePrecision;
     }
+    if (equalsInsensitive(name, L"SamplingPrecisionEfficiency") ||
+        equalsInsensitive(name, L"PrecisionEfficiency")) {
+        return TimingProfile::SamplingPrecisionEfficiency;
+    }
     if (equalsInsensitive(name, L"SamplingEndpointClosurePrecision")) {
         return TimingProfile::SamplingEndpointClosurePrecision;
     }
@@ -312,6 +317,13 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
         cfg = makeTimingPreset(TimingProfile::SamplingGlyphPrecision);
         cfg.profile = cfg.appliedProfile = profile;
         cfg.precisionExperiment = PrecisionExperiment::ScaleAwarePrecision;
+        return cfg;
+    }
+
+    if (profile == TimingProfile::SamplingPrecisionEfficiency) {
+        cfg = makeTimingPreset(TimingProfile::SamplingGlyphPrecision);
+        cfg.profile = cfg.appliedProfile = profile;
+        cfg.precisionExperiment = PrecisionExperiment::PrecisionEfficiency;
         return cfg;
     }
 
@@ -697,11 +709,11 @@ AppConfig loadConfig() {
     const int timingVersion = getIniInt(L"Timing", L"Version", 0, path);
     const std::wstring profileName = getIniString(L"Timing", L"Profile", L"Balanced", path);
     const TimingProfile storedProfile = parseTimingProfileName(profileName);
-    const TimingProfile profile = timingVersion >= 31 && storedProfile == TimingProfile::SamplingScaleAwarePrecision
-                                      ? TimingProfile::SamplingScaleAwarePrecision
+    const TimingProfile profile = timingVersion >= 32 && storedProfile == TimingProfile::SamplingPrecisionEfficiency
+                                      ? TimingProfile::SamplingPrecisionEfficiency
                                       : TimingProfile::SamplingGlyphPrecision;
     applyTimingPreset(cfg.timing, profile);
-    if (timingVersion != 31 || storedProfile != profile ||
+    if (timingVersion != 32 || storedProfile != profile ||
         !equalsInsensitive(profileName, timingProfileKeyName(profile)) ||
         !equalsInsensitive(getIniString(L"Timing", L"AppliedProfile", L"", path), timingProfileKeyName(profile))) {
         ensureParentDir(path);

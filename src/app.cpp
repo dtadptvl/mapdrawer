@@ -36,7 +36,7 @@ constexpr UINT_PTR TIMER_HOOK_UNINSTALL = 4;
 constexpr UINT MENU_RESET_CALIB = 1001;
 constexpr UINT MENU_EXIT = 1002;
 constexpr UINT MENU_PROFILE_BALANCED = 1035;
-constexpr UINT MENU_PROFILE_SCALE_AWARE_PRECISION = 1039;
+constexpr UINT MENU_PROFILE_PRECISION_EFFICIENCY = 1040;
 
 struct ProfileMenuEntry {
     UINT id;
@@ -47,7 +47,7 @@ struct ProfileMenuEntry {
 
 constexpr ProfileMenuEntry kStandardProfileMenuEntries[] = {
     {MENU_PROFILE_BALANCED, TimingProfile::SamplingGlyphPrecision, L"Balanced", false},
-    {MENU_PROFILE_SCALE_AWARE_PRECISION, TimingProfile::SamplingScaleAwarePrecision, L"Experimental — Scale-Aware Precision", false},
+    {MENU_PROFILE_PRECISION_EFFICIENCY, TimingProfile::SamplingPrecisionEfficiency, L"Experimental — Precision Efficiency", false},
 };
 
 bool isModifierKey(DWORD vk) {

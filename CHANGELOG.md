@@ -2,6 +2,38 @@
 
 All notable releases and engineering iterations for **MapDrawer** use semantic versioning (`1.0.x`).
 
+## 1.0.32 — Precision Efficiency
+
+- **Preserved 1.0.31 Balanced & Config Migration (`Version=32`)**: **Balanced** (`SamplingGlyphPrecision`, default) remains bit-for-bit identical to `1.0.31` on drawing plans and scheduled events (`STOP FEEDING MID` `6,432 ms`, `I HAVE A BIG DICK` `5,958 ms`, `UNDERSTAND` `5,027 ms`, `BUY BKB` `3,880 ms`, `LS59LS59 UFEAGQ` `6,629 ms`). Tray **Timing Profile** now exposes **Balanced** and **Experimental — Precision Efficiency** (`SamplingPrecisionEfficiency`); prior stored profiles (`Version <= 31`, including `SamplingScaleAwarePrecision`) migrate cleanly to **Balanced**, while `SamplingScaleAwarePrecision` stays intact internally as a regression control.
+- **Scale & Retrace Correctness + Coverage Diagnostics (`3A` / `3B` / `3C`)**:
+  - *Normalized font-space length (`3A`)*: Fixed `classifySegmentScaleContext()` for `PrecisionEfficiency` to compute `ctx.relLen = std::hypot(dx / glyphWidthScalePx, dy / glyphHeightPx)` while retaining invalid-scale guards (`glyphWidthScalePx > 1.0 && glyphHeightPx > 1.0`). Verified zero regression on diagonal glyphs `A, K, Q, R, X, Y` at both Medium and Compact scales (`0` unintended connectors, `100.0%` Medium coverage).
+  - *Retrace minimum cleanup (`3B`)*: Removed the ineffective `std::min(timing.endRetraceMinSegPx, 8.0)` override in `finishSamplingAwareBoundary()` for `PrecisionEfficiency` (`endRetraceMinSegPx = 4.5`).
+  - *Multi-sample segment coverage (`3C`)*: Extended `evaluateHypothesis()` / `HypothesisMetrics` in `tests/unit_tests.cpp` with `25%, 50%, 75%` interior segment coverage (`segmentCoveragePct`), segment-length-weighted `missingLengthPct`, and `normGeoError` while preserving existing `segmentMisses` and historical sampling models.
+- **Targeted Movement Efficiency (`PrecisionEfficiency` only, `src/input_engine.cpp`)**:
+  - Audited `emitVelocityEnvelopeSegment()`: measured `0` collinear (`cos >= 0.90`) junctions across the 7 core live phrases (`37` shallow `0.65..0.90`, `232` `< 0.65`), so 1-segment boundary lookahead was skipped as unjustified complexity.
+  - Prevented `rem <= stepPx * 1.35` from overriding shoulder-clamped `clampStep` transitions; replaced core-velocity (`stepPx <= max(4.2, exitCorePx)`) double-splits near anchored corners/endpoints with direct landing onto the `1.6 px` pre-arrival anchor; guarded `rem <= stepPx * 1.35` splits that would strand `halfRem > 2.3 px` into a third anchor hop; applied proportional cruise wait on non-anchored half-steps; and skipped rounded-duplicate interior samples (`preX == lastSentX && preY == lastSentY`) without altering pre-arrival split accounting, corner/departure protection, `3 px` endpoint retrace, precision velocities, `2,000 px/s` max cruise, or `52/22/15/24/12/36/14 ms` transitions.
+  - **Isolated effect vs Section 4**: Section `3A+3B` math/retrace fixes alone kept exact timing equivalence to `1.0.31 Scale-Aware` on the `217×218` core phrases (`43,637 ms`) and `A, K, Q, R, X, Y` sets (`26,640 ms` Medium, `25,992 ms` Compact `145×145`, `77,898 ms` Compact `24c`); Section 4 movement optimizations drove all duration and small-hop reductions (`<1.5 px` core hops `312 -> 248`) while preserving `end25Pct = 100.0%` on core phrases.
+
+| Scheduled input (`217×218 px`) | 1.0.31 Balanced (`cov`, `missL`, `err`) | 1.0.31 Scale-Aware (`cov`, `missL`, `err`) | 1.0.32 Precision Efficiency (`cov`, `missL`, `err`) |
+|---|---|---|---|
+| `LS59LS59 UFEAGQ` | `6,629 ms` (`99.8%`, `0.23%`, `0.0124`) | `7,156 ms` (`100.0%`, `0.00%`, `0.0117`) | `7,082 ms` (`100.0%`, `0.00%`, `0.0120`) |
+| `SSSSSSSSS 999999999` | `9,179 ms` (`100.0%`, `0.00%`, `0.0141`) | `9,296 ms` (`100.0%`, `0.00%`, `0.0137`) | `9,296 ms` (`100.0%`, `0.00%`, `0.0143`) |
+| `LLLLLLLL UUUUUUUU` | `5,144 ms` (`100.0%`, `0.00%`, `0.0153`) | `5,456 ms` (`100.0%`, `0.00%`, `0.0139`) | `5,392 ms` (`100.0%`, `0.00%`, `0.0138`) |
+| `STOP FEEDING MID` | `6,432 ms` (`100.0%`, `0.00%`, `0.0075`) | `6,610 ms` (`100.0%`, `0.00%`, `0.0069`) | `6,582 ms` (`100.0%`, `0.00%`, `0.0072`) |
+| `I HAVE A BIG DICK` | `5,958 ms` (`99.8%`, `0.14%`, `0.0071`) | `6,063 ms` (`100.0%`, `0.00%`, `0.0069`) | `6,014 ms` (`100.0%`, `0.00%`, `0.0070`) |
+| `UNDERSTAND` | `5,027 ms` (`99.7%`, `0.14%`, `0.0081`) | `5,161 ms` (`100.0%`, `0.00%`, `0.0077`) | `5,139 ms` (`100.0%`, `0.00%`, `0.0077`) |
+| `BUY BKB` | `3,880 ms` (`99.3%`, `0.89%`, `0.0089`) | `3,895 ms` (`98.8%`, `1.27%`, `0.0088`) | `3,895 ms` (`99.3%`, `0.89%`, `0.0085`) |
+
+| Three-Way Corpus (`217×218 px`) | Balanced (`ms`, `cov`, `missL`, `err`) | Original Scale-Aware (`ms`, `cov`, `missL`, `err`) | Precision Efficiency (`ms`, vs SA, `cov`, `missL`, `err`) |
+|---|---|---|---|
+| Core Live Phrases (`7` inputs) | `42,249 ms`, `99.80%`, `0.20%`, `0.0105` | `43,637 ms`, `99.82%`, `0.18%`, `0.0099` | `43,400 ms` (`-0.5%`), `99.89%`, `0.13%`, `0.0101` |
+| Medium `A–Z 0–9` (`6×`) | `101,268 ms`, `100.00%`, `0.00%`, `0.0084` | `103,056 ms`, `100.00%`, `0.00%`, `0.0083` | `102,852 ms` (`-0.2%`), `100.00%`, `0.00%`, `0.0083` |
+| Compact `A–Z 0–9` (`24c`) | `399,618 ms`, `100.00%`, `0.00%`, `0.0145` | `405,690 ms`, `100.00%`, `0.00%`, `0.0146` | `403,386 ms` (`-0.6%`), `100.00%`, `0.00%`, `0.0146` |
+| Diagonals `AKQRXY` (`217×218`) | `26,552 ms`, `100.00%`, `0.00%`, `0.0064` | `26,640 ms`, `100.00%`, `0.00%`, `0.0064` | `26,520 ms` (`-0.5%`), `100.00%`, `0.00%`, `0.0065` |
+| Diagonals `AKQRXY` Compact (`145×145`) | `25,704 ms`, `99.91%`, `0.08%`, `0.0104` | `25,992 ms`, `99.91%`, `0.08%`, `0.0103` | `25,936 ms` (`-0.2%`), `99.91%`, `0.08%`, `0.0102` |
+
+**Verification:** Windows x64 Release build (`build\Release\MapDrawer.exe` and root `MapDrawer.exe`, PE `1.0.32.0`, `433,152` bytes, SHA-256 `D8CC6D31CA966DB3542B5DCD5EBA8B302F2D3E10C9C89026E9C3FBA751C09DBD`, static `/MT` CRT) compiled with zero `/W4 /WX` warnings. `CTest` passed `6/6` suites (`13.29 sec`, including preserved Sampling Lab suites). Offline models show zero unintended connectors (`0/0/0` nominal/delayed/polled), `>= 48.0 ms` release-to-move isolation, exact `1.0.31 Balanced` benchmark parity, and improved `3C` multi-sample segment coverage (`99.89%` on Core Live Phrases). Live Dota 2 A/B validation remains the final acceptance criterion.
+
 ## 1.0.31 — Scale-Aware Fidelity
 
 - **Promoted `SamplingGlyphPrecision` to Balanced (`Version=31`)**: **Balanced** (`SamplingGlyphPrecision`, default) preserves the exact `1.0.30` Glyph Precision Mode 10 engine (`12.0 px / 6 ms` cruise, `10.8 px` reference, `52/22/15/24/12/36/14 ms` transitions, `HoldCtrlThroughout=false`, terminal corner/crossbar precision, `3 px` retrace & return, refined `'Q'` and footless `'1'`). Previous `SamplingMovementFast` stays intact internally for regression testing; prior stored INI profiles (`Version <= 30`, `SamplingMovementFast`, `SamplingSpeedOptimized`) migrate cleanly to Balanced while persisting calibration.
