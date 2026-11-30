@@ -62,7 +62,8 @@ bool equalsInsensitive(const std::wstring& a, const wchar_t* b) {
 constexpr TimingProfile kStableProfile = TimingProfile::SamplingClosurePrecision;
 
 bool isCurrentExperiment(TimingProfile profile) {
-    return profile == TimingProfile::SamplingAdaptiveFast;
+    return profile == TimingProfile::SamplingLoopClosurePrecision ||
+           profile == TimingProfile::SamplingAdaptiveVertexMotion;
 }
 
 } // namespace
@@ -117,6 +118,8 @@ const wchar_t* timingProfileKeyName(TimingProfile profile) {
     case TimingProfile::SamplingCostAwareLayout: return L"SamplingCostAwareLayout";
     case TimingProfile::SamplingFastStrokeStart21: return L"SamplingFastStrokeStart21";
     case TimingProfile::SamplingAdaptiveFast: return L"SamplingAdaptiveFast";
+    case TimingProfile::SamplingLoopClosurePrecision: return L"SamplingLoopClosurePrecision";
+    case TimingProfile::SamplingAdaptiveVertexMotion: return L"SamplingAdaptiveVertexMotion";
     case TimingProfile::Custom:               return L"Custom";
     }
     return L"Reference1014";
@@ -251,7 +254,8 @@ TimingProfile parseTimingProfileName(const std::wstring& name) {
                                TimingProfile::SamplingBevelPrecisionV2, TimingProfile::SamplingStrokeDirection,
                                TimingProfile::SamplingFastStrokeStart1035, TimingProfile::SamplingResolutionAdaptive,
                                TimingProfile::SamplingCostAwareLayout, TimingProfile::SamplingFastStrokeStart21,
-                               TimingProfile::SamplingAdaptiveFast}) {
+                               TimingProfile::SamplingAdaptiveFast, TimingProfile::SamplingLoopClosurePrecision,
+                               TimingProfile::SamplingAdaptiveVertexMotion}) {
         if (equalsInsensitive(name, timingProfileKeyName(profile))) {
             return profile;
         }
@@ -415,12 +419,20 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
         return cfg;
     }
 
-    if (isCurrentExperiment(profile)) {
+    if (profile == TimingProfile::SamplingAdaptiveFast) {
         cfg = makeTimingPreset(kStableProfile);
         cfg.profile = cfg.appliedProfile = profile;
         cfg.resolutionAdaptive = true;
         cfg.costAwareLayout = false;
         cfg.postPressSettleMs = 21;
+        return cfg;
+    }
+
+    if (isCurrentExperiment(profile)) {
+        cfg = makeTimingPreset(kStableProfile);
+        cfg.profile = cfg.appliedProfile = profile;
+        cfg.loopClosurePrecision = (profile == TimingProfile::SamplingLoopClosurePrecision);
+        cfg.adaptiveVertexMotion = (profile == TimingProfile::SamplingAdaptiveVertexMotion);
         return cfg;
     }
 

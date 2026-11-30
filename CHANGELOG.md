@@ -2,6 +2,36 @@
 
 All notable releases and engineering iterations for **MapDrawer** use semantic versioning (`1.0.x`).
 
+## 1.0.39 — Loop Closure & Vertex Reliability
+
+Live A/B testing of `1.0.38` showed similar overall quality between **Stable** and **Adaptive Fast**, with intermittent missing lower-left corners and distorted `O`/`D` strokes despite identical intended geometry. Release `1.0.39` preserves **Stable** unchanged, retires **Adaptive Fast** from the selectable menu (retaining it internally for regression checks), and introduces two isolated rendering-consistency experiments.
+
+- **Stable** (`SamplingClosurePrecision`, default) preserves exact `1.0.38` Closure Precision behavior (`Mode 10`, `12 px / 6 ms` cruise, Glyph & Movement Precision, Active Vertex micro-retrace with up to `4 ms` surplus dwell trim, `B` closure protection, original geometry/direction/layout, `52 / 22 / 15 / 24 / 12 / 36 / 14 ms` transitions, `HoldCtrlThroughout=false`). INI `Version=39` migrates obsolete selections (including `1.0.38` `SamplingAdaptiveFast`) cleanly to **Stable**.
+- **Experimental A — Loop Closure Precision** (`SamplingLoopClosurePrecision`) restricts changes strictly to vulnerable closed-loop geometry (`O`, `D`, `Q` loop, `0`):
+  - **Root cause found**: `1.0.38` `profileVertexBudgets1038` only counted `21` non-sharp bevel vertices in `SkipDep`, overlooking `O`/`D`/`Q`/`0` pre-closure sharp corners (`cos < 0.48`). Across `39` test runs (`3` minimap sizes × `13` phrases), all `231` `O`/`D`/`Q`/`0` lower-left corners had `departureMs = 8 ms` deducted from corner dwell (`29 → 21 ms`), while `emitVelocityEnvelopeSegment()` set `applyEntryProtection = false` (because `isTerminalPostTurn` excluded `isLoopClosure`) and `departureMs = 0`, leaving `1,848 ms` of unmatched deductions. Additionally, on `24` compact instances (`<= 16.0 px` closing leg at `H = 21.2 px`), `isSeamOverlapEndpoint` misclassified the closing endpoint as a `15 ms` redundant seam instead of a `LoopClosure`.
+  - **Targeted fix**: Audits eligibility on `O`/`D`/`Q`/`0` pre-closure corners (`nextLen >= 0.4 px`, non-duplicate rounded destination pixel), preserves minimum `16 ms` stationary dwell and `>= 4 ms` `1 px` micro-retrace room when prior dwell permits, transfers exact deducted dwell (`0–8 ms`) ONCE onto closure entry (`transferDeparture` + `runSchedule` `< 0.4 px` / duplicate-coordinate flush safety), restores `4.0 px` closure-entry shoulder protection, treats `O`/`D`/`Q`/`0` `LoopClosure` endpoints consistently as non-seams, and preserves `B` closure protection unchanged (`0` unmatched deductions across all `231` vertices).
+- **Experimental B — Adaptive Vertex Motion** (`SamplingAdaptiveVertexMotion`) derives independently from **Stable**, keeps identical total effective per-vertex dwell, move duration, retrace distance/velocity, exact return coordinates, approach/departure protection, and endpoint retrace, and shifts up to `3 ms` from `postDwellMs` to `preDwellMs` on sharp Active Vertex corners (`exitCos < cornerCosThreshold` and `postDwellMs > 5 ms`) — e.g. `8/4/8 ms → 11/4/5 ms` — returning to exact vertex coordinates later while preserving a `>= 5 ms` post-return residence interval (`11/4/5 ms` selected over `minPost=6/cap=2` (`C50 79.84%`), `minPost=4/cap=4` (`4 ms` margin), and earlier-return sanity control (`worstCr 13.28 px`)).
+
+Offline scheduled totals and multi-model (`Global33`/`Global38`/`Global40` 10-phase, `Stroke495`, `Elapsed46`, `Coalesce50`, `Displacement3`) metrics across `13` phrases (`DO U GET IT?`, `OOOOOO DDDDDD`, `OOOOOOOO`, `DDDDDDDD`, `QQQQQQ 000000`, `BDBDBDB`, `LLLLSSSS 55559999`, `LS59BDB UFEAGQ`, `STOP FEEDING MID`, `I HAVE A BIG DICK`, `UNDERSTAND`, `BUY BKB`, `QQQQQQQQ 00000000 DDDDDDDD`):
+
+| Size | Profile | Total ms (M / D / T) | O/D/Q/0 LL<=2.5 (max) | O/D/Q/0 Clos (maxGap) | Corners / C50 | Cov / NormErr / Spread |
+|---|---|---|---:|---:|---:|---|
+| `145 × 145` | `Stable` | `77370` (+0, 33910/22646/20814) | 99.05% (4.28 px) | 94.12% (5.02 px) | 89.84% / 72.96% | 100.00% / 0.0138 / 0.65 |
+| `145 × 145` | `Exp A` | `79050` (+1680, 34966/23270/20814) | **100.00% (2.49 px)** | **100.00% (0.50 px)** | 89.88% / 74.40% | 100.00% / **0.0133** / **0.61** |
+| `145 × 145` | `Exp B` | `77370` (+0, 33910/22646/20814) | 98.59% (5.28 px) | 94.35% (5.02 px) | **89.92% / 77.12%** | 99.99% / 0.0140 / 0.65 |
+| `217 × 218` | `Stable` | `79998` (+0, 35104/24080/20814) | 99.50% (5.11 px) | 99.62% (0.50 px) | 90.86% / 82.08% | 99.99% / 0.0090 / 0.70 |
+| `217 × 218` | `Exp A` | `81090` (+1092, 36196/24080/20814) | **99.89% (3.47 px)** | 99.58% (0.50 px) | 90.84% / 82.40% | **100.00%** / **0.0087** / 0.76 |
+| `217 × 218` | `Exp B` | `79998` (+0, 35104/24080/20814) | 99.54% (5.11 px) | 99.62% (0.50 px) | **90.87% / 84.64%** | 99.99% / **0.0089** / 0.70 |
+| `290 × 290` | `Stable` | `81077` (+0, 36217/24046/20814) | 99.31% (5.26 px) | 100.00% (0.50 px) | 89.71% / 86.24% | 99.97% / 0.0080 / 0.79 |
+| `290 × 290` | `Exp A` | `82076` (+999, 37280/23982/20814) | **99.73% (3.44 px)** | **100.00% (0.50 px)** | 89.73% / 86.72% | **99.98%** / **0.0076** / 0.86 |
+| `290 × 290` | `Exp B` | `81077` (+0, 36217/24046/20814) | 99.43% (5.26 px) | 100.00% (0.50 px) | **89.88% / 90.72%** | **99.98%** / 0.0080 / 0.79 |
+
+- **Worst-case & regression notes**:
+  - `Exp A` adds `+7` to `+48 ms` on mixed phrases (`217 × 218 px`), `+14 ms` per `O`/`D`/`Q`/`0` glyph at medium/large scale, and `+816 ms` on the `24`-glyph compact `QQQQQQQQ 00000000 DDDDDDDD` (`H = 21.2 px`) run where `15 ms` seam stubs are replaced by full `LoopClosure` protection; `0.50 px` closure gap reaches `100%` on `145 × 145` & `290 × 290` (`99.58%` within `2.5 px` end radius vs `99.62%` on `217 × 218`, `maxGap=0.50 px`), and non-`O`/`D`/`Q`/`0` phrases + `'B'` strokes are bit-for-bit identical to `Stable`.
+  - `Exp B` preserves exact `0 ms` duration difference (`+0`) and lifts `Coalesce50` corner hits by `+2.56` to `+4.48 pp` across all three sizes (`DDDDDDDD` `+50 pp` at `145 × 145`, `STOP FEEDING MID` `+18.5 pp` at `217 × 218`, `QQQQQQQQ 00000000 DDDDDDDD` `+28.6 pp` at `290 × 290`), while one single-phase non-periodic `Elapsed46` case (`145 × 145 OOOOOOOO`) showed `5.28 px` vs `4.28 px` `worstLL`.
+  - Synthetic sampling metrics indicate geometric trends only and are not proof of Dota 2 live rendering behavior.
+- **Verification**: Compiled comparison against `5e3aab9` (`v1.0.38`) matched **52/52** Stable drawing plans, estimates, and scheduled Win32 `INPUT` streams bit-for-bit (`FC: no differences encountered`); `mapdrawer_tests.exe` printed `ALL UNIT TESTS PASSED.` (`SKIP: no accessible foreground input desktop; live Win32 cleanup unverified.`); Release `ctest` (`6/6`) passed with zero warnings under `/W4 /WX`.
+
 ## 1.0.38 — Unified Vertex Budget & Engine Consolidation
 
 Live A/B testing of `1.0.37` confirmed that **Stable** remains the most reliable baseline, **Resolution Adaptive** delivered comparable quality at the tested minimap size (retained for cross-resolution validation), **Cost-Aware Layout** offered limited live speed gain (deferred), and **Fast Stroke Start 21** passed initial live checks on `I`, `H`, `E`, and `F`. Release `1.0.38` consolidates **Resolution Adaptive** and **Fast Stroke Start 21** into **Adaptive Fast** and reports empirical per-vertex budget profiling on **Stable**.

@@ -469,6 +469,23 @@ GeoTerminalRole classifyGeoTerminalRole(const Stroke& stroke,
     return GeoTerminalRole::ExposedTip;
 }
 
+bool isVulnerableLoopClosureGlyph(char glyph) {
+    return glyph == 'O' || glyph == 'D' || glyph == 'Q' || glyph == '0';
+}
+
+bool isVulnerableLoopClosureSegment(const Stroke& stroke,
+                                    size_t vi,
+                                    double segLen,
+                                    char glyph,
+                                    const TimingConfig& timing,
+                                    const ResolutionAdaptation& ra) {
+    return timing.interpolationMode == 10 && timing.loopClosurePrecision &&
+           isVulnerableLoopClosureGlyph(glyph) &&
+           vi + 1 == stroke.size() && vi >= 2 &&
+           vertexTurnCosine(stroke, vi - 1) < timing.cornerCosThreshold &&
+           classifyGeoTerminalRole(stroke, vi, segLen, false, ra.segScale, ra.seamDistSq) == GeoTerminalRole::LoopClosure;
+}
+
 bool isTerminalSeamForSchedule(const Stroke& stroke,
                                size_t vi,
                                double segLen,
@@ -482,7 +499,8 @@ bool isTerminalSeamForSchedule(const Stroke& stroke,
     if (isGeoAware || endpointExperiment) {
         return geoRole == GeoTerminalRole::RedundantInteriorSeam;
     }
-    if (!timing.selectiveSeamRetrace || vi + 1 < stroke.size() || closureEndpoint) {
+    if (!timing.selectiveSeamRetrace || vi + 1 < stroke.size() || closureEndpoint ||
+        isVulnerableLoopClosureSegment(stroke, vi, segLen, glyph, timing, ra)) {
         return false;
     }
     // Reversed loop glyphs like '9' terminate at a perpendicular T-junction rather than a collinear seam overlap.
@@ -912,8 +930,10 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
     const bool origScaleAware = isFastSampling && timing.precisionExperiment == PrecisionExperiment::ScaleAwarePrecision;
     const bool precisionEfficiency = isFastSampling && timing.precisionExperiment == PrecisionExperiment::PrecisionEfficiency;
     const bool scaleAwarePrecision = origScaleAware || precisionEfficiency;
-    const bool transferDeparture = movementExperiment &&
-                                   (timing.precisionExperiment == PrecisionExperiment::MovementOptimized || scaleAwarePrecision);
+    const bool loopClosureEntry = isVulnerableLoopClosureSegment(stroke, vi, segLen, glyph, timing, ra);
+    const bool transferDeparture = (movementExperiment &&
+                                    (timing.precisionExperiment == PrecisionExperiment::MovementOptimized || scaleAwarePrecision)) ||
+                                   loopClosureEntry;
     const double nextLen = (!isTerminalEndpoint)
                                ? std::hypot(stroke[vi + 1].x - x1, stroke[vi + 1].y - y1)
                                : 1e6;
@@ -1059,7 +1079,7 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
                         (ra.active && saScale.hasGlyphScale && saScale.relLen <= 0.42 && segLen <= 28.0 * ra.segScale)));
         }
 
-        applyEntryProtection = protectEntry && (!isTerminalEndpoint || (glyphPrecision && isTerminalPostTurn));
+        applyEntryProtection = protectEntry && (!isTerminalEndpoint || (glyphPrecision && (isTerminalPostTurn || loopClosureEntry)));
         if (applyEntryProtection) {
             entryShoulderPx = std::max(entryShoulderPx, std::min(4.0 * z, segLen * 0.40));
         }
@@ -1577,14 +1597,24 @@ bool finishSamplingAwareBoundary(const Stroke& stroke,
         const int dwell = std::clamp(targetTotal - nearInt - (isFast ? 4 : 5), minDw, 40);
         int departureMs = 0;
         const double nextLen = std::hypot(stroke[vi + 1].x - x1, stroke[vi + 1].y - y1);
+        const bool nextLoopClosure = isVulnerableLoopClosureSegment(stroke, vi + 1, nextLen, glyph, timing, ra);
+        const bool nextHasDistinctPixel =
+            std::lround(stroke[vi + 1].x) != std::lround(x1) ||
+            std::lround(stroke[vi + 1].y) != std::lround(y1);
         const bool departureEligible = scaleAwarePrecision
             ? isScaleAwareDepartureEligible(stroke, vi, exitCos, nextLen, timing, glyphWidthScalePx, glyphHeightPx)
             : (usesMovementPrecision(timing) && isMovementPrecisionVertex(stroke, vi, exitCos, timing, ra.segScale));
-        if (departureEligible) {
+        const bool applyLoopClosureDeparture = nextLoopClosure && nextLen >= 0.4 && nextHasDistinctPixel;
+        if (departureEligible && (!nextLoopClosure || applyLoopClosureDeparture)) {
             departureMs = movementDepartureDelayMs(nextLen, vi + 2 == stroke.size(), ra.segScale);
         }
-        const int remainingDwellMs = std::max(minDw, dwell - departureMs);
-        if (timing.precisionExperiment == PrecisionExperiment::MovementOptimized || scaleAwarePrecision) {
+        int remainingDwellMs = std::max(minDw, dwell - departureMs);
+        if (nextLoopClosure) {
+            if (applyLoopClosureDeparture && departureEligible && dwell >= minDw + 4 && remainingDwellMs < minDw + 4) {
+                remainingDwellMs = minDw + 4;
+            }
+            transferredDepartureMs = dwell - remainingDwellMs;
+        } else if (timing.precisionExperiment == PrecisionExperiment::MovementOptimized || scaleAwarePrecision) {
             transferredDepartureMs = dwell - remainingDwellMs;
         }
         const bool spineJoin = isBSpineJoin(stroke, vi, glyph, timing, ra.seamDistSq);
@@ -1611,10 +1641,15 @@ bool finishSamplingAwareBoundary(const Stroke& stroke,
                     const double requiredMs = hopPx * std::max(1, timing.cornerStepMs) / cornerStepDenom;
                     if (requiredMs > retraceBudgetMs) continue;
                     const int retraceMs = static_cast<int>(std::ceil(requiredMs));
-                    const int preDwellMs = std::max(retraceMs, (remainingDwellMs - retraceMs) / 2);
+                    int preDwellMs = std::max(retraceMs, (remainingDwellMs - retraceMs) / 2);
                     int postDwellMs = remainingDwellMs - preDwellMs - retraceMs;
                     if (timing.reduceActiveVertexDwell && !spineJoin && !denseBevel) {
                         postDwellMs -= std::min({4, remainingDwellMs - retraceMs - minDw, postDwellMs - 1});
+                    }
+                    if (timing.adaptiveVertexMotion && exitCos < timing.cornerCosThreshold && postDwellMs > 5) {
+                        const int shiftMs = std::min(3, postDwellMs - 5);
+                        preDwellMs += shiftMs;
+                        postDwellMs -= shiftMs;
                     }
                     if (!onWait(preDwellMs, WaitPhase::Dwell, 0.0) || !onMove(rx, ry) ||
                         !onWait(retraceMs, WaitPhase::Move, hopPx) || !onMove(vx, vy)) return false;
@@ -1717,7 +1752,8 @@ bool runSchedule(const DrawingPlan& plan,
                 if (timing.interpolationMode == 10 &&
                     (timing.precisionExperiment == PrecisionExperiment::MovementOptimized ||
                      timing.precisionExperiment == PrecisionExperiment::ScaleAwarePrecision ||
-                     timing.precisionExperiment == PrecisionExperiment::PrecisionEfficiency) &&
+                     timing.precisionExperiment == PrecisionExperiment::PrecisionEfficiency ||
+                     timing.loopClosurePrecision) &&
                     transferredDepartureMs > 0) {
                     if (!onWait(transferredDepartureMs, WaitPhase::Move, 0.0)) return false;
                     transferredDepartureMs = 0;
