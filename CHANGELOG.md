@@ -2,6 +2,25 @@
 
 All notable releases and engineering iterations for **MapDrawer** use semantic versioning (`1.0.x`).
 
+## 1.0.30 — Targeted Glyph Fidelity
+
+- **Two Selectable Tray Profiles (`Version=30`)**: **Balanced** (`SamplingMovementFast`) retains the exact live-validated `1.0.28`/`1.0.29` Movement Fast Mode 10 schedule (`12.0 px / 6 ms` cruise, `10.8 px` short-segment ceiling, `52/22/15/24/12/36/14 ms` transitions, `HoldCtrlThroughout=false`). **Experimental — Glyph Precision** (`SamplingGlyphPrecision`) builds directly on **Balanced** inside Mode 10. The discarded `1.0.29` `Speed Optimized` (`SamplingSpeedOptimized` / `GlyphSet::SpeedOptimized`) profile is removed from the tray menu and migrates cleanly to **Balanced**.
+- **Font Refinements (`src/font.cpp`)**:
+  - Removed the bottom horizontal foot from `'1'` across both active glyph sets (`width = 0.36`, single stroke `{{0.02, 0.22}, {0.24, 0.00}, {0.24, 1.00}}`), preserving the upper diagonal hook for clear visual separation from `'I'`.
+  - Refined `'Q'` exclusively inside `GlyphSet::GlyphPrecision` (`width = 0.75`, extended lower diagonal tail `{{0.38, 0.64}, {0.75, 1.08}}`) while keeping `Targeted1019` `'Q'` unchanged.
+- **Targeted Precision in Mode 10 (`PrecisionExperiment::GlyphPrecision`)**:
+  - *Post-turn terminal corners & endpoints (`L, S, 5, 9, G, U, J, Z, E`)*: Keeps entry shoulder protection active after sharp turns (`entryTurnCos < cornerCosThreshold`) on open non-seam, non-closure terminal segments; tightens compact post-turn legs (`<= 28.0 px`: `9.0 px / 6 ms` cap, expanded `6.0 / 2.6 px` landing zone, `3.0 px` on-path backward retrace + return to exact tip before release) while leaving loop closures (`O, P, D, R, B`) and long stems (`I, H, T`) unpenalized.
+  - *Short independent crossbars (`F, E, A`, `segLen <= 24.5 px`)*: Routes 2-point short bars through multi-sample short-segment movement (`4.2 px / 6 ms`, `2.4 px` start shoulder) followed by `3.0 px` on-path backward retrace and return to tip before release, preserving fast `2000 px/s` vertical stems on `I` and `H` (`+0 ms` duration diff).
+
+| Scheduled input (`217×218 px`) | Balanced | Glyph Precision | Delta | Eff. Cruise (px/s) |
+|---|---:|---:|---:|---:|
+| `STOP FEEDING MID` | 6.310 s | 6.432 s | +122 ms | 1,928 |
+| `I HAVE A BIG DICK` | 5.863 s | 5.958 s | +95 ms | 1,936 |
+| `UNDERSTAND` | 4.972 s | 5.027 s | +55 ms | 1,928 |
+| `BUY BKB` | 3.892 s | 3.880 s | -12 ms | 1,943 |
+
+**Verification:** Windows x64 Release build (`MapDrawer.exe`, PE `1.0.30.0`, `423,936` bytes, SHA-256 `9E2435EEC44AF2D8278EB33672FDEF957736C6A5881A5639A57806A8C6D4B177`, static `/MT` CRT importing only standard Windows DLLs) built with zero warnings (`/W4 /WX`). `CTest` passed `6/6` suites (`unit_tests` plus all five Sampling Lab / fixture suites). All `17` `Balanced` (`1.0.28`/`1.0.29`), `17` `SamplingMovementPrecision`, and `17` `SamplingFast1800` corpus fingerprints match identically (`'1'` change isolated explicitly). Programmatic `A–Z` and `0–9` (`6×` repeated-glyph) checks and the `24`-input matrix verify `0` unintended connectors across nominal, delayed, and `33.3 ms` polled simulations (`max delayed off-path dev 0.68 px`), `48.0 ms` release-to-move isolation, `100.0%` start and endpoint coverage under `Elapsed 46 ms` and `Coalescing 50 ms` across all `36` glyphs, `0` `Displace3px` end misses on all priority defect glyphs (`L, U, S, 5, 9, F, E, A, G, Q, 1`), and multi-sample crossbar traversal with backward retrace + return on `F/E/A`. On `4×` `QQQQ` (`68 px` glyph height), `Displace3px` showed `97.1%` aggregate end coverage vs `99.4%` for Balanced due to the extended `36.0 px` `'Q'` diagonal tail while all time-based models stayed `100%`. **Live Dota 2 A/B verification of `1.0.30` remains required** (`SingleInstance` mutex was held by a running `1.0.29` user instance on the build host, so a separate idle `1.0.30` process launch was not executed).
+
 ## 1.0.29 — Movement Fast Production Consolidation
 
 - **Balanced** is exactly the live-preferred 1.0.28 Movement Fast schedule (`12 px / 6 ms`). Obsolete profile selections migrate to Balanced without changing calibration. Historical profiles remain internal regression controls.

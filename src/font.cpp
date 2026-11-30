@@ -107,9 +107,8 @@ const std::array<GlyphDef, 63> kGlyphs = {{
     {'0', 0.62, {
         {{0.00, 0.50}, {0.00, 0.00}, {0.62, 0.00}, {0.62, 1.00}, {0.00, 1.00}, {0.00, 0.34}}
     }},
-    {'1', 0.48, {
-        {{0.06, 0.22}, {0.26, 0.00}, {0.26, 1.00}},
-        {{0.02, 1.00}, {0.48, 1.00}}
+    {'1', 0.36, {
+        {{0.02, 0.22}, {0.24, 0.00}, {0.24, 1.00}}
     }},
     {'2', 0.66, {
         {{0.00, 0.00}, {0.66, 0.00}, {0.66, 0.48},
@@ -265,19 +264,11 @@ const std::array<GlyphDef, 4> kTargeted1019Glyphs = {{
     }},
 }};
 
-const std::array<GlyphDef, 4> kSpeedOptimizedGlyphs = {{
-    {'H', 0.68, {
-        {{0.00, 1.00}, {0.00, 0.48}, {0.00, 0.00}, {0.00, 0.48},
-         {0.68, 0.48}, {0.68, 0.00}, {0.68, 0.48}, {0.68, 1.00}}
-    }},
-    {'R', 0.68, {
-        {{0.00, 1.00}, {0.00, 0.00}, {0.64, 0.00}, {0.64, 0.48}, {0.00, 0.48}, {0.33, 0.48}, {0.68, 1.00}}
-    }},
-    {'T', 0.68, {
-        {{0.00, 0.00}, {0.68, 0.00}, {0.34, 0.00}, {0.34, 1.00}}
-    }},
-    {'Y', 0.70, {
-        {{0.00, 0.00}, {0.35, 0.48}, {0.70, 0.00}, {0.35, 0.48}, {0.35, 1.00}}
+// Experimental 1.0.30 refined 'Q' tail (clean diagonal extension past 'O' body with safe cell spacing).
+const std::array<GlyphDef, 1> kGlyphPrecisionGlyphs = {{
+    {'Q', 0.75, {
+        {{0.00, 0.50}, {0.00, 0.00}, {0.66, 0.00}, {0.66, 1.00}, {0.00, 1.00}, {0.00, 0.34}},
+        {{0.38, 0.64}, {0.75, 1.08}}
     }},
 }};
 
@@ -298,12 +289,12 @@ const GlyphDef* getGlyph(wchar_t ch, GlyphSet glyphSet) {
     if (c == 0) {
         return nullptr;
     }
-    if (glyphSet == GlyphSet::SpeedOptimized) {
-        for (const auto& g : kSpeedOptimizedGlyphs) {
+    if (glyphSet == GlyphSet::GlyphPrecision) {
+        for (const auto& g : kGlyphPrecisionGlyphs) {
             if (g.ch == c) return &g;
         }
     }
-    if (glyphSet == GlyphSet::Targeted1019 || glyphSet == GlyphSet::SpeedOptimized) {
+    if (glyphSet == GlyphSet::Targeted1019 || glyphSet == GlyphSet::GlyphPrecision) {
         for (const auto& g : kTargeted1019Glyphs) {
             if (g.ch == c) {
                 return &g;

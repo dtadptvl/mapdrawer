@@ -58,7 +58,7 @@ enum class ExecutionMode {
 enum class GlyphSet {
     Reference1014 = 0, // Historical 1.0.14 glyph paths (including 1-stroke 'A')
     Targeted1019 = 1,  // 1.0.19 targeted fidelity paths (2-stroke 'A', stronger 'P'/'R'/'?')
-    SpeedOptimized = 2
+    GlyphPrecision = 2 // Experimental 1.0.30 refined glyphs ('Q' extended diagonal tail)
 };
 
 enum class TimingProfile {
@@ -90,18 +90,20 @@ enum class TimingProfile {
     SamplingEndpointClosurePrecision = 25,
     SamplingMovementFast = 26,
     SamplingMovementOptimized = 27,
-    SamplingSpeedOptimized = 28
+    SamplingSpeedOptimized = 28,
+    SamplingGlyphPrecision = 29 // Experimental 1.0.30: Mode 10 Balanced + targeted terminal corner, crossbar, and Q fidelity
 };
 
 enum class PrecisionExperiment {
     None = 0,
     Movement = 1,
     EndpointClosure = 2,
-    MovementOptimized = 3
+    MovementOptimized = 3,
+    GlyphPrecision = 4
 };
 
 struct TimingConfig {
-    int version = 29;
+    int version = 30;
     ExecutionMode executionMode = ExecutionMode::ScheduleQpc;
     PrecisionExperiment precisionExperiment = PrecisionExperiment::None;
     TimingProfile profile = TimingProfile::Reference1014;
