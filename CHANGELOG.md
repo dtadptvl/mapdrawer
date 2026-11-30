@@ -2,6 +2,35 @@
 
 All notable releases and engineering iterations for **MapDrawer** use semantic versioning (`1.0.x`).
 
+## 1.0.36 — Closure Stabilization & Stroke Direction Optimization
+
+In the user's live 1.0.35 testing, **A — Closure Precision** delivered the best overall glyph quality and was approved for promotion. **B — Bevel Precision** produced inconsistent `D` bevel results, while **C — Fast Stroke Start** showed promising speed savings pending further live validation. HoldCtrl (`22`/`30 ms`) and Forced LOD remain retired.
+
+- **Stable** (`SamplingClosurePrecision`, default) promotes 1.0.35 Experiment A unchanged: Mode 10 (`12 px / 6 ms` cruise, `10.8 px` classification reference), Movement & Glyph Precision (`Q`/`1`), Active Vertex micro-retrace with up to `4 ms` surplus dwell trim, `B` spine-join and terminal closure protection, original glyph geometry, `HoldCtrlThroughout=false`, and `52 / 22 / 15 / 24 / 12 / 36 / 14 ms` transitions (`48 ms` release-to-move, `37 ms` move-to-press). INI `Version=36` migrates obsolete selections (including 1.0.35 `SamplingActiveVertexFast`, `SamplingBevelPrecision`, and old `SamplingFastStrokeStart`) to **Stable** without altering calibration.
+- **Experimental A — Bevel Precision V2** (`SamplingBevelPrecisionV2`) derives from the new Stable and fixes the 1.0.35 envelope ordering weakness on targeted `B`/`D` bevel segments only: finalizes entry/exit protection zones before cruise classification, resolves genuine overlaps without shrinking protection to `55%`, keeps closely spaced bevel/corner turns (`remainingCruisePx < baselineCruisePx` or `< 14 px` between significant turns) out of high-speed cruise, and suppresses extra `-4 ms` bevel dwell cuts while preserving Closure Precision and unrelated glyphs identically.
+- **Experimental B — Stroke Direction** (`SamplingStrokeDirection`) derives from Stable, propagates stroke-direction selection consistently across preview and execution (`planDrawing`), and restricts traversal evaluation to `{L, U, S, 5, 9, C, G}` (`B`, `D`, and closed seam glyphs excluded). Offline multi-model evaluation (`Coalesce50`, `Elapsed46`, `Displacement3`) selected **only `'9'`** for reversal: ending `'9'` perpendicularly onto its right vertical stem (`LoopClosure` at `(0.64, 0.48)`, guarded so it does not misclassify as a redundant seam) cuts `99999999` duration by `240–256 ms`, lowers normalized error, and reduces worst open-tip distance from `2.39` to `0.37–0.47 px`. Original forward traversal is retained for `U`, `S`, `C` (`+0 ms` symmetric), `5` (`+0 ms`, higher compact error), `G` (`+72 ms` compact, exposes inner crossbar at stroke start), and `L` (`Elapsed46` corner retention drops to `0%` / `4.68 px` at `24–28 px` foot lengths and `+64 ms` slower on compact `LLLLLLLL UUUUUUUU`).
+- **Experimental C — Fast Stroke Start** (`SamplingFastStrokeStart`) rebases onto the new Stable (`closurePrecision=true`), changing only `PostPressSettleMs: 24 → 18 ms` and saving `6 ms` per stroke cleanly in transitions.
+
+Offline scheduled milliseconds across the 1.0.36 benchmark matrix: **Stable (A_Bev2 / B_Dir / C_Fast delta)**.
+
+| Input | 217 × 218 px | 145 × 145 px |
+|---|---:|---:|
+| `BDBDBDB` | 4843 (+40 / 0 / −42) | 4730 (+293 / 0 / −42) |
+| `BBBBBB DDDD` | 7076 (+376 / 0 / −60) | 6578 (0 / 0 / −60) |
+| `BBBBBBBB DDDDDDDD` | 10404 (+892 / 0 / −96) | 9956 (+28 / 0 / −96) |
+| `LLLLLLLL UUUUUUUU` | 5120 (0 / 0 / −96) | 5112 (0 / 0 / −96) |
+| `SSSSSSSS 55559999` | 7960 (0 / −120 / −96) | 8088 (0 / −68 / −96) |
+| `IIIIIIII HHHHHHHH` | 6776 (0 / 0 / −192) | 6648 (0 / 0 / −192) |
+| `LS59LS59 UFEAGQ` | 6589 (0 / −60 / −108) | 6863 (0 / −50 / −108) |
+| `STOP FEEDING MID` | 6396 (−4 / 0 / −108) | 6228 (0 / 0 / −108) |
+| `I HAVE A BIG DICK` | 5968 (+116 / 0 / −114) | 5707 (+12 / 0 / −114) |
+| `UNDERSTAND` | 4997 (+104 / 0 / −84) | 4786 (+38 / 0 / −84) |
+| `BUY BKB` | 3965 (+43 / 0 / −48) | 3638 (+207 / 0 / −48) |
+
+- **B closure & D bevel fidelity**: Lightweight junction checks confirm both `B` spine-join (`<= 2.49 px`) and bottom-bowl return closure (`<= 2.50 px` at vertex `11`, `0.08–0.46 px` crossbar gap, `<= 2.55 px` endpoint) across Stable and A_Bev2. On `217 × 218 px`, `A_Bev2` cuts worst `D` bevel miss across `BDBDBDB` (`3.15 → 2.41 px`), `BBBBBBBB DDDDDDDD` (`3.36 → 2.45 px`), `I HAVE A BIG DICK` (`3.89 → 2.75 px`), and `UNDERSTAND` (`4.14 → 2.66 px`); at `145 × 145 px`, `UNDERSTAND` retains a `3.44 px` `Elapsed46` sample miss shared with Stable and 1.0.35 V1.
+- **Fast Stroke Start risk (`LeftDown22`)**: Zero synthetic unintended connectors under nominal, `Delayed24`, and `Polled` models (`>= 48 ms` release-to-move gap), but delaying `LEFTDOWN` by `22 ms` raises worst start truncation on `IIIIIIII HHHHHHHH` from `0.44` to `2.14 px` (`217×218`) and `0.66` to `2.52 px` (`145×145`), and up to `2.54 px` across the matrix. Validate short strokes (`I`, `H`, `U`, `L`) carefully in a private lobby.
+- **Verification**: Stable matched all 1.0.35 Experiment A `217 × 218 px` baseline durations identically (`7076`, `10404`, `6396`, `5968`, `4997`, `3965 ms`); unrelated glyphs remained schedule-identical under A_Bev2 and B_Dir; `mapdrawer_tests.exe` passed (`ALL UNIT TESTS PASSED.`), and `ctest` passed `6/6` Release suites (the Win32 foreground canvas check skipped acquiring foreground desktop in this headless run; 1.0.35 previously verified Win32 cleanup/restoration).
+
 ## 1.0.35 — Closure, Bevel & Stroke Start Optimization
 
 In the user's live 1.0.34 tests, Stable drew well and Active Vertex Fast retained good visual quality. Transition 30 caused unintended diagonal connectors; Forced LOD made `B` and `D` too angular. Neither remains selectable. Occasional `B` bowl gaps and distorted `D` bevels remain.

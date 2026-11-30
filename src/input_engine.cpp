@@ -388,6 +388,28 @@ GeoTerminalRole classifyGeoTerminalRole(const Stroke& stroke, size_t vi, double 
     return GeoTerminalRole::ExposedTip;
 }
 
+bool isTerminalSeamForSchedule(const Stroke& stroke,
+                               size_t vi,
+                               double segLen,
+                               char glyph,
+                               const TimingConfig& timing,
+                               bool closureEndpoint,
+                               bool isGeoAware,
+                               bool endpointExperiment,
+                               GeoTerminalRole geoRole) {
+    if (isGeoAware || endpointExperiment) {
+        return geoRole == GeoTerminalRole::RedundantInteriorSeam;
+    }
+    if (!timing.selectiveSeamRetrace || vi + 1 < stroke.size() || closureEndpoint) {
+        return false;
+    }
+    // Reversed loop glyphs like '9' terminate at a perpendicular T-junction rather than a collinear seam overlap.
+    if (timing.strokeDirectionOptimization && glyph == '9') {
+        return classifyGeoTerminalRole(stroke, vi, segLen, false) == GeoTerminalRole::RedundantInteriorSeam;
+    }
+    return isSeamOverlapEndpoint(stroke, vi, segLen);
+}
+
 bool protectsBClosure(const Stroke& stroke, size_t vi, double segLen, char glyph, const TimingConfig& timing) {
     return timing.interpolationMode == 10 && timing.closurePrecision && glyph == 'B' &&
            vi + 1 == stroke.size() && vi >= 3 && segLen <= 16.0 &&
@@ -791,10 +813,8 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
                                         ? classifyGeoTerminalRole(stroke, vi, segLen, endpointExperiment)
                                         : GeoTerminalRole::ExposedTip;
     const bool closureEndpoint = protectsBClosure(stroke, vi, segLen, glyph, timing);
-    const bool isSeam = (isGeoAware || endpointExperiment)
-                            ? (geoRole == GeoTerminalRole::RedundantInteriorSeam)
-                            : (timing.selectiveSeamRetrace && isTerminalEndpoint && !closureEndpoint &&
-                               isSeamOverlapEndpoint(stroke, vi, segLen));
+    const bool isSeam = isTerminalSeamForSchedule(stroke, vi, segLen, glyph, timing,
+                                                  closureEndpoint, isGeoAware, endpointExperiment, geoRole);
     const double entryTurnCos = (vi == 1) ? 1.0 : vertexTurnCosine(stroke, vi - 1);
     const double exitTurnCos = isTerminalEndpoint ? 1.0 : vertexTurnCosine(stroke, vi);
     const bool bevelEntry = !isTerminalEndpoint && protectsDenseBevel(stroke, vi - 1, glyph, glyphHeightPx, timing);
@@ -933,13 +953,16 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
         isShortPrecisionSegment = fullPrecisionShortSegments &&
                                   (isShortCrossbar || remainingCruisePx < baselineCruisePx || compactBendPrecision);
     } else {
+        const bool targetedBevelV2 = isFastSampling && timing.bevelPrecisionV2 && (bevelEntry || bevelExit);
         const double shortCeilingPx = std::max(entryShoulderPx + exitShoulderPx + std::max(baselineCruisePx, isFastSampling ? 3.0 : 6.0),
                                                 endpointHardened ? timing.minPrecisionSegPx : 0.0);
-        isShortPrecisionSegment =
-            fullPrecisionShortSegments &&
-            (isGeoAware
-                 ? (geoTier > 0)
-                 : (segLen <= shortCeilingPx || (glyphPrecision && isShortCrossbar)));
+        if (!targetedBevelV2) {
+            isShortPrecisionSegment =
+                fullPrecisionShortSegments &&
+                (isGeoAware
+                     ? (geoTier > 0)
+                     : (segLen <= shortCeilingPx || (glyphPrecision && isShortCrossbar)));
+        }
 
         applyEntryProtection = protectEntry && (!isTerminalEndpoint || (glyphPrecision && isTerminalPostTurn));
         if (applyEntryProtection) {
@@ -969,7 +992,24 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
             exitShoulderPx = std::max(exitShoulderPx, std::min(6.0, segLen * 0.60));
         }
         const double totalBoundary = entryShoulderPx + exitShoulderPx;
-        if (isShortPrecisionSegment) {
+        if (targetedBevelV2) {
+            // Bevel Precision V2: resolve genuine overlap only (no 55% shrink), then classify cruise eligibility.
+            if (totalBoundary > segLen && totalBoundary > 1e-6) {
+                const double scale = segLen / totalBoundary;
+                entryShoulderPx *= scale;
+                exitCorePx *= scale;
+                exitShoulderPx *= scale;
+            }
+            const double remainingCruisePx = std::max(0.0, segLen - (entryShoulderPx + exitShoulderPx));
+            const double finalizedShortCeilingPx =
+                std::max(entryShoulderPx + exitShoulderPx + baselineCruisePx,
+                         endpointHardened ? timing.minPrecisionSegPx : 0.0);
+            const bool closeBevelVertices = !isTerminalEndpoint && entryTurnCos < 0.75 && exitTurnCos < 0.75 &&
+                                            remainingCruisePx < 14.0;
+            isShortPrecisionSegment =
+                fullPrecisionShortSegments &&
+                (segLen <= finalizedShortCeilingPx || remainingCruisePx < baselineCruisePx || closeBevelVertices);
+        } else if (isShortPrecisionSegment) {
             // Keep short bevel/chamfer/hook/spur segments completely out of high-speed cruise.
             if (totalBoundary > segLen && totalBoundary > 1e-6) {
                 const double scale = segLen / totalBoundary;
@@ -1135,7 +1175,7 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
         }
         if (isSamplingAware && !isSeam && nextD >= segLen - 1e-6 && rem >= 0.8 && (isTerminalEndpoint || exitTurnCos < 0.90)) {
             int preMs = computePreArrivalSplitMs(timing, isTerminalEndpoint, exitTurnCos, onNowMs(), strokeDownMs);
-            if (bevelExit) preMs = std::max(0, preMs - 4);
+            if (bevelExit && !timing.bevelPrecisionV2) preMs = std::max(0, preMs - 4);
             if (preMs > 0) {
                 if (!onWait(preMs, WaitPhase::Dwell, 0.0)) return false;
             }
@@ -1311,10 +1351,8 @@ bool finishSamplingAwareBoundary(const Stroke& stroke,
                                         ? classifyGeoTerminalRole(stroke, vi, segLen, endpointExperiment)
                                         : GeoTerminalRole::ExposedTip;
     const bool closureEndpoint = protectsBClosure(stroke, vi, segLen, glyph, timing);
-    const bool isSeam = (isGeoAware || endpointExperiment)
-                            ? (geoRole == GeoTerminalRole::RedundantInteriorSeam)
-                            : (timing.selectiveSeamRetrace && isTerm && !closureEndpoint &&
-                               isSeamOverlapEndpoint(stroke, vi, segLen));
+    const bool isSeam = isTerminalSeamForSchedule(stroke, vi, segLen, glyph, timing,
+                                                  closureEndpoint, isGeoAware, endpointExperiment, geoRole);
     const double entryCos = (vi >= 2) ? vertexTurnCosine(stroke, vi - 1) : 1.0;
     const bool isLoop = isTerm && (classifyGeoTerminalRole(stroke, vi, segLen, false) == GeoTerminalRole::LoopClosure);
     const SegmentScaleContext saScale = scaleAwarePrecision

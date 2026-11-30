@@ -523,7 +523,8 @@ double computeTimeAwareMaxScaleY(size_t lineCount, double usableH) {
 DrawingPlan planDrawing(const std::wstring& rawText,
                         const ScreenRect& targetRect,
                         GlyphSet glyphSet,
-                        GlyphLod glyphLod) {
+                        GlyphLod glyphLod,
+                        bool optimizeStrokeDirection) {
     DrawingPlan plan;
     plan.targetRect = targetRect;
 
@@ -694,6 +695,10 @@ DrawingPlan planDrawing(const std::wstring& rawText,
                 }
                 ps = cleanSparseVertices(ps);
                 if (ps.size() >= 2) {
+                    if (optimizeStrokeDirection && g->ch == '9' && g->strokes.size() == 1) {
+                        // Reverse '9' so its bottom-to-top stem closes cleanly onto the right spine at (0.64, 0.48).
+                        std::reverse(ps.begin(), ps.end());
+                    }
                     allStrokes.push_back(std::move(ps));
                     plan.strokeGlyphs.push_back(g->ch);
                 }

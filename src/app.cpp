@@ -36,8 +36,8 @@ constexpr UINT_PTR TIMER_HOOK_UNINSTALL = 4;
 constexpr UINT MENU_RESET_CALIB = 1001;
 constexpr UINT MENU_EXIT = 1002;
 constexpr UINT MENU_PROFILE_STABLE = 1043;
-constexpr UINT MENU_PROFILE_CLOSURE_PRECISION = 1048;
-constexpr UINT MENU_PROFILE_BEVEL_PRECISION = 1049;
+constexpr UINT MENU_PROFILE_BEVEL_PRECISION_V2 = 1051;
+constexpr UINT MENU_PROFILE_STROKE_DIRECTION = 1052;
 constexpr UINT MENU_PROFILE_FAST_STROKE_START = 1050;
 
 struct ProfileMenuEntry {
@@ -48,9 +48,9 @@ struct ProfileMenuEntry {
 };
 
 constexpr ProfileMenuEntry kStandardProfileMenuEntries[] = {
-    {MENU_PROFILE_STABLE, TimingProfile::SamplingActiveVertexFast, L"Stable", false},
-    {MENU_PROFILE_CLOSURE_PRECISION, TimingProfile::SamplingClosurePrecision, L"Experimental A — Closure Precision", false},
-    {MENU_PROFILE_BEVEL_PRECISION, TimingProfile::SamplingBevelPrecision, L"Experimental B — Bevel Precision", false},
+    {MENU_PROFILE_STABLE, TimingProfile::SamplingClosurePrecision, L"Stable", false},
+    {MENU_PROFILE_BEVEL_PRECISION_V2, TimingProfile::SamplingBevelPrecisionV2, L"Experimental A — Bevel Precision V2", false},
+    {MENU_PROFILE_STROKE_DIRECTION, TimingProfile::SamplingStrokeDirection, L"Experimental B — Stroke Direction", false},
     {MENU_PROFILE_FAST_STROKE_START, TimingProfile::SamplingFastStrokeStart, L"Experimental C — Fast Stroke Start", false},
 };
 
@@ -540,7 +540,8 @@ void Application::closeInputDialog(bool submit) {
                 executeDrawAsync(std::move(previewPlan));
             } else {
                 executeDrawAsync(planDrawing(textToDraw, calRect, m_cfg.timing.glyphSet,
-                                             m_cfg.timing.glyphLod));
+                                             m_cfg.timing.glyphLod,
+                                             m_cfg.timing.strokeDirectionOptimization));
             }
             return;
         }

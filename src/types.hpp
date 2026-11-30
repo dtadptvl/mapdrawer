@@ -103,7 +103,10 @@ enum class TimingProfile {
     SamplingForcedLod = 38,
     SamplingClosurePrecision = 39,
     SamplingBevelPrecision = 40,
-    SamplingFastStrokeStart = 41
+    SamplingFastStrokeStart = 41,
+    SamplingBevelPrecisionV2 = 42,
+    SamplingStrokeDirection = 43,
+    SamplingFastStrokeStart1035 = 44
 };
 
 enum class GlyphLod {
@@ -123,7 +126,7 @@ enum class PrecisionExperiment {
 };
 
 struct TimingConfig {
-    int version = 35;
+    int version = 36;
     ExecutionMode executionMode = ExecutionMode::ScheduleQpc;
     PrecisionExperiment precisionExperiment = PrecisionExperiment::None;
     TimingProfile profile = TimingProfile::Reference1014;
@@ -136,6 +139,8 @@ struct TimingConfig {
     bool reduceActiveVertexDwell = false;
     bool closurePrecision = false;
     bool bevelPrecision = false;
+    bool bevelPrecisionV2 = false;
+    bool strokeDirectionOptimization = false;
     GlyphLod glyphLod = GlyphLod::Original;
     int initialSettleMs = 70;
     int ctrlSettleMs = 35;
