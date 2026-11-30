@@ -2,6 +2,32 @@
 
 All notable releases and engineering iterations for **MapDrawer** use semantic versioning (`1.0.x`).
 
+## 1.0.38 — Unified Vertex Budget & Engine Consolidation
+
+Live A/B testing of `1.0.37` confirmed that **Stable** remains the most reliable baseline, **Resolution Adaptive** delivered comparable quality at the tested minimap size (retained for cross-resolution validation), **Cost-Aware Layout** offered limited live speed gain (deferred), and **Fast Stroke Start 21** passed initial live checks on `I`, `H`, `E`, and `F`. Release `1.0.38` consolidates **Resolution Adaptive** and **Fast Stroke Start 21** into **Adaptive Fast** and reports empirical per-vertex budget profiling on **Stable**.
+
+- **Stable** (`SamplingClosurePrecision`, default) preserves exact `1.0.37` Closure Precision behavior (`Mode 10`, `12 px / 6 ms` cruise, Glyph & Movement Precision, Active Vertex micro-retrace with up to `4 ms` surplus dwell trim, `B` closure protection, original geometry and layout, `52 / 22 / 15 / 24 / 12 / 36 / 14 ms` transitions, `HoldCtrlThroughout=false`). INI `Version=38` migrates obsolete `1.0.37` selections (`SamplingResolutionAdaptive`, `SamplingCostAwareLayout`, `SamplingFastStrokeStart21`) cleanly to **Stable** while retaining them internally for regression tests.
+- **Experimental A — Adaptive Fast** (`SamplingAdaptiveFast`) combines **Resolution Adaptive** (`resolutionAdaptive=true`) with **Fast Stroke Start 21** (`postPressSettleMs=21`, leaving every other algorithm and transition parameter unchanged). At the `217 × 218 px` reference minimap size, it matches Stable identically in move (`19689 ms`) and dwell (`13168 ms`) while saving exact `3 ms` per stroke in transitions (`-399 ms` across `9` phrases); at `145 × 145 px` and `290 × 290 px`, it preserves Resolution Adaptive's spatial scaling and `100.0%` coverage alongside `-3 ms/stroke` transition savings.
+- **Unified Vertex Budget Investigation (Skipped by Stop Condition)**: Direct profiling of `Stable`'s scheduled event stream across `27` runs (`141,985 ms`: `558` corners, `348` bevels, `399` endpoints) measured `23,034 ms` (`16.2%`) near-vertex approach/pre-split, `24,972 ms` (`17.6%`) stationary vertex dwell, `6,615 ms` (`4.7%`) micro-retrace/return moves, `6,684 ms` (`4.7%`) departure extension, and `43,707 ms` (`30.8%`) stroke transitions. Confirmed accounting leaks were negligible: `50` vertices clipped by `minDw` added `+190 ms` uncompensated departure hold (`7.0 ms/phrase`, `0.13%`), partially offset by `21` terminal non-post-turn vertices where `-113 ms` dwell trim had no departure match (`+77 ms` / `2.9 ms/phrase` net across `27` runs), and `0` duplicate rounded-coordinate pre-split waits. Endpoint overruns above `endBudgetMs=56` (`+1,646 ms` across `174` endpoints) come from intentional `gpTarget`/`B`-closure retrace steps and post-return holds protecting short strokes. Per the brief's stop condition, no new vertex scheduler was added.
+
+Offline scheduled milliseconds: **Stable / AdFast (delta vs Stable)**.
+
+| Input | 145 × 145 px | 217 × 218 px | 290 × 290 px |
+|---|---:|---:|---:|
+| `LS59BDB UFEAGQ` | 7006 / 6838 (−168) | 7128 / 7077 (−51) | 7251 / 7552 (+301) |
+| `BDBDBDB` | 4730 / 5079 (+349) | 4843 / 4822 (−21) | 5078 / 5502 (+424) |
+| `IIIIHHHH` | 3280 / 3153 (−127) | 3348 / 3300 (−48) | 3476 / 3412 (−64) |
+| `EEEEFFFF` | 4244 / 4040 (−204) | 4192 / 4144 (−48) | 4284 / 4340 (+56) |
+| `BUY BKB` | 3638 / 3870 (+232) | 3965 / 3941 (−24) | 3971 / 4050 (+79) |
+| `STOP FEEDING MID` | 6228 / 5973 (−255) | 6396 / 6342 (−54) | 6447 / 6707 (+260) |
+| `I HAVE A BIG DICK` | 5707 / 5621 (−86) | 5968 / 5911 (−57) | 5880 / 6101 (+221) |
+| `UNDERSTAND` | 4786 / 4810 (+24) | 4997 / 4955 (−42) | 4932 / 5225 (+293) |
+| `LS59LS59 UFEAGQ` | 6863 / 6522 (−341) | 6589 / 6535 (−54) | 6758 / 6991 (+233) |
+| **Total (9 phrases)** | **46482 / 45906 (−576)** | **47426 / 47027 (−399)** | **48077 / 49880 (+1803)** |
+
+- **Adaptive Fast quality & stress checks**: `0` synthetic unintended connectors (`conn=0/0/0`) across `Nominal`, `Delayed24`, and `Polled`; `100.0%` modeled coverage on `145 × 145 px` and `290 × 290 px`; `B` spine/bowl closure `<= 2.30 px` at `<= 218 px` (`<= 2.52 px` at `290 × 290 px`); synthetic `LeftDown22` start offset bounded at `2.02–2.59 px` (matching `21 ms` fast-start behavior).
+- **Verification**: Direct comparison against compiled `6ecf603` (`v1.0.37`) matched **44/44** Stable plans, estimates, and scheduled event streams bit-for-bit; `mapdrawer_tests.exe` passed (`ALL UNIT TESTS PASSED.`, with live Win32 foreground canvas test skipped in headless desktop context); Release `ctest` (`6/6` suites) and `MapDrawer.exe` PE/SHA-256 checks passed.
+
 ## 1.0.37 — Resolution Adaptation & Layout Efficiency
 
 Live A/B follow-up testing in Dota 2 confirmed that **Stable** (`SamplingClosurePrecision`) remains the highest-quality baseline. The three 1.0.36 experiments (**Bevel Precision V2**, `'9'` **Stroke Direction**, and `18 ms` **Fast Stroke Start**) are retired from the selectable UI while preserved internally for regression testing. Release `1.0.37` shifts focus to minimap resolution independence, cost-aware layout selection, and a conservative intermediate stroke-start experiment.

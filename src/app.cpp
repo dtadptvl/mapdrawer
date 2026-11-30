@@ -36,9 +36,7 @@ constexpr UINT_PTR TIMER_HOOK_UNINSTALL = 4;
 constexpr UINT MENU_RESET_CALIB = 1001;
 constexpr UINT MENU_EXIT = 1002;
 constexpr UINT MENU_PROFILE_STABLE = 1043;
-constexpr UINT MENU_PROFILE_RESOLUTION_ADAPTIVE = 1053;
-constexpr UINT MENU_PROFILE_COST_AWARE_LAYOUT = 1054;
-constexpr UINT MENU_PROFILE_FAST_STROKE_START_21 = 1055;
+constexpr UINT MENU_PROFILE_ADAPTIVE_FAST = 1056;
 
 struct ProfileMenuEntry {
     UINT id;
@@ -49,9 +47,7 @@ struct ProfileMenuEntry {
 
 constexpr ProfileMenuEntry kStandardProfileMenuEntries[] = {
     {MENU_PROFILE_STABLE, TimingProfile::SamplingClosurePrecision, L"Stable", false},
-    {MENU_PROFILE_RESOLUTION_ADAPTIVE, TimingProfile::SamplingResolutionAdaptive, L"Experimental A — Resolution Adaptive", false},
-    {MENU_PROFILE_COST_AWARE_LAYOUT, TimingProfile::SamplingCostAwareLayout, L"Experimental B — Cost-Aware Layout", false},
-    {MENU_PROFILE_FAST_STROKE_START_21, TimingProfile::SamplingFastStrokeStart21, L"Experimental C — Fast Stroke Start 21", false},
+    {MENU_PROFILE_ADAPTIVE_FAST, TimingProfile::SamplingAdaptiveFast, L"Experimental A — Adaptive Fast", false},
 };
 
 bool isModifierKey(DWORD vk) {

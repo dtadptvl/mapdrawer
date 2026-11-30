@@ -62,9 +62,7 @@ bool equalsInsensitive(const std::wstring& a, const wchar_t* b) {
 constexpr TimingProfile kStableProfile = TimingProfile::SamplingClosurePrecision;
 
 bool isCurrentExperiment(TimingProfile profile) {
-    return profile == TimingProfile::SamplingResolutionAdaptive ||
-           profile == TimingProfile::SamplingCostAwareLayout ||
-           profile == TimingProfile::SamplingFastStrokeStart21;
+    return profile == TimingProfile::SamplingAdaptiveFast;
 }
 
 } // namespace
@@ -118,6 +116,7 @@ const wchar_t* timingProfileKeyName(TimingProfile profile) {
     case TimingProfile::SamplingResolutionAdaptive: return L"SamplingResolutionAdaptive";
     case TimingProfile::SamplingCostAwareLayout: return L"SamplingCostAwareLayout";
     case TimingProfile::SamplingFastStrokeStart21: return L"SamplingFastStrokeStart21";
+    case TimingProfile::SamplingAdaptiveFast: return L"SamplingAdaptiveFast";
     case TimingProfile::Custom:               return L"Custom";
     }
     return L"Reference1014";
@@ -251,7 +250,8 @@ TimingProfile parseTimingProfileName(const std::wstring& name) {
                                TimingProfile::SamplingBevelPrecision, TimingProfile::SamplingFastStrokeStart,
                                TimingProfile::SamplingBevelPrecisionV2, TimingProfile::SamplingStrokeDirection,
                                TimingProfile::SamplingFastStrokeStart1035, TimingProfile::SamplingResolutionAdaptive,
-                               TimingProfile::SamplingCostAwareLayout, TimingProfile::SamplingFastStrokeStart21}) {
+                               TimingProfile::SamplingCostAwareLayout, TimingProfile::SamplingFastStrokeStart21,
+                               TimingProfile::SamplingAdaptiveFast}) {
         if (equalsInsensitive(name, timingProfileKeyName(profile))) {
             return profile;
         }
@@ -402,7 +402,9 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
         return cfg;
     }
 
-    if (isCurrentExperiment(profile)) {
+    if (profile == TimingProfile::SamplingResolutionAdaptive ||
+        profile == TimingProfile::SamplingCostAwareLayout ||
+        profile == TimingProfile::SamplingFastStrokeStart21) {
         cfg = makeTimingPreset(kStableProfile);
         cfg.profile = cfg.appliedProfile = profile;
         cfg.resolutionAdaptive = profile == TimingProfile::SamplingResolutionAdaptive;
@@ -410,6 +412,15 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
         if (profile == TimingProfile::SamplingFastStrokeStart21) {
             cfg.postPressSettleMs = 21;
         }
+        return cfg;
+    }
+
+    if (isCurrentExperiment(profile)) {
+        cfg = makeTimingPreset(kStableProfile);
+        cfg.profile = cfg.appliedProfile = profile;
+        cfg.resolutionAdaptive = true;
+        cfg.costAwareLayout = false;
+        cfg.postPressSettleMs = 21;
         return cfg;
     }
 

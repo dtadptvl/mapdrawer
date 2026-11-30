@@ -12,7 +12,7 @@ Use **`MapDrawerSamplingLab.exe`**, not the production tray utility, to run a sa
 - **Focus-Safe Non-Activating Overlays**: Every overlay uses `WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED` so Dota 2 never loses focus, minimizes, or triggers Alt-Tab.
 - **On-Screen Drag Calibration**: Supports both left-sided and right-sided minimaps, persists calibration to `%LOCALAPPDATA%\Dota2MinimapDrawer\config.ini`, and adapts automatically when resolution or window dimensions change.
 - **Real-Time Input Preview**: Intercepts typing cleanly via a temporary `WH_KEYBOARD_LL` hook while open (preventing unintended in-game actions), automatically uppercases Latin letters/digits, and renders the exact stroke geometry used for execution.
-- **Four timing profiles**: **Stable** is the validated Closure Precision profile. Three independent Mode 10 experiments test minimap **Resolution Adaptive** scaling, **Cost-Aware Layout**, and a conservative `21 ms` post-press settle (**Fast Stroke Start 21**).
+- **Two timing profiles**: **Stable** is the validated Closure Precision baseline. One consolidated Mode 10 experiment (**Adaptive Fast**) pairs minimap **Resolution Adaptive** scaling with a `21 ms` post-press settle (`PostPressSettleMs=21`).
 - **Safe input execution**: The preview shares the drawing plan (including cost-aware layout selection) and time estimate; tagged `SendInput` supports Parsec/DeskIn, restores the cursor, and aborts on focus loss. See the [changelog](CHANGELOG.md) for timing and verification.
 
 ## Hotkeys & Controls
@@ -79,7 +79,7 @@ build\Release\mapdrawer_tests.exe
 
 - `src/font.*`: Geometric glyph vector table (`A-Z`, `0-9`, punctuation) supporting `GlyphSet::Reference1014`, `GlyphSet::Targeted1019` (2-stroke `'A'`, strengthened `'P'`/`'R'`/`'?'`, footless single-stroke `'1'`), and `GlyphSet::GlyphPrecision` (`Targeted1019` plus lower extended `'Q'` diagonal tail), `13`-point rounded-bevel `'B'`, rectangular `'O'`/`'0'`, and uppercase text normalization.
 - `src/layout.*`: Smart readability-aware word wrapping (`UNDER / STAND`, `UNBELI / EVABLE`, short/medium words intact), piecewise binary-search sizing across the `26.0 px` threshold, bounded vertical scaling (`<= 1.45x`), readable time-budget height ceilings (`{68, 60, 54} px` on 1080p), active `GlyphSet` propagation through measurement/wrapping/balancing/placement, unclipped descender/tail bounds checking (refined `'Q'` tail `y=1.08`), bounded `estimateExecution()`-driven Cost-Aware Layout candidate evaluation, near-collinear cleanup, and sequential reading order.
-- `src/config.*`: INI persistence (`Version=37`). Obsolete selections (including retired 1.0.36 experiments) migrate to **Stable** (`SamplingClosurePrecision`) without changing calibration or unrelated settings.
+- `src/config.*`: INI persistence (`Version=38`). Obsolete selections (including retired 1.0.37 experiments) migrate to **Stable** (`SamplingClosurePrecision`) without changing calibration or unrelated settings.
 - `src/dota_window.*`: Foreground `dota2.exe` identification and client-area tracking.
 - `src/hook_input.*`: `dwExtraInfo` self-input tagging (`selfInputExtraInfo`), external/remote-injected hook acceptance, hook-level `ModifierTracker`, and `VK_PACKET`/zero-scancode translation.
 - `src/input_engine.*`: Shared Mode 10 planner and tagged `SendInput` scheduler.
@@ -102,20 +102,18 @@ build\Release\mapdrawer_tests.exe
 | Tray profile | INI key | Behavior |
 |---|---|---|
 | **Stable** (default) | `SamplingClosurePrecision` | Validated Closure Precision baseline: Mode 10 `12 px / 6 ms` cruise, Glyph Precision, Active Vertex micro-retrace with up to `4 ms` surplus dwell trim, `B` spine-join/terminal closure protection, and `48 / 37 / 24 ms` stroke intervals |
-| **Experimental A — Resolution Adaptive** | `SamplingResolutionAdaptive` | Derives from Stable; scales spatial classification relative to `217 × 218 px` (`±3%` snap to `1.0`), distinguishes minimap area scale from glyph scale, scales cruise down only on compact minimaps (`<= 2,000 px/s`), and keeps pixel settling tight and time budgets unchanged |
-| **Experimental B — Cost-Aware Layout** | `SamplingCostAwareLayout` | Derives from Stable; evaluates up to `5` bounded layout candidates in `planDrawing()` using `estimateExecution()`, accepting a layout only for meaningful savings (`>= 90 ms`, or `>= 45 ms` when avoiding a word split) while guarding readability and dense compact glyphs |
-| **Experimental C — Fast Stroke Start 21** | `SamplingFastStrokeStart21` | Derives from Stable; reduces `PostPressSettleMs` from `24` to `21 ms`, saving `3 ms` of scheduled time per stroke |
+| **Experimental A — Adaptive Fast** | `SamplingAdaptiveFast` | Combines Resolution Adaptive spatial scaling (`217 × 218 px` reference, `±3%` bypass, `<= 2,000 px/s` cruise ceiling) with `PostPressSettleMs=21` (`-3 ms/stroke` at the reference size) |
 
-The intervals are release-to-move, subsequent move-to-press, and post-press. Ctrl is released between strokes in all four profiles. The experiments derive independently from Stable and do not stack.
+The intervals are release-to-move, subsequent move-to-press, and post-press. Ctrl is released between strokes in both profiles.
 
 ## Verification Scope
 
-The [changelog](CHANGELOG.md#1037--resolution-adaptation--layout-efficiency) records the user's live 1.0.36 follow-up results (**Stable** preserved; Bevel Precision V2, Stroke Direction, and `18 ms` Fast Stroke Start retired from the UI). The 1.0.37 experiments (`A`, `B`, `C`) have not yet been live-validated in Dota 2; offline sampling results do not establish in-game behavior.
+The [changelog](CHANGELOG.md#1038--unified-vertex-budget--engine-consolidation) records the user's live 1.0.37 results (**Stable** preserved; Cost-Aware Layout deferred) and per-vertex protection profiling (Unified Vertex Budget skipped under the stop condition). **Adaptive Fast** combines two live-tested mechanisms but has not yet been live-validated together.
 
 ## Private-Lobby A/B Testing
 
 1. Fix resolution, calibration, and recording settings. Alternate each experiment separately against **Stable** via **Timing Profile** in the tray; wait for ink to clear between runs.
-2. Across compact, medium, and large minimap sizes, compare `FEEDER`, `STOP FEEDING MID`, `BDBDBDB`, and `BUY BKB` for **A** (cross-resolution shape & endpoint consistency), `BUY BKB`, `UNDERSTAND`, and `I HAVE A BIG DICK` for **B** (word integrity & drawing speed without cramped text), and multi-stroke phrases (`IIIIIIII`, `HHHH`, `STOP FEEDING MID`, `FEEDER`) for **C** (`21 ms` start fidelity & zero connectors).
+2. Across compact, medium, and large minimap sizes, compare `LS59BDB UFEAGQ`, `BDBDBDB`, `IIIIHHHH`, `EEEEFFFF`, `BUY BKB`, `STOP FEEDING MID`, `I HAVE A BIG DICK`, and `UNDERSTAND` between **Stable** and **Adaptive Fast** (watching stroke starts, `B` closures, connectors, and resolution scaling).
 3. Compare the last visible full drawing and total time. Keep **Stable** for normal use until an experiment passes live validation.
 
 ## Display Mode Compatibility & Limitations

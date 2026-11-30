@@ -109,7 +109,8 @@ enum class TimingProfile {
     SamplingFastStrokeStart1035 = 44,
     SamplingResolutionAdaptive = 45,
     SamplingCostAwareLayout = 46,
-    SamplingFastStrokeStart21 = 47
+    SamplingFastStrokeStart21 = 47,
+    SamplingAdaptiveFast = 48
 };
 
 enum class GlyphLod {
@@ -129,7 +130,7 @@ enum class PrecisionExperiment {
 };
 
 struct TimingConfig {
-    int version = 37;
+    int version = 38;
     ExecutionMode executionMode = ExecutionMode::ScheduleQpc;
     PrecisionExperiment precisionExperiment = PrecisionExperiment::None;
     TimingProfile profile = TimingProfile::Reference1014;
