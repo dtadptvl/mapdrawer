@@ -2,6 +2,31 @@
 
 All notable releases and engineering iterations for **MapDrawer** use semantic versioning (`1.0.x`).
 
+## 1.0.33 — Engine Optimization
+
+- **Balanced** retains the 1.0.32 drawing plans and Mode 10 schedules. Obsolete selections return to Balanced without changing calibration; Precision Efficiency math and diagnostics remain available internally.
+- **A — HoldCtrl Safe** keeps Ctrl pressed across strokes with identical mouse-event timing. **B — HoldCtrl Fast** saves `15 ms` per inter-stroke transition, reducing move-to-press from `37` to `22 ms` while retaining `48 ms` release-to-move isolation.
+- **C — Active Vertex** trades spare dwell at significant corners for a `1–2 px` on-path retrace and return at the existing corner pace. Minimum dwell and total protection time are unchanged. **D — Adaptive Glyph** simplifies only `B` and `D` at rendered sizes up to `21 × 34 px`, preserving stroke count, layout, closures, and the `D` seam overlap. Each experiment is independently selectable.
+
+Scheduled totals in seconds, shown as **Balanced → HoldCtrl Fast**. A and C match Balanced totals in all 16 cases. D matches except on the two compact cases below.
+
+| Input | 217 × 218 px | 145 × 145 px |
+|---|---:|---:|
+| `LS59LS59 UFEAGQ` | 6.629 → 6.374 | 6.902 → 6.647 |
+| `LLLLLLLL UUUUUUUU` | 5.144 → 4.919 | 5.136 → 4.911 |
+| `SSSSSSSSS 999999999` | 9.179 → 8.924 | 9.170 → 8.915 |
+| `BBBBBBBB DDDDDDDD` | 10.120 → 9.895 | 9.784 → 9.559 |
+| `STOP FEEDING MID` | 6.432 → 6.177 | 6.263 → 6.008 |
+| `I HAVE A BIG DICK` | 5.958 → 5.688 | 5.699 → 5.429 |
+| `UNDERSTAND` | 5.027 → 4.832 | 4.807 → 4.612 |
+| `BUY BKB` | 3.880 → 3.775 | 3.524 → 3.419 |
+
+- **A — Safe:** Same mouse schedule as Balanced; zero synthetic connectors in all three full-stream scenarios.
+- **B — Fast:** Saves `105–270 ms`, all transition time. No nominal or polled connectors, but the `24 ms` cursor-delay stress model counted `167` off-path segments across 16 cases (worst `17.26 px`); Balanced and the other experiments counted zero. Use only for controlled live testing, after testing A.
+- **C — Active Vertex:** Shifted `36–268 ms` from dwell to movement, without changing total time or geometry. Elapsed46 normalized error improved in 12/16 cases and tied in four, but segment coverage fell in one case. Coalesce50 error was mixed; Displacement3 tied.
+- **D — Adaptive Glyph:** At `145 × 145 px`, `BBBBBBBB DDDDDDDD` saved `160 ms` (`72 ms` movement + `88 ms` dwell), with `168 → 144` vertices and 16 strokes. Coverage against the original geometry fell to `97.15–99.56%` in the three models. Compact `STOP FEEDING MID` took `12 ms` longer despite removing two vertices.
+- **Verification:** Windows x64 Release and all six CTest suites passed. All 16 Balanced schedule fingerprints matched `d0588a3`. Win32 canvas completion and mid-stroke cancellation released Ctrl/LMB. `mapdrawer_tests.exe` prints the full duration, geometry and sampling breakdown. Live Dota 2 and remote-desktop validation remain outstanding; keep Balanced for normal use.
+
 ## 1.0.32 — Precision Efficiency
 
 - **Preserved 1.0.31 Balanced & Config Migration (`Version=32`)**: **Balanced** (`SamplingGlyphPrecision`, default) remains bit-for-bit identical to `1.0.31` on drawing plans and scheduled events (`STOP FEEDING MID` `6,432 ms`, `I HAVE A BIG DICK` `5,958 ms`, `UNDERSTAND` `5,027 ms`, `BUY BKB` `3,880 ms`, `LS59LS59 UFEAGQ` `6,629 ms`). Tray **Timing Profile** now exposes **Balanced** and **Experimental — Precision Efficiency** (`SamplingPrecisionEfficiency`); prior stored profiles (`Version <= 31`, including `SamplingScaleAwarePrecision`) migrate cleanly to **Balanced**, while `SamplingScaleAwarePrecision` stays intact internally as a regression control.

@@ -93,7 +93,11 @@ enum class TimingProfile {
     SamplingSpeedOptimized = 28,
     SamplingGlyphPrecision = 29,     // Default 1.0.31/1.0.32 Balanced: promoted 1.0.30 Glyph Precision (Mode 10, 2000 px/s + Q/1 + terminal corner/crossbar precision)
     SamplingScaleAwarePrecision = 30,// Internal 1.0.31 regression control: original Scale-Aware Precision
-    SamplingPrecisionEfficiency = 31 // Experimental 1.0.32: scale-aware math fixes + unnecessary movement reduction without sacrificing precision
+    SamplingPrecisionEfficiency = 31,
+    SamplingHoldCtrlSafe = 32,
+    SamplingHoldCtrlFast = 33,
+    SamplingActiveVertex = 34,
+    SamplingAdaptiveGlyph = 35
 };
 
 enum class PrecisionExperiment {
@@ -107,7 +111,7 @@ enum class PrecisionExperiment {
 };
 
 struct TimingConfig {
-    int version = 32;
+    int version = 33;
     ExecutionMode executionMode = ExecutionMode::ScheduleQpc;
     PrecisionExperiment precisionExperiment = PrecisionExperiment::None;
     TimingProfile profile = TimingProfile::Reference1014;
@@ -115,6 +119,9 @@ struct TimingConfig {
     GlyphSet glyphSet = GlyphSet::Reference1014;
     int interpolationMode = 2; // 0..7 preserved; 8 = SamplingRobust, 9 = SamplingStrokeRel, 10 = SamplingFast, 11 = SamplingGeometry
     bool holdCtrlThroughout = false;
+    bool holdCtrlFast = false;
+    bool activeVertexProtection = false;
+    bool adaptiveGlyphLod = false;
     int initialSettleMs = 70;
     int ctrlSettleMs = 35;
     int prePressSettleMs = 35;

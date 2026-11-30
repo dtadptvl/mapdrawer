@@ -272,6 +272,20 @@ const std::array<GlyphDef, 1> kGlyphPrecisionGlyphs = {{
     }},
 }};
 
+GlyphDef makeCompactGlyph(wchar_t ch) {
+    GlyphDef glyph = *getGlyph(ch, GlyphSet::GlyphPrecision);
+    auto& stroke = glyph.strokes.front();
+    const auto mergeWall = [&stroke](size_t i) {
+        stroke[i].y = (stroke[i].y + stroke[i + 1].y) * 0.5;
+        stroke.erase(stroke.begin() + i + 1);
+    };
+    if (ch == L'B') {
+        mergeWall(9);
+    }
+    mergeWall(3);
+    return glyph;
+}
+
 char toAsciiUpper(wchar_t ch) {
     if (ch >= L'a' && ch <= L'z') {
         return static_cast<char>(ch - L'a' + L'A');
@@ -307,6 +321,23 @@ const GlyphDef* getGlyph(wchar_t ch, GlyphSet glyphSet) {
         }
     }
     return nullptr;
+}
+
+const GlyphDef& getAdaptiveGlyph(const GlyphDef& glyph, double renderedWidthPx, double renderedHeightPx) {
+    constexpr double kCompactMaxWidthPx = 21.0;
+    constexpr double kCompactMaxHeightPx = 34.0;
+    if (renderedWidthPx > 0.0 && renderedWidthPx <= kCompactMaxWidthPx &&
+        renderedHeightPx > 0.0 && renderedHeightPx <= kCompactMaxHeightPx) {
+        if (glyph.ch == 'B') {
+            static const GlyphDef compactB = makeCompactGlyph(L'B');
+            return compactB;
+        }
+        if (glyph.ch == 'D') {
+            static const GlyphDef compactD = makeCompactGlyph(L'D');
+            return compactD;
+        }
+    }
+    return glyph;
 }
 
 bool isSupportedInputChar(wchar_t ch) {

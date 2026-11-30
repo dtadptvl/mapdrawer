@@ -522,7 +522,8 @@ double computeTimeAwareMaxScaleY(size_t lineCount, double usableH) {
 
 DrawingPlan planDrawing(const std::wstring& rawText,
                         const ScreenRect& targetRect,
-                        GlyphSet glyphSet) {
+                        GlyphSet glyphSet,
+                        bool adaptiveGlyphLod) {
     DrawingPlan plan;
     plan.targetRect = targetRect;
 
@@ -673,6 +674,14 @@ DrawingPlan planDrawing(const std::wstring& rawText,
             }
             if (prevGlyph) {
                 cursorX += sp * chosenScaleX;
+            }
+
+            if (adaptiveGlyphLod && (g->ch == 'B' || g->ch == 'D')) {
+                const double renderedWidth = std::clamp(cursorX + g->width * chosenScaleX, minX, maxX) -
+                                             std::clamp(cursorX, minX, maxX);
+                const double renderedHeight = std::clamp(lineY + chosenScaleY, minY, maxY) -
+                                              std::clamp(lineY, minY, maxY);
+                g = &getAdaptiveGlyph(*g, renderedWidth, renderedHeight);
             }
 
             for (const auto& s : g->strokes) {

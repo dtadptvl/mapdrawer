@@ -7,6 +7,7 @@ namespace md {
 // Returns the geometric glyph definition for an ASCII character (automatically folds
 // lowercase ASCII to uppercase), or nullptr if unsupported.
 const GlyphDef* getGlyph(wchar_t ch, GlyphSet glyphSet = GlyphSet::Reference1014);
+const GlyphDef& getAdaptiveGlyph(const GlyphDef& glyph, double renderedWidthPx, double renderedHeightPx);
 
 // Uppercases ASCII and filters/normalizes input to printable supported text.
 std::wstring normalizeInputText(const std::wstring& raw);

@@ -75,46 +75,20 @@ struct InputCleanupGuard {
     bool restoreCursor = false;
     POINT origCursor{0, 0};
 
-    static void bestEffortMouseUp() {
-        INPUT in = makeTaggedMouseInput(MOUSEEVENTF_LEFTUP);
-        SendInput(1, &in, sizeof(INPUT));
-    }
-
-    static void bestEffortCtrlUp() {
-        INPUT in = makeTaggedKeyInput(VK_CONTROL, true);
-        SendInput(1, &in, sizeof(INPUT));
-    }
-
-    bool releaseMouse(DrawStats& stats) {
-        if (!mouseHeld) {
-            return true;
-        }
-        mouseHeld = false;
-        return sendMouseFlags(MOUSEEVENTF_LEFTUP, stats);
-    }
-
-    bool releaseCtrl(DrawStats& stats) {
-        if (!ctrlHeld) {
-            return true;
-        }
-        ctrlHeld = false;
-        return sendKey(VK_CONTROL, true, stats);
-    }
-
     void releaseAllBestEffort() {
         if (mouseHeld) {
-            bestEffortMouseUp();
-            mouseHeld = false;
+            INPUT in = makeTaggedMouseInput(MOUSEEVENTF_LEFTUP);
+            mouseHeld = SendInput(1, &in, sizeof(INPUT)) != 1;
         }
         if (ctrlHeld) {
-            bestEffortCtrlUp();
-            ctrlHeld = false;
+            INPUT in = makeTaggedKeyInput(VK_CONTROL, true);
+            ctrlHeld = SendInput(1, &in, sizeof(INPUT)) != 1;
         }
     }
 
     ~InputCleanupGuard() {
         releaseAllBestEffort();
-        if (restoreCursor) {
+        if (restoreCursor && !mouseHeld) {
             restoreCursorPosition(origCursor);
         }
     }
@@ -1413,6 +1387,31 @@ bool finishSamplingAwareBoundary(const Stroke& stroke,
         if (timing.precisionExperiment == PrecisionExperiment::MovementOptimized || scaleAwarePrecision) {
             transferredDepartureMs = dwell - remainingDwellMs;
         }
+        if (isFast && timing.activeVertexProtection && remainingDwellMs > minDw &&
+            segLen >= 1.0 && nextLen >= 0.4 && isMovementPrecisionVertex(stroke, vi, exitCos, timing)) {
+            const int vx = static_cast<int>(std::lround(x1));
+            const int vy = static_cast<int>(std::lround(y1));
+            if (lastSentX == vx && lastSentY == vy) {
+                const int retraceBudgetMs = std::min(remainingDwellMs - minDw, (remainingDwellMs - 1) / 2);
+                for (double retracePx : {std::min(1.6, segLen), 1.0}) {
+                    const double t = retracePx / segLen;
+                    const int rx = static_cast<int>(std::lround(x1 - (x1 - x0) * t));
+                    const int ry = static_cast<int>(std::lround(y1 - (y1 - y0) * t));
+                    const int dx = rx - vx;
+                    const int dy = ry - vy;
+                    const int hopSq = dx * dx + dy * dy;
+                    if (hopSq == 0 || hopSq > 4) continue;
+                    const double hopPx = std::sqrt(hopSq);
+                    const double requiredMs = hopPx * std::max(1, timing.cornerStepMs) / std::max(1.0, timing.cornerStepPx);
+                    if (requiredMs > retraceBudgetMs) continue;
+                    const int retraceMs = static_cast<int>(std::ceil(requiredMs));
+                    const int preDwellMs = std::max(retraceMs, (remainingDwellMs - retraceMs) / 2);
+                    if (!onWait(preDwellMs, WaitPhase::Dwell, 0.0) || !onMove(rx, ry) ||
+                        !onWait(retraceMs, WaitPhase::Move, hopPx) || !onMove(vx, vy)) return false;
+                    return onWait(remainingDwellMs - preDwellMs - retraceMs, WaitPhase::Dwell, 0.0);
+                }
+            }
+        }
         return onWait(remainingDwellMs, WaitPhase::Dwell, 0.0);
     }
 
@@ -1452,6 +1451,7 @@ bool runSchedule(const DrawingPlan& plan,
                  OnNowMs&& onNowMs) {
     if (!onInitialClean()) return false;
 
+    const bool preserveHoldCtrlTiming = timing.holdCtrlThroughout && timing.interpolationMode == 10;
     const Vec2& firstPt = plan.strokes[0][0];
     if (!onMove(static_cast<int>(std::lround(firstPt.x)),
                 static_cast<int>(std::lround(firstPt.y)))) {
@@ -1475,6 +1475,8 @@ bool runSchedule(const DrawingPlan& plan,
         if (si > 0) {
             if (!onMove(sx, sy)) return false;
             if (!onWait(timing.prePressSettleMs, WaitPhase::Transition, 0.0)) return false;
+            if (preserveHoldCtrlTiming && !timing.holdCtrlFast &&
+                !onWait(timing.ctrlSettleMs, WaitPhase::Transition, 0.0)) return false;
         }
 
         if (!timing.holdCtrlThroughout) {
@@ -1568,8 +1570,10 @@ bool runSchedule(const DrawingPlan& plan,
 
         if (!onMouse(MOUSEEVENTF_LEFTUP)) return false;
 
-        if (!timing.holdCtrlThroughout) {
+        if (!timing.holdCtrlThroughout || preserveHoldCtrlTiming) {
             if (!onWait(timing.releaseGapMs, WaitPhase::Transition, 0.0)) return false;
+        }
+        if (!timing.holdCtrlThroughout) {
             if (!onKey(VK_CONTROL, true)) return false;
         }
 
@@ -1578,8 +1582,9 @@ bool runSchedule(const DrawingPlan& plan,
         }
     }
 
+    if (preserveHoldCtrlTiming && !onKey(VK_CONTROL, true)) return false;
     if (!onWait(timing.finalSettleMs, WaitPhase::Transition, 0.0)) return false;
-    if (timing.holdCtrlThroughout) {
+    if (timing.holdCtrlThroughout && !preserveHoldCtrlTiming) {
         if (!onKey(VK_CONTROL, true)) return false;
     }
     return true;
@@ -1865,7 +1870,7 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
 
     waitModifiersClear(timing.waitModifiersMs, abortFlag);
     if (!checkFocus()) {
-        guard.restoreCursor = restoreCursorOnAbort;
+        guard.restoreCursor = guard.restoreCursor && restoreCursorOnAbort;
         return stats;
     }
 
@@ -1874,6 +1879,7 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
     const bool ok = runSelectedSchedule(
         plan, timing,
         [&]() -> bool {
+            if (!checkFocus()) return false;
             return sendMouseFlags(MOUSEEVENTF_LEFTUP, stats) &&
                    sendKey(VK_CONTROL, true, stats);
         },
@@ -1883,10 +1889,7 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
         },
         [&](WORD vk, bool keyUp) -> bool {
             if (!checkFocus()) return false;
-            if (!sendKey(vk, keyUp, stats)) {
-                if (!keyUp) guard.ctrlHeld = false;
-                return false;
-            }
+            if (!sendKey(vk, keyUp, stats)) return false;
             if (vk == VK_CONTROL) {
                 guard.ctrlHeld = !keyUp;
             }
@@ -1940,7 +1943,7 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
 
     if (!ok) {
         guard.releaseAllBestEffort();
-        guard.restoreCursor = restoreCursorOnAbort || stats.inputSendFailed;
+        guard.restoreCursor = guard.restoreCursor && (restoreCursorOnAbort || stats.inputSendFailed);
         QueryPerformanceCounter(&tEnd);
         stats.elapsedMs = static_cast<double>(tEnd.QuadPart - tStart.QuadPart) * 1000.0 /
                           static_cast<double>(freq.QuadPart);

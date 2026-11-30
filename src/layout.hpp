@@ -12,6 +12,7 @@ namespace md {
 // input execution consume the resulting DrawingPlan.
 DrawingPlan planDrawing(const std::wstring& rawText,
                         const ScreenRect& targetRect,
-                        GlyphSet glyphSet = GlyphSet::Reference1014);
+                        GlyphSet glyphSet = GlyphSet::Reference1014,
+                        bool adaptiveGlyphLod = false);
 
 } // namespace md

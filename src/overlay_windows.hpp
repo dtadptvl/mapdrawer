@@ -125,6 +125,7 @@ private:
     std::wstring m_cachedText;
     ScreenRect m_cachedCalRect{};
     GlyphSet m_cachedGlyphSet = GlyphSet::Reference1014;
+    bool m_cachedAdaptiveGlyphLod = false;
     DrawingPlan m_cachedPlan{};
     ExecutionEstimate m_cachedEst{};
     size_t m_planComputeCount = 0;

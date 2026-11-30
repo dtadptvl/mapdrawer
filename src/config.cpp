@@ -59,6 +59,10 @@ bool equalsInsensitive(const std::wstring& a, const wchar_t* b) {
     return _wcsicmp(a.c_str(), b) == 0;
 }
 
+bool isEngineExperiment(TimingProfile profile) {
+    return profile >= TimingProfile::SamplingHoldCtrlSafe && profile <= TimingProfile::SamplingAdaptiveGlyph;
+}
+
 } // namespace
 
 const wchar_t* timingProfileKeyName(TimingProfile profile) {
@@ -94,6 +98,10 @@ const wchar_t* timingProfileKeyName(TimingProfile profile) {
     case TimingProfile::SamplingGlyphPrecision: return L"SamplingGlyphPrecision";
     case TimingProfile::SamplingScaleAwarePrecision: return L"SamplingScaleAwarePrecision";
     case TimingProfile::SamplingPrecisionEfficiency: return L"SamplingPrecisionEfficiency";
+    case TimingProfile::SamplingHoldCtrlSafe: return L"SamplingHoldCtrlSafe";
+    case TimingProfile::SamplingHoldCtrlFast: return L"SamplingHoldCtrlFast";
+    case TimingProfile::SamplingActiveVertex: return L"SamplingActiveVertex";
+    case TimingProfile::SamplingAdaptiveGlyph: return L"SamplingAdaptiveGlyph";
     case TimingProfile::Custom:               return L"Custom";
     }
     return L"Reference1014";
@@ -217,6 +225,12 @@ TimingProfile parseTimingProfileName(const std::wstring& name) {
         equalsInsensitive(name, L"PrecisionEfficiency")) {
         return TimingProfile::SamplingPrecisionEfficiency;
     }
+    for (const auto profile : {TimingProfile::SamplingHoldCtrlSafe, TimingProfile::SamplingHoldCtrlFast,
+                               TimingProfile::SamplingActiveVertex, TimingProfile::SamplingAdaptiveGlyph}) {
+        if (equalsInsensitive(name, timingProfileKeyName(profile))) {
+            return profile;
+        }
+    }
     if (equalsInsensitive(name, L"SamplingEndpointClosurePrecision")) {
         return TimingProfile::SamplingEndpointClosurePrecision;
     }
@@ -310,6 +324,17 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
         cfg.profile = cfg.appliedProfile = profile;
         cfg.precisionExperiment = PrecisionExperiment::GlyphPrecision;
         cfg.glyphSet = GlyphSet::GlyphPrecision;
+        return cfg;
+    }
+
+    if (isEngineExperiment(profile)) {
+        cfg = makeTimingPreset(TimingProfile::SamplingGlyphPrecision);
+        cfg.profile = cfg.appliedProfile = profile;
+        cfg.holdCtrlThroughout = profile == TimingProfile::SamplingHoldCtrlSafe ||
+                                 profile == TimingProfile::SamplingHoldCtrlFast;
+        cfg.holdCtrlFast = profile == TimingProfile::SamplingHoldCtrlFast;
+        cfg.activeVertexProtection = profile == TimingProfile::SamplingActiveVertex;
+        cfg.adaptiveGlyphLod = profile == TimingProfile::SamplingAdaptiveGlyph;
         return cfg;
     }
 
@@ -709,11 +734,11 @@ AppConfig loadConfig() {
     const int timingVersion = getIniInt(L"Timing", L"Version", 0, path);
     const std::wstring profileName = getIniString(L"Timing", L"Profile", L"Balanced", path);
     const TimingProfile storedProfile = parseTimingProfileName(profileName);
-    const TimingProfile profile = timingVersion >= 32 && storedProfile == TimingProfile::SamplingPrecisionEfficiency
-                                      ? TimingProfile::SamplingPrecisionEfficiency
+    const TimingProfile profile = timingVersion >= cfg.timing.version && isEngineExperiment(storedProfile)
+                                      ? storedProfile
                                       : TimingProfile::SamplingGlyphPrecision;
     applyTimingPreset(cfg.timing, profile);
-    if (timingVersion != 32 || storedProfile != profile ||
+    if (timingVersion != cfg.timing.version || storedProfile != profile ||
         !equalsInsensitive(profileName, timingProfileKeyName(profile)) ||
         !equalsInsensitive(getIniString(L"Timing", L"AppliedProfile", L"", path), timingProfileKeyName(profile))) {
         ensureParentDir(path);

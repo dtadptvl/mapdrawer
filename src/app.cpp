@@ -36,7 +36,10 @@ constexpr UINT_PTR TIMER_HOOK_UNINSTALL = 4;
 constexpr UINT MENU_RESET_CALIB = 1001;
 constexpr UINT MENU_EXIT = 1002;
 constexpr UINT MENU_PROFILE_BALANCED = 1035;
-constexpr UINT MENU_PROFILE_PRECISION_EFFICIENCY = 1040;
+constexpr UINT MENU_PROFILE_HOLD_CTRL_SAFE = 1041;
+constexpr UINT MENU_PROFILE_HOLD_CTRL_FAST = 1042;
+constexpr UINT MENU_PROFILE_ACTIVE_VERTEX = 1043;
+constexpr UINT MENU_PROFILE_ADAPTIVE_GLYPH = 1044;
 
 struct ProfileMenuEntry {
     UINT id;
@@ -47,7 +50,10 @@ struct ProfileMenuEntry {
 
 constexpr ProfileMenuEntry kStandardProfileMenuEntries[] = {
     {MENU_PROFILE_BALANCED, TimingProfile::SamplingGlyphPrecision, L"Balanced", false},
-    {MENU_PROFILE_PRECISION_EFFICIENCY, TimingProfile::SamplingPrecisionEfficiency, L"Experimental — Precision Efficiency", false},
+    {MENU_PROFILE_HOLD_CTRL_SAFE, TimingProfile::SamplingHoldCtrlSafe, L"Experimental A — HoldCtrl Safe", false},
+    {MENU_PROFILE_HOLD_CTRL_FAST, TimingProfile::SamplingHoldCtrlFast, L"Experimental B — HoldCtrl Fast", false},
+    {MENU_PROFILE_ACTIVE_VERTEX, TimingProfile::SamplingActiveVertex, L"Experimental C — Active Vertex", false},
+    {MENU_PROFILE_ADAPTIVE_GLYPH, TimingProfile::SamplingAdaptiveGlyph, L"Experimental D — Adaptive Glyph", false},
 };
 
 bool isModifierKey(DWORD vk) {
@@ -535,7 +541,8 @@ void Application::closeInputDialog(bool submit) {
                 !previewPlan.strokes.empty()) {
                 executeDrawAsync(std::move(previewPlan));
             } else {
-                executeDrawAsync(planDrawing(textToDraw, calRect, m_cfg.timing.glyphSet));
+                executeDrawAsync(planDrawing(textToDraw, calRect, m_cfg.timing.glyphSet,
+                                             m_cfg.timing.adaptiveGlyphLod));
             }
             return;
         }
