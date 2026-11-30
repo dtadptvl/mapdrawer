@@ -818,14 +818,12 @@ std::vector<LayoutCandidate> buildCostAwareCandidates(const LayoutCandidate& bas
     return candidates;
 }
 
-} // namespace
-
-DrawingPlan planDrawing(const std::wstring& rawText,
+DrawingPlan planDrawingImpl(const std::wstring& rawText,
                         const ScreenRect& targetRect,
                         GlyphSet glyphSet,
                         GlyphLod glyphLod,
                         bool optimizeStrokeDirection,
-                        bool costAwareLayout) {
+                        const TimingConfig* costModelTiming) {
     if (!targetRect.isValid(16)) {
         DrawingPlan empty;
         empty.targetRect = targetRect;
@@ -850,11 +848,10 @@ DrawingPlan planDrawing(const std::wstring& rawText,
     const std::vector<std::wstring> words = expandWordsForReadability(rawWords, metrics.usableW, metrics.usableH, glyphSet);
     const LayoutCandidate base = solveLayoutCandidate(words, metrics, glyphSet, true);
 
-    if (!costAwareLayout) {
+    if (!costModelTiming) {
         return assembleDrawingPlan(base, targetRect, metrics, glyphSet, glyphLod, optimizeStrokeDirection);
     }
 
-    const TimingConfig costModelTiming = makeTimingPreset(TimingProfile::SamplingBalanced);
     const std::vector<LayoutCandidate> candidates =
         buildCostAwareCandidates(base, rawWords, words, metrics, glyphSet);
 
@@ -863,7 +860,7 @@ DrawingPlan planDrawing(const std::wstring& rawText,
         return bestPlan;
     }
 
-    const double baseMs = estimateExecution(bestPlan, costModelTiming).durationMs;
+    const double baseMs = estimateExecution(bestPlan, *costModelTiming).durationMs;
     double bestMs = baseMs;
     bool bestEliminatesSplit = false;
 
@@ -873,7 +870,7 @@ DrawingPlan planDrawing(const std::wstring& rawText,
         if (candPlan.strokes.empty()) {
             continue;
         }
-        const double candMs = estimateExecution(candPlan, costModelTiming).durationMs;
+        const double candMs = estimateExecution(candPlan, *costModelTiming).durationMs;
         const double savedMs = baseMs - candMs;
         const double minGainMs = cand.eliminatesWordSplit ? 45.0 : 90.0;
         if (savedMs < minGainMs) {
@@ -889,6 +886,18 @@ DrawingPlan planDrawing(const std::wstring& rawText,
     }
 
     return bestPlan;
+}
+
+} // namespace
+
+DrawingPlan planDrawing(const std::wstring& rawText, const ScreenRect& targetRect,
+                        GlyphSet glyphSet, GlyphLod glyphLod, bool optimizeStrokeDirection) {
+    return planDrawingImpl(rawText, targetRect, glyphSet, glyphLod, optimizeStrokeDirection, nullptr);
+}
+
+DrawingPlan planDrawing(const std::wstring& rawText, const ScreenRect& targetRect, const TimingConfig& timing) {
+    return planDrawingImpl(rawText, targetRect, timing.glyphSet, timing.glyphLod,
+                           timing.strokeDirectionOptimization, timing.costAwareLayout ? &timing : nullptr);
 }
 
 } // namespace md

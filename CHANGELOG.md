@@ -2,6 +2,28 @@
 
 All notable releases and engineering iterations for **MapDrawer** use semantic versioning (`1.0.x`).
 
+## 1.0.41: Production Reliability and Fidelity
+
+- **Shared input safety:** Check that Win32 reports the mouse button up before moving between strokes and that the cursor has arrived within one pixel of the requested start (per axis) before pressing. Abort and clean up on mismatch. Allow a short, bounded check for the cursor to return after the final stroke; do not force it back if the user has already moved it elsewhere. Keep the `48 / 37 ms` pen-up intervals and release Ctrl between strokes. Opt-in `MAPDRAWER_DRAW_TRACE` records submission timing and cursor observations, not client consumption.
+- **Quality:** Protect diagonal reversals, including the takeoff into a sharp first turn, and scale protection for exposed terminal bars to glyph width. Return the retrace to exposed diagonal tips after sharp reversals. Preserve the original font, closure protections, and `1,633 px/s` cruise.
+- **Balanced:** Transfer exactly the dwell removed above the corner floor. Ineligible terminal seams or rounded duplicate points do not donate dwell. Preserve Mode 10, `12 px / 6 ms` cruise, and the current default.
+- **Fast:** Restore the original `B` and `D` outlines and strengthen dense bevels and closure movement. Score bounded layout candidates using Fast's active schedule, the same one used by the preview and executor.
+- **Upgrade:** INI `Version=41` preserves calibration and all three 1.0.40 profile selections.
+
+Scheduled time across the same 11-phrase corpus as 1.0.40 (total seconds; not in-game wall time):
+
+| Size | Quality | Balanced | Fast | Fast vs Balanced |
+|---|---:|---:|---:|---:|
+| 145 × 145 | 74.431 | 66.026 | 59.689 | 9.6% faster |
+| 217 × 218 | 76.393 | 66.951 | 61.353 | 8.4% faster |
+| 290 × 290 | 77.051 | 67.985 | 62.040 | 8.7% faster |
+
+At 217 × 218, the separate glyph audit found Quality's modeled paths within 2.5 px of 100% of sampled `V` and `W` starts and 98.69% of `C` starts, retaining every tested `V`, `W`, and `C` endpoint. The corpus-wide final-sample endpoint metric remains lower for Quality than Balanced (90.16% vs 92.77%). In the fixed compact `B`/`D` layout, adaptive LOD saved only 34 ms while removing 20.94 px of intended ink, so Fast now retains the original vertices.
+
+The independent `52 / 37 ms` and `48 / 42 ms` transition candidates added 72 ms and 90 ms respectively to the 19-stroke regression phrase. Neither improved on the existing timing in the full-stream lag models. The reported 1.0.40 connector was not reproduced in the private comparison, so its cause is still unknown.
+
+**Verification:** All six Release CTest suites passed, including the foreground Win32 canvas, displaced-start abort, and Ctrl/LMB cleanup and cursor restoration. In a single-player paused Dota 2 session at 1920 × 1080 with the same 217 × 218 calibration, three repeats per profile of the 19-stroke phrase showed no visible interstroke connector. Median wall times were 7.564 s (Quality), 6.800 s (Balanced), and 6.416 s (Fast). All 12 traced release draws, including the targeted stress cases, matched the requested Win32 stroke-start and restored cursor positions. Early ink faded before some longer stress draws finished, so their post-draw captures do not independently establish that every segment was rendered.
+
 ## 1.0.40 — Production Profile Consolidation
 
 Live A/B testing of `1.0.39` confirmed that **Loop Closure Precision** delivered the strongest overall quality — particularly across `O`, `D`, `Q`, and `0` — and is promoted as **MapDrawer 1.0.40**'s unified production foundation. Release `1.0.40` consolidates the tray menu into three Mode 10 production profiles (**Quality — Best Precision**, **Balanced — Best Overall**, **Fast — Maximum Speed**), preserves validated transitions (`52 / 22 / 15 ms`, `ReleaseGapMs=12`, `PostReleaseSettleMs=36`, `FinalSettleMs=14`, `HoldCtrlThroughout=false`), retires experimental profiles from the menu (retaining historical presets internally for regression verification), and migrates INI config cleanly (`Version=40`).

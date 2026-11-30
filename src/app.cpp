@@ -537,10 +537,7 @@ void Application::closeInputDialog(bool submit) {
                 !previewPlan.strokes.empty()) {
                 executeDrawAsync(std::move(previewPlan));
             } else {
-                executeDrawAsync(planDrawing(textToDraw, calRect, m_cfg.timing.glyphSet,
-                                             m_cfg.timing.glyphLod,
-                                             m_cfg.timing.strokeDirectionOptimization,
-                                             m_cfg.timing.costAwareLayout));
+                executeDrawAsync(planDrawing(textToDraw, calRect, m_cfg.timing));
             }
             return;
         }

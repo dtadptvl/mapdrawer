@@ -13,7 +13,7 @@ Use **`MapDrawerSamplingLab.exe`**, not the production tray utility, to run a sa
 - **On-Screen Drag Calibration**: Supports both left-sided and right-sided minimaps, persists calibration to `%LOCALAPPDATA%\Dota2MinimapDrawer\config.ini`, and adapts automatically when resolution or window dimensions change.
 - **Real-Time Input Preview**: Intercepts typing cleanly via a temporary `WH_KEYBOARD_LL` hook while open (preventing unintended in-game actions), automatically uppercases Latin letters/digits, and renders the exact stroke geometry used for execution.
 - **Three timing profiles**: All profiles share the consolidated Mode 10 engine (`O`/`D`/`Q`/`0` loop closure, `B` closure, Active Vertex micro-retrace, and departure accounting): **Quality — Best Precision**, **Balanced — Best Overall** (default), and **Fast — Maximum Speed**.
-- **Safe input execution**: The preview shares the exact drawing plan and time estimate; tagged `SendInput` supports Parsec/DeskIn, restores the cursor, and aborts on focus loss. See the [changelog](CHANGELOG.md) for timing and verification.
+- **Safe input execution**: The preview shares the exact drawing plan and time estimate. The tagged Win32 input path aborts on focus loss or an unsafe stroke start, releases simulated inputs, and restores the cursor after a completed draw. See the [changelog](CHANGELOG.md) for verification.
 
 ## Hotkeys & Controls
 
@@ -79,7 +79,7 @@ build\Release\mapdrawer_tests.exe
 
 - `src/font.*`: Geometric glyph vector table (`A-Z`, `0-9`, punctuation) supporting `GlyphSet::Reference1014`, `GlyphSet::Targeted1019` (2-stroke `'A'`, strengthened `'P'`/`'R'`/`'?'`, footless single-stroke `'1'`), and `GlyphSet::GlyphPrecision` (`Targeted1019` plus lower extended `'Q'` diagonal tail), `13`-point rounded-bevel `'B'`, rectangular `'O'`/`'0'`, and uppercase text normalization.
 - `src/layout.*`: Smart readability-aware word wrapping (`UNDER / STAND`, `UNBELI / EVABLE`, short/medium words intact), piecewise binary-search sizing across the `26.0 px` threshold, bounded vertical scaling (`<= 1.45x`), readable time-budget height ceilings (`{68, 60, 54} px` on 1080p), active `GlyphSet` propagation through measurement/wrapping/balancing/placement, unclipped descender/tail bounds checking (refined `'Q'` tail `y=1.08`), bounded `estimateExecution()`-driven Cost-Aware Layout candidate evaluation, near-collinear cleanup, and sequential reading order.
-- `src/config.*`: INI persistence (`Version=40`). Legacy or obsolete selections (including `1.0.38`/`1.0.39` experimental profiles) migrate automatically to **Balanced — Best Overall** (`SamplingBalanced`) without changing calibration or unrelated settings.
+- `src/config.*`: INI persistence (`Version=41`). Upgrades retain the selected 1.0.40 production profile and calibration. Legacy or obsolete selections migrate to **Balanced — Best Overall** (`SamplingBalanced`).
 - `src/dota_window.*`: Foreground `dota2.exe` identification and client-area tracking.
 - `src/hook_input.*`: `dwExtraInfo` self-input tagging (`selfInputExtraInfo`), external/remote-injected hook acceptance, hook-level `ModifierTracker`, and `VK_PACKET`/zero-scancode translation.
 - `src/input_engine.*`: Shared Mode 10 planner and tagged `SendInput` scheduler.
@@ -101,20 +101,22 @@ build\Release\mapdrawer_tests.exe
 
 | Tray profile | INI key | Behavior |
 |---|---|---|
-| **Quality — Best Precision** | `SamplingQuality` | Maximum fidelity: disables surplus dwell trim, `9.8 px / 6 ms` (`1,633 px/s`) cruise, `22.0 px` short-segment threshold, expanded corner/bevel/endpoint budgets, and selective focus on `B`/`D`/`S`/`5`/`9`/`O`/`Q`/`0`/`L`/`U` (`48 / 37 / 24 ms` intervals) |
-| **Balanced — Best Overall** *(default)* | `SamplingBalanced` | Promoted `1.0.39` Loop Closure Precision with `1.0.40` `P`/`R`/`6`/`8`/`B`/`?` departure accounting audit: Mode 10 `12 px / 6 ms` cruise, Glyph & Movement Precision, Active Vertex micro-retrace, `B` & loop closure protection, and `48 / 37 / 24 ms` stroke intervals |
-| **Fast — Maximum Speed** | `SamplingFastMode` | Speed-oriented Mode 10 profile (`~9.8–11.3%` faster): Cost-Aware Layout, compact `Adaptive` `B`/`D` LOD, trimmed non-critical approach/dwell budgets while keeping full start takeoff shoulders & closure safety, and `48 / 37 / 21 ms` intervals |
+| **Quality — Best Precision** | `SamplingQuality` | Original geometry, `9.8 px / 6 ms` (`1,633 px/s`) cruise, and extra movement protection around sharp diagonal reversals and terminal bars such as those in `V`, `W`, and `C` (`48 / 37 / 24 ms` intervals) |
+| **Balanced — Best Overall** *(default)* | `SamplingBalanced` | Mode 10 `12 px / 6 ms` cruise, exact departure-budget transfer, Active Vertex micro-retrace, and `B` and loop closure protection (`48 / 37 / 24 ms` intervals) |
+| **Fast — Maximum Speed** | `SamplingFastMode` | Faster low-risk movement; original `B`/`D` geometry with targeted corner and closure protection; layout scored against Fast's own schedule (`48 / 37 / 21 ms` intervals) |
 
 The intervals are release-to-move, subsequent move-to-press, and post-press. Ctrl is released between strokes in all profiles.
 
 ## Verification Scope
 
-The [changelog](CHANGELOG.md#1040--production-profile-consolidation) records the `1.0.40` consolidation across **Quality**, **Balanced**, and **Fast**, `P`/`R`/`6`/`8`/`B`/`?` departure accounting fixes, and offline verification across `11` phrases × `3` minimap sizes (synthetic sampling models only; live Dota 2 testing is required to confirm real rendering improvements).
+The [1.0.41 changelog](CHANGELOG.md#1041-production-reliability-and-fidelity) separates synthetic estimates, foreground Win32 checks, and private Dota 2 observations. A successful `SendInput` call does not establish when Dota processed the event.
+
+To diagnose a private-lobby draw, launch MapDrawer with `MAPDRAWER_DRAW_TRACE` set to an absolute path to a local TSV file. The app buffers QPC timestamps, waits, Win32 input submission results, and stroke-start cursor observations during each requested draw and appends them afterward. Unset the variable and restart to disable tracing. The trace does not capture the game, log idle input, or measure Dota's internal timing.
 
 ## Private-Lobby A/B Testing
 
 1. Fix resolution, calibration, and recording settings. Compare **Quality — Best Precision**, **Balanced — Best Overall** (default), and **Fast — Maximum Speed** via **Timing Profile** in the tray; wait for ink to clear between runs.
-2. Compare representative phrases including `DO U GET IT?`, `LS59BDB UFEAGQ`, `BDBDBDB`, `LLLLSSSS 55559999`, `PPPP RRRR 6666 8888`, `STOP FEEDING MID`, `I HAVE A BIG DICK`, and `BUY BKB` across medium and compact minimap sizes.
+2. Start with `I HAVE A BIG DICK` for transitions, `VVVVWWWW CCCCCCCC` for sharp turns and terminal bars, and `BBBBBB DDDDDD` for bevels and closures. Repeat under the same settings without adding profile labels to the drawn text.
 3. Keep **Balanced — Best Overall** for general use, **Quality — Best Precision** for tricky curved/compact phrases, or **Fast — Maximum Speed** when speed matters most.
 
 ## Display Mode Compatibility & Limitations

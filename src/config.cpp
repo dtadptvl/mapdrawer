@@ -480,8 +480,9 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
         cfg.profile = cfg.appliedProfile = TimingProfile::SamplingFastMode;
         cfg.postPressSettleMs = 21;
         cfg.costAwareLayout = true;
-        cfg.glyphLod = GlyphLod::Adaptive;
         cfg.fastSelectivePrecision = true;
+        cfg.bevelPrecision = true;
+        cfg.bevelPrecisionV2 = true;
         cfg.approachStepPx = 6.5;
         cfg.approachStepMs = 6;
         cfg.shortApproachStepPx = 5.0;
@@ -905,7 +906,8 @@ AppConfig loadConfig() {
     const int timingVersion = getIniInt(L"Timing", L"Version", 0, path);
     const std::wstring profileName = getIniString(L"Timing", L"Profile", L"SamplingBalanced", path);
     const TimingProfile storedProfile = parseTimingProfileName(profileName);
-    const TimingProfile profile = timingVersion >= cfg.timing.version && isCurrentExperiment(storedProfile)
+    // The three production profiles have stable names since Version=40.
+    const TimingProfile profile = timingVersion >= 40 && isCurrentExperiment(storedProfile)
                                       ? storedProfile
                                       : kDefaultProfile;
     applyTimingPreset(cfg.timing, profile);

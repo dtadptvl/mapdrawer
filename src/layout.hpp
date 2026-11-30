@@ -14,7 +14,10 @@ DrawingPlan planDrawing(const std::wstring& rawText,
                         const ScreenRect& targetRect,
                         GlyphSet glyphSet = GlyphSet::Reference1014,
                         GlyphLod glyphLod = GlyphLod::Original,
-                        bool optimizeStrokeDirection = false,
-                        bool costAwareLayout = false);
+                        bool optimizeStrokeDirection = false);
+
+DrawingPlan planDrawing(const std::wstring& rawText,
+                        const ScreenRect& targetRect,
+                        const TimingConfig& timing);
 
 } // namespace md

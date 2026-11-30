@@ -124,10 +124,6 @@ private:
     bool m_planValid = false;
     std::wstring m_cachedText;
     ScreenRect m_cachedCalRect{};
-    GlyphSet m_cachedGlyphSet = GlyphSet::Reference1014;
-    GlyphLod m_cachedGlyphLod = GlyphLod::Original;
-    bool m_cachedOptimizeStrokeDirection = false;
-    bool m_cachedCostAwareLayout = false;
     DrawingPlan m_cachedPlan{};
     ExecutionEstimate m_cachedEst{};
     size_t m_planComputeCount = 0;

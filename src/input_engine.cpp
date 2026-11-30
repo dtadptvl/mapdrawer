@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace md {
 namespace {
@@ -25,6 +26,51 @@ struct ScopedTimerPeriod {
     }
     ScopedTimerPeriod(const ScopedTimerPeriod&) = delete;
     ScopedTimerPeriod& operator=(const ScopedTimerPeriod&) = delete;
+};
+
+// Buffered per draw, with no file I/O or extra cursor observations on the normal path.
+// These are Win32 submission/observation times, not Dota input-consumption times.
+struct DrawTrace {
+    struct Row {
+        LONGLONG qpc;
+        size_t stroke;
+        const char* event;
+        int x, y, value;
+        double actualMs;
+    };
+    wchar_t path[MAX_PATH]{};
+    const DrawingPlan& plan;
+    const TimingConfig& timing;
+    const LONGLONG frequency;
+    size_t stroke = 0;
+    bool enabled = false;
+    std::vector<Row> rows;
+
+    DrawTrace(const DrawingPlan& plan_, const TimingConfig& timing_, LONGLONG frequency_)
+        : plan(plan_), timing(timing_), frequency(frequency_) {
+        const DWORD len = GetEnvironmentVariableW(L"MAPDRAWER_DRAW_TRACE", path, MAX_PATH);
+        enabled = len != 0 && len < MAX_PATH;
+        if (enabled) rows.reserve(plan.strokes.size() * 192);
+    }
+    void add(const char* event, int x = 0, int y = 0, int value = 0, double actualMs = 0.0) {
+        if (!enabled) return;
+        LARGE_INTEGER now{};
+        QueryPerformanceCounter(&now);
+        rows.push_back({now.QuadPart, stroke, event, x, y, value, actualMs});
+    }
+    ~DrawTrace() {
+        if (!enabled) return;
+        FILE* out = nullptr;
+        if (_wfopen_s(&out, path, L"ab") != 0 || !out) return;
+        std::fprintf(out, "draw\tprofile=%d\tqpc_hz=%lld\nqpc\tstroke\tglyph\tevent\tx\ty\tvalue\tactual_ms\n",
+                     static_cast<int>(timing.profile), frequency);
+        for (const auto& row : rows) {
+            const int glyph = row.stroke < plan.strokeGlyphs.size() ? plan.strokeGlyphs[row.stroke] : '-';
+            std::fprintf(out, "%lld\t%zu\t%c\t%s\t%d\t%d\t%d\t%.3f\n",
+                         row.qpc, row.stroke, glyph, row.event, row.x, row.y, row.value, row.actualMs);
+        }
+        std::fclose(out);
+    }
 };
 
 bool sendSingleInput(const INPUT& in, DrawStats& stats) {
@@ -62,14 +108,39 @@ INPUT buildCursorRestoreInput(POINT pt) {
         ax, ay);
 }
 
-void restoreCursorPosition(POINT pt) {
+bool cursorNear(POINT a, POINT b) {
+    return std::abs(a.x - b.x) <= 1 && std::abs(a.y - b.y) <= 1;
+}
+
+void restoreCursorPosition(POINT pt, DrawTrace& trace) {
+    POINT before{};
+    const bool hadPosition = GetCursorPos(&before) != FALSE;
     INPUT in = buildCursorRestoreInput(pt);
-    if (SendInput(1, &in, sizeof(INPUT)) != 1) {
-        SetCursorPos(pt.x, pt.y);
+    const UINT sent = SendInput(1, &in, sizeof(INPUT));
+    trace.add("restore", pt.x, pt.y, static_cast<int>(sent));
+    POINT pos{};
+    bool observed = GetCursorPos(&pos) != FALSE;
+    if (sent == 1 && hadPosition) {
+        // SendInput may return before the desktop commits the restoration move.
+        // Wait only while the pointer is still at the draw endpoint, not if the
+        // user has already moved it somewhere else.
+        for (int i = 0; i < 3 && observed && !cursorNear(pos, pt) &&
+             cursorNear(pos, before) && isDotaForeground(); ++i) {
+            Sleep(1);
+            observed = GetCursorPos(&pos) != FALSE;
+        }
     }
+    if (sent != 1 || (observed && hadPosition && !cursorNear(pos, pt) &&
+                     cursorNear(pos, before) && isDotaForeground())) {
+        const BOOL restored = SetCursorPos(pt.x, pt.y);
+        trace.add("restore-fallback", pt.x, pt.y, restored != FALSE);
+        observed = GetCursorPos(&pos) != FALSE;
+    }
+    trace.add("restore-observed", pos.x, pos.y, observed);
 }
 
 struct InputCleanupGuard {
+    DrawTrace& trace;
     bool mouseHeld = false;
     bool ctrlHeld = false;
     bool restoreCursor = false;
@@ -79,17 +150,19 @@ struct InputCleanupGuard {
         if (mouseHeld) {
             INPUT in = makeTaggedMouseInput(MOUSEEVENTF_LEFTUP);
             mouseHeld = SendInput(1, &in, sizeof(INPUT)) != 1;
+            trace.add("cleanup-leftup", 0, 0, !mouseHeld);
         }
         if (ctrlHeld) {
             INPUT in = makeTaggedKeyInput(VK_CONTROL, true);
             ctrlHeld = SendInput(1, &in, sizeof(INPUT)) != 1;
+            trace.add("cleanup-ctrlup", 0, 0, !ctrlHeld);
         }
     }
 
     ~InputCleanupGuard() {
         releaseAllBestEffort();
         if (restoreCursor && !mouseHeld) {
-            restoreCursorPosition(origCursor);
+            restoreCursorPosition(origCursor, trace);
         }
     }
 };
@@ -572,6 +645,38 @@ int movementDepartureDelayMs(double segLen, bool isTerminal, double segScale = 1
     return segLen >= (isTerminal ? 5.5 * segScale : 3.5 * segScale) ? 8 : 0;
 }
 
+bool isTerminalPostTurn(size_t vi, double entryCos, bool isSeam, bool isLoop, const TimingConfig& timing) {
+    return vi >= 2 && entryCos < timing.cornerCosThreshold && !isSeam && !isLoop;
+}
+
+bool usesAuditedDeparture(const TimingConfig& timing) {
+    return timing.interpolationMode == 10 && timing.closureAccountingAudit &&
+           timing.precisionExperiment == PrecisionExperiment::GlyphPrecision;
+}
+
+bool isQualityDiagonalReversal(const Stroke& stroke, size_t vi, double turnCos) {
+    if (vi == 0 || vi + 1 >= stroke.size() || turnCos >= -0.55) return false;
+    const Vec2& a = stroke[vi - 1];
+    const Vec2& b = stroke[vi];
+    const Vec2& c = stroke[vi + 1];
+    return (b.y - a.y) * (c.y - b.y) < 0.0 &&
+           std::abs(b.x - a.x) >= 0.8 && std::abs(c.x - b.x) >= 0.8;
+}
+
+bool isHorizontalLeg(const Stroke& stroke, size_t vi) {
+    return std::abs(stroke[vi].y - stroke[vi - 1].y) <= 0.05 *
+           std::abs(stroke[vi].x - stroke[vi - 1].x);
+}
+
+double glyphPostTurnCap(const Stroke& stroke, size_t vi, char glyph, double glyphWidthScalePx,
+                        const TimingConfig& timing, const ResolutionAdaptation& ra) {
+    if (!timing.selectiveQualityPrecision) return 28.0 * ra.segScale;
+    const double priorCap = (glyph == 'U') ? 68.0 :
+                            (glyph == 'L' || glyph == 'S' || glyph == '5' || glyph == '9') ? 42.0 : 28.0;
+    // A terminal bar can span the full glyph width without being a low-risk cruise.
+    return std::max(priorCap * ra.segScale, isHorizontalLeg(stroke, vi) ? 0.75 * glyphWidthScalePx : 0.0);
+}
+
 struct SegmentScaleContext {
     bool hasGlyphScale = false;
     bool isHorizontal = false;
@@ -939,7 +1044,7 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
     const bool loopClosureEntry = isVulnerableLoopClosureSegment(stroke, vi, segLen, glyph, timing, ra);
     const bool transferDeparture = (movementExperiment &&
                                     (timing.precisionExperiment == PrecisionExperiment::MovementOptimized || scaleAwarePrecision)) ||
-                                   loopClosureEntry;
+                                   loopClosureEntry || usesAuditedDeparture(timing);
     const double nextLen = (!isTerminalEndpoint)
                                ? std::hypot(stroke[vi + 1].x - x1, stroke[vi + 1].y - y1)
                                : 1e6;
@@ -955,8 +1060,7 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
                                  : (movementExperiment && isMovementPrecisionVertex(stroke, vi, exitTurnCos, timing, mvSegScale));
     const bool isLoopClosure = isTerminalEndpoint &&
                                classifyGeoTerminalRole(stroke, vi, segLen, false, ra.segScale, ra.seamDistSq) == GeoTerminalRole::LoopClosure;
-    const bool isTerminalPostTurn = isTerminalEndpoint && vi >= 2 && entryTurnCos < timing.cornerCosThreshold &&
-                                    !isSeam && !isLoopClosure;
+    const bool terminalPostTurn = isTerminalEndpoint && isTerminalPostTurn(vi, entryTurnCos, isSeam, isLoopClosure, timing);
     const SegmentScaleContext saScale = (scaleAwarePrecision || ra.active || timing.selectiveQualityPrecision)
                                             ? classifySegmentScaleContext(x0, y0, x1, y1, segLen,
                                                                           glyphWidthScalePx, glyphHeightPx,
@@ -971,14 +1075,17 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
                                                (!saScale.hasGlyphScale || saScale.relLen <= 0.68))
                                             : (stroke.size() == 2 &&
                                                (segLen <= 24.5 || (timing.selectiveQualityPrecision && glyph == 'Q'))));
-    const double postTurnCapPx = timing.selectiveQualityPrecision
-                                     ? (glyph == 'U' ? 68.0
-                                                     : ((glyph == 'L' || glyph == 'S' || glyph == '5' || glyph == '9') ? 42.0 : 28.0))
-                                     : 28.0;
-    const bool isShortPostTurn = isTerminalPostTurn &&
+    const bool isShortPostTurn = terminalPostTurn &&
                                  (scaleAwarePrecision
                                       ? (segLen <= 28.0 || (saScale.isCompactScale && saScale.relLen <= 0.72))
-                                      : (segLen <= postTurnCapPx * ra.segScale));
+                                      : (segLen <= glyphPostTurnCap(stroke, vi, glyph, glyphWidthScalePx, timing, ra)));
+    const bool qualityReversalEntry = timing.selectiveQualityPrecision &&
+                                      isQualityDiagonalReversal(stroke, vi - 1, entryTurnCos);
+    const bool qualityReversalExit = timing.selectiveQualityPrecision &&
+                                     isQualityDiagonalReversal(stroke, vi, exitTurnCos);
+    const bool qualityRiskyStart = timing.selectiveQualityPrecision && vi == 1 &&
+                                   (qualityReversalExit || (exitTurnCos < timing.cornerCosThreshold &&
+                                                           isHorizontalLeg(stroke, vi)));
 
     double entryCorePx = 0.0, entryShoulderPx = 0.0, entryStepPx = 2.5;
     int entryStepMs = 10;
@@ -1094,7 +1201,7 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
                         (ra.active && saScale.hasGlyphScale && saScale.relLen <= 0.42 && segLen <= 28.0 * ra.segScale)));
         }
 
-        applyEntryProtection = protectEntry && (!isTerminalEndpoint || (glyphPrecision && (isTerminalPostTurn || loopClosureEntry)));
+        applyEntryProtection = protectEntry && (!isTerminalEndpoint || (glyphPrecision && (terminalPostTurn || loopClosureEntry)));
         if (applyEntryProtection) {
             entryShoulderPx = std::max(entryShoulderPx, std::min(4.0 * z, segLen * 0.40));
         }
@@ -1129,6 +1236,23 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
         if (bevelExit) {
             exitCorePx = std::max(exitCorePx, std::min(3.8 * z, segLen * 0.45));
             exitShoulderPx = std::max(exitShoulderPx, std::min(6.0 * z, segLen * 0.60));
+        }
+        if (qualityReversalEntry) {
+            entryShoulderPx = std::max(entryShoulderPx, std::min(6.0 * z, segLen * 0.36));
+        }
+        if (qualityRiskyStart) {
+            // Let the first samples trace the opening leg rather than leaping over its tip.
+            entryShoulderPx = std::max(entryShoulderPx, std::min(4.0 * z, segLen * 0.40));
+            entryStepPx = std::min(entryStepPx, 1.2);
+            entryStepMs = std::max(entryStepMs, 13);
+        }
+        if (qualityReversalExit) {
+            exitCorePx = std::max(exitCorePx, std::min(4.5 * z, segLen * 0.40));
+            exitShoulderPx = std::max(exitShoulderPx, std::min(7.0 * z, segLen * 0.55));
+        }
+        if ((qualityReversalEntry || qualityReversalExit) && fullPrecisionShortSegments &&
+            segLen - entryShoulderPx - exitShoulderPx < baselineCruisePx) {
+            isShortPrecisionSegment = true;
         }
         const double totalBoundary = entryShoulderPx + exitShoulderPx;
         if (targetedBevelV2) {
@@ -1203,6 +1327,18 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
                       (glyphPrecision ? applyEntryProtection : protectEntry)
                           ? movementDepartureDelayMs(segLen, isTerminalEndpoint, ra.segScale) : 0;
     transferredDepartureMs = 0;
+    if (timing.fastSelectivePrecision && (closureEndpoint || loopClosureEntry)) {
+        entryStepPx = std::min(entryStepPx, 2.1);
+        exitStepPx = std::min(exitStepPx, 2.1);
+        entryStepMs = std::max(entryStepMs, 8);
+        exitStepMs = std::max(exitStepMs, 8);
+    }
+    if (timing.fastSelectivePrecision && (bevelEntry || bevelExit) && isShortPrecisionSegment) {
+        approachPx = std::min(approachPx, 4.4);
+        approachMs = std::max(approachMs, 7);
+        entryStepMs = std::max(entryStepMs, 7);
+        exitStepMs = std::max(exitStepMs, 7);
+    }
     double d = 0.0;
     while (d < segLen - 1e-6) {
         const double rem = segLen - d;
@@ -1594,20 +1730,20 @@ bool finishSamplingAwareBoundary(const Stroke& stroke,
                 if (glyphPrecision || scaleAwarePrecision) {
                     const bool raCrossbar = ra.active && stroke.size() == 2 && segLen <= 24.5 * ra.segScale &&
                                             (!saScale.hasGlyphScale || saScale.relLen <= 0.68);
-                    const double qPostCapPx = timing.selectiveQualityPrecision
-                                                  ? (glyph == 'U' ? 68.0
-                                                                  : ((glyph == 'L' || glyph == 'S' || glyph == '5' || glyph == '9') ? 42.0 : 28.0))
-                                                  : 28.0;
                     const bool gpTarget = glyphPrecision
                                               ? ((ra.active ? raCrossbar
                                                             : (stroke.size() == 2 && (segLen <= 24.5 || (timing.selectiveQualityPrecision && glyph == 'Q')))) ||
-                                                 (!isLoop && vi >= 2 && entryCos < timing.cornerCosThreshold &&
-                                                  segLen <= qPostCapPx * ra.segScale))
+                                                 (isTerminalPostTurn(vi, entryCos, isSeam, isLoop, timing) &&
+                                                  segLen <= glyphPostTurnCap(stroke, vi, glyph, glyphWidthScalePx, timing, ra)))
                                               : saTarget;
                     const double gpRetracePx = gpTarget ? ra.gpRetracePx : ra.endRetracePx;
+                    const bool qualityApexTip = timing.selectiveQualityPrecision && !isLoop &&
+                                                isQualityDiagonalReversal(stroke, vi - 1, entryCos);
                     return emitEndpointRetrace(x0, y0, x1, y1, segLen, timing,
                                                gpTarget ? std::max(19, preD) : preD, postD,
-                                               lastSentX, lastSentY, onMove, onWait, gpTarget, gpRetracePx, raRetraceStep);
+                                               lastSentX, lastSentY, onMove, onWait,
+                                               gpTarget || qualityApexTip,
+                                               gpRetracePx, raRetraceStep);
                 }
                 const bool returnToEndpoint = endpointExperiment && isEndpointPrecisionTarget(stroke, vi, segLen, geoRole);
                 return emitEndpointRetrace(x0, y0, x1, y1, segLen, timing,
@@ -1641,16 +1777,17 @@ bool finishSamplingAwareBoundary(const Stroke& stroke,
         const bool applyLoopClosureDeparture = nextLoopClosure && nextLen >= 0.4 && nextHasDistinctPixel;
         const bool nextIsTerm = (vi + 2 == stroke.size());
         bool nextTerminalEntryApplies = !nextIsTerm || applyLoopClosureDeparture;
-        if (nextIsTerm && !applyLoopClosureDeparture && timing.closureAccountingAudit) {
+        const bool auditedDeparture = usesAuditedDeparture(timing);
+        if (nextIsTerm && !applyLoopClosureDeparture && auditedDeparture) {
             const bool nextClosureEndpoint = protectsBClosure(stroke, vi + 1, nextLen, glyph, timing, ra);
             const bool nextIsSeam = isTerminalSeamForSchedule(stroke, vi + 1, nextLen, glyph, timing,
                                                               nextClosureEndpoint, isGeoAware, false,
                                                               GeoTerminalRole::ExposedTip, ra);
             const bool nextIsLoop = classifyGeoTerminalRole(stroke, vi + 1, nextLen, false, ra.segScale, ra.seamDistSq) == GeoTerminalRole::LoopClosure;
-            nextTerminalEntryApplies = (vi + 1 >= 2) && (exitCos < timing.cornerCosThreshold) && !nextIsSeam && !nextIsLoop;
+            nextTerminalEntryApplies = isTerminalPostTurn(vi + 1, exitCos, nextIsSeam, nextIsLoop, timing);
         }
         if (departureEligible && (!nextLoopClosure || applyLoopClosureDeparture) &&
-            (!timing.closureAccountingAudit || nextTerminalEntryApplies)) {
+            (!auditedDeparture || (nextTerminalEntryApplies && nextHasDistinctPixel && nextLen >= 0.4))) {
             departureMs = movementDepartureDelayMs(nextLen, nextIsTerm, ra.segScale);
         }
         int remainingDwellMs = std::max(minDw, dwell - departureMs);
@@ -1659,7 +1796,7 @@ bool finishSamplingAwareBoundary(const Stroke& stroke,
                 remainingDwellMs = minDw + 4;
             }
             transferredDepartureMs = dwell - remainingDwellMs;
-        } else if (timing.precisionExperiment == PrecisionExperiment::MovementOptimized || scaleAwarePrecision) {
+        } else if (auditedDeparture || timing.precisionExperiment == PrecisionExperiment::MovementOptimized || scaleAwarePrecision) {
             transferredDepartureMs = dwell - remainingDwellMs;
         }
         const bool spineJoin = isBSpineJoin(stroke, vi, glyph, timing, ra.seamDistSq);
@@ -1801,7 +1938,7 @@ bool runSchedule(const DrawingPlan& plan,
                     (timing.precisionExperiment == PrecisionExperiment::MovementOptimized ||
                      timing.precisionExperiment == PrecisionExperiment::ScaleAwarePrecision ||
                      timing.precisionExperiment == PrecisionExperiment::PrecisionEfficiency ||
-                     timing.loopClosurePrecision) &&
+                     timing.loopClosurePrecision || usesAuditedDeparture(timing)) &&
                     transferredDepartureMs > 0) {
                     if (!onWait(transferredDepartureMs, WaitPhase::Move, 0.0)) return false;
                     transferredDepartureMs = 0;
@@ -2153,7 +2290,8 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
 
     ScopedTimerPeriod timerPeriod(1);
 
-    InputCleanupGuard guard;
+    DrawTrace trace(plan, timing, freq.QuadPart);
+    InputCleanupGuard guard{trace};
     if (GetCursorPos(&guard.origCursor)) {
         guard.restoreCursor = true;
     }
@@ -2174,21 +2312,38 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
     }
 
     const bool useLegacyWait = (timing.executionMode == ExecutionMode::Legacy109Gtc);
+    const bool checkTransitions = usesAuditedDeparture(timing);
+    POINT requested{};
 
     const bool ok = runSelectedSchedule(
         plan, timing,
         [&]() -> bool {
             if (!checkFocus()) return false;
-            return sendMouseFlags(MOUSEEVENTF_LEFTUP, stats) &&
-                   sendKey(VK_CONTROL, true, stats);
+            const bool up = sendMouseFlags(MOUSEEVENTF_LEFTUP, stats);
+            trace.add("initial-leftup", 0, 0, up);
+            if (!up) return false;
+            const bool ctrl = sendKey(VK_CONTROL, true, stats);
+            trace.add("initial-ctrlup", 0, 0, ctrl);
+            return ctrl;
         },
         [&](int px, int py) -> bool {
             if (!checkFocus()) return false;
-            return sendAbsoluteMove(px, py, stats);
+            if (!guard.mouseHeld) trace.stroke = stats.strokesDrawn;
+            if (checkTransitions && !guard.mouseHeld && stats.strokesDrawn != 0 && isPhysicallyDown(VK_LBUTTON)) {
+                stats.unsafeTransition = true;
+                trace.add("blocked-pen-up-move", px, py, 1);
+                return false;
+            }
+            requested = POINT{px, py};
+            const bool sent = sendAbsoluteMove(px, py, stats);
+            trace.add(guard.mouseHeld ? "move" : "stroke-start-move", px, py, sent);
+            return sent;
         },
         [&](WORD vk, bool keyUp) -> bool {
             if (!checkFocus()) return false;
-            if (!sendKey(vk, keyUp, stats)) return false;
+            const bool sent = sendKey(vk, keyUp, stats);
+            trace.add(keyUp ? "ctrlup" : "ctrldown", 0, 0, sent);
+            if (!sent) return false;
             if (vk == VK_CONTROL) {
                 guard.ctrlHeld = !keyUp;
             }
@@ -2198,9 +2353,20 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
             if (!checkFocus()) return false;
             const bool isDown = (flags & MOUSEEVENTF_LEFTDOWN) != 0;
             const bool isUp = (flags & MOUSEEVENTF_LEFTUP) != 0;
-            if (!sendMouseFlags(flags, stats)) {
-                return false;
+            if (isDown && (checkTransitions || trace.enabled)) {
+                POINT actual{};
+                const bool observed = GetCursorPos(&actual) != FALSE;
+                const bool alreadyDown = isPhysicallyDown(VK_LBUTTON);
+                trace.add("pre-press-cursor", actual.x, actual.y, observed);
+                if (checkTransitions && (!observed || alreadyDown || !cursorNear(actual, requested))) {
+                    stats.unsafeTransition = true;
+                    trace.add("blocked-leftdown", requested.x, requested.y, alreadyDown);
+                    return false;
+                }
             }
+            const bool sent = sendMouseFlags(flags, stats);
+            trace.add(isDown ? "leftdown" : "leftup", requested.x, requested.y, sent);
+            if (!sent) return false;
             if (isDown) {
                 guard.mouseHeld = true;
             } else if (isUp) {
@@ -2220,6 +2386,7 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
             QueryPerformanceCounter(&w1);
             const double waitedMs =
                 static_cast<double>(w1.QuadPart - w0.QuadPart) * 1000.0 / static_cast<double>(freq.QuadPart);
+            trace.add("wait", static_cast<int>(phase), 0, ms, waitedMs);
             if (phase == WaitPhase::CruiseMove) {
                 stats.moveElapsedMs += waitedMs;
                 stats.cruiseElapsedMs += waitedMs;
@@ -2246,12 +2413,13 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
         QueryPerformanceCounter(&tEnd);
         stats.elapsedMs = static_cast<double>(tEnd.QuadPart - tStart.QuadPart) * 1000.0 /
                           static_cast<double>(freq.QuadPart);
+        trace.add("aborted", stats.abortedFocusLost, stats.inputSendFailed, stats.unsafeTransition, stats.elapsedMs);
         return stats;
     }
 
     guard.releaseAllBestEffort();
     if (guard.restoreCursor) {
-        restoreCursorPosition(guard.origCursor);
+        restoreCursorPosition(guard.origCursor, trace);
         guard.restoreCursor = false;
     }
 
@@ -2266,6 +2434,7 @@ DrawStats executeDrawingPlan(const DrawingPlan& plan,
         stats.averageDrawPxPerSec = plan.totalInkPx * 1000.0 / drawMs;
     }
     stats.completed = true;
+    trace.add("completed", 0, 0, static_cast<int>(stats.strokesDrawn), stats.elapsedMs);
     return stats;
 }
 

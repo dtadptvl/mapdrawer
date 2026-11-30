@@ -11,6 +11,7 @@ struct DrawStats {
     bool completed = false;
     bool abortedFocusLost = false;
     bool inputSendFailed = false;
+    bool unsafeTransition = false;
     double elapsedMs = 0.0;
     double moveElapsedMs = 0.0;
     double dwellElapsedMs = 0.0;
@@ -43,7 +44,8 @@ struct ExecutionEstimate {
 
 // Executes the planned drawing strokes on the Dota 2 minimap via SendInput.
 // Aborts immediately if Dota 2 loses foreground focus, `abortFlag` becomes true,
-// or SendInput rejects/partially submits input. Always releases simulated mouse/Ctrl
+// SendInput rejects/partially submits input, or a production stroke start is unsafe.
+// Always releases simulated mouse/Ctrl
 // state and restores the cursor on completion.
 DrawStats executeDrawingPlan(const DrawingPlan& plan,
                                const TimingConfig& timing,
