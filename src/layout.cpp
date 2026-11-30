@@ -1,5 +1,7 @@
 #include "layout.hpp"
+#include "config.hpp"
 #include "font.hpp"
+#include "input_engine.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -518,39 +520,63 @@ double computeTimeAwareMaxScaleY(size_t lineCount, double usableH) {
     return std::min(54.0, std::max(26.0, usableH * 0.285));
 }
 
-} // namespace
+struct LayoutMetrics {
+    double mapW = 0.0;
+    double mapH = 0.0;
+    double usableW = 0.0;
+    double usableH = 0.0;
+    double minX = 0.0;
+    double maxX = 0.0;
+    double minY = 0.0;
+    double maxY = 0.0;
+    double centerX = 0.0;
+};
 
-DrawingPlan planDrawing(const std::wstring& rawText,
-                        const ScreenRect& targetRect,
-                        GlyphSet glyphSet,
-                        GlyphLod glyphLod,
-                        bool optimizeStrokeDirection) {
-    DrawingPlan plan;
-    plan.targetRect = targetRect;
+struct LayoutCandidate {
+    std::vector<std::wstring> lines;
+    double scaleX = 0.0;
+    double scaleY = 0.0;
+    bool oneWordStacked = false;
+    bool eliminatesWordSplit = false;
+};
 
-    if (!targetRect.isValid(16)) {
-        return plan;
+LayoutMetrics makeLayoutMetrics(const ScreenRect& targetRect) {
+    LayoutMetrics m;
+    m.mapW = static_cast<double>(targetRect.width());
+    m.mapH = static_cast<double>(targetRect.height());
+    const double padX = std::max(5.0, m.mapW * 0.065);
+    const double padY = std::max(5.0, m.mapH * 0.065);
+    m.usableW = std::max(8.0, m.mapW - 2.0 * padX);
+    m.usableH = std::max(8.0, m.mapH - 2.0 * padY);
+    m.minX = static_cast<double>(targetRect.left + 1);
+    m.maxX = static_cast<double>(std::max(targetRect.left + 1, targetRect.right - 2));
+    m.minY = static_cast<double>(targetRect.top + 1);
+    m.maxY = static_cast<double>(std::max(targetRect.top + 1, targetRect.bottom - 2));
+    m.centerX = targetRect.left + m.mapW * 0.5;
+    return m;
+}
+
+bool sameLayoutCandidate(const LayoutCandidate& a, const LayoutCandidate& b) {
+    return a.lines == b.lines &&
+           std::abs(a.scaleX - b.scaleX) < 1e-6 &&
+           std::abs(a.scaleY - b.scaleY) < 1e-6;
+}
+
+bool hasDenseLayoutGlyphs(const std::vector<std::wstring>& words) {
+    for (const auto& w : words) {
+        for (wchar_t ch : w) {
+            if (ch == L'B' || ch == L'D' || ch == L'S' || ch == L'5' || ch == L'9') {
+                return true;
+            }
+        }
     }
+    return false;
+}
 
-    const std::wstring text = normalizeInputText(rawText);
-    if (text.empty()) {
-        return plan;
-    }
-
-    const std::vector<std::wstring> rawWords = splitWords(text);
-    if (rawWords.empty()) {
-        return plan;
-    }
-
-    const double mapW = static_cast<double>(targetRect.width());
-    const double mapH = static_cast<double>(targetRect.height());
-    const double padX = std::max(5.0, mapW * 0.065);
-    const double padY = std::max(5.0, mapH * 0.065);
-    const double usableW = std::max(8.0, mapW - 2.0 * padX);
-    const double usableH = std::max(8.0, mapH - 2.0 * padY);
-
-    const std::vector<std::wstring> words = expandWordsForReadability(rawWords, usableW, usableH, glyphSet);
-
+LayoutCandidate solveLayoutCandidate(const std::vector<std::wstring>& words,
+                                     const LayoutMetrics& m,
+                                     GlyphSet glyphSet,
+                                     bool allowOneWordPerLine) {
     double maxWordLow = 0.24;
     double maxWordHigh = 0.24;
     for (const auto& w : words) {
@@ -558,7 +584,7 @@ DrawingPlan planDrawing(const std::wstring& rawText,
         maxWordHigh = std::max(maxWordHigh, measureUnits(w, 0.20, glyphSet));
     }
 
-    const double hCapFromBox = std::min(usableH * kMaxSingleLineFrac, kMaxScalePx);
+    const double hCapFromBox = std::min(m.usableH * kMaxSingleLineFrac, kMaxScalePx);
     const int breakStep = static_cast<int>(std::floor(kSpacingBreakpointPx * 2.0)); // 52
     const int maxBoxStep = std::max(8, static_cast<int>(std::floor(hCapFromBox * 2.0)));
 
@@ -566,53 +592,66 @@ DrawingPlan planDrawing(const std::wstring& rawText,
     size_t packedLineCount = 0;
 
     // Search high-scale regime (>= 26 px, spacing 0.20) first; if none fits, search low-scale (< 26 px, spacing 0.24).
-    if (!searchIntervalHalfPx(words, maxWordHigh, 0.20, glyphSet, usableW, usableH,
+    if (!searchIntervalHalfPx(words, maxWordHigh, 0.20, glyphSet, m.usableW, m.usableH,
                               breakStep, maxBoxStep, chosenScaleX, packedLineCount)) {
-        if (!searchIntervalHalfPx(words, maxWordLow, 0.24, glyphSet, usableW, usableH,
+        if (!searchIntervalHalfPx(words, maxWordLow, 0.24, glyphSet, m.usableW, m.usableH,
                                   8, breakStep - 1, chosenScaleX, packedLineCount)) {
-            chosenScaleX = std::max(4.0, std::min(usableW / maxWordLow, hCapFromBox));
-            packedLineCount = greedyWrap(words, usableW / chosenScaleX, charSpacingRatio(chosenScaleX), glyphSet).size();
+            chosenScaleX = std::max(4.0, std::min(m.usableW / maxWordLow, hCapFromBox));
+            packedLineCount =
+                greedyWrap(words, m.usableW / chosenScaleX, charSpacingRatio(chosenScaleX), glyphSet).size();
         }
     }
 
     double sp = charSpacingRatio(chosenScaleX);
     std::vector<std::wstring> chosenLines =
-        balanceLines(words, std::max<size_t>(1, packedLineCount), usableW / chosenScaleX, sp, glyphSet);
-    double chosenScaleY = computeBoundedScaleY(chosenScaleX, chosenLines.size(), usableH);
+        balanceLines(words, std::max<size_t>(1, packedLineCount), m.usableW / chosenScaleX, sp, glyphSet);
+    double chosenScaleY = computeBoundedScaleY(chosenScaleX, chosenLines.size(), m.usableH);
+    bool oneWordStacked = false;
 
     // Prefer one word per line when practical without sacrificing substantial readable size.
-    if (words.size() >= 2 && words.size() <= 4 && chosenLines.size() < words.size()) {
-        double oneMaxX = std::min(usableW / maxWordHigh, kMaxScalePx);
+    if (allowOneWordPerLine && words.size() >= 2 && words.size() <= 4 && chosenLines.size() < words.size()) {
+        double oneMaxX = std::min(m.usableW / maxWordHigh, kMaxScalePx);
         double oneSp = (oneMaxX >= kSpacingBreakpointPx) ? 0.20 : 0.24;
         if (oneSp > 0.20) {
-            oneMaxX = std::min(usableW / maxWordLow, kMaxScalePx);
+            oneMaxX = std::min(m.usableW / maxWordLow, kMaxScalePx);
         }
         const double oneVertUnits = totalVerticalUnits(words.size());
-        const double maxOneByHeight = usableH / oneVertUnits;
+        const double maxOneByHeight = m.usableH / oneVertUnits;
         const double oneScaleX = std::floor(std::min(oneMaxX, maxOneByHeight) * 2.0) * 0.5;
         if (oneScaleX >= 4.0) {
-            const double oneScaleY = computeBoundedScaleY(oneScaleX, words.size(), usableH);
+            const double oneScaleY = computeBoundedScaleY(oneScaleX, words.size(), m.usableH);
             if (oneScaleY >= 28.0 && (oneScaleY >= 0.80 * chosenScaleY || (words.size() <= 3 && oneScaleY >= 36.0))) {
                 chosenLines = words;
                 chosenScaleX = oneScaleX;
                 chosenScaleY = oneScaleY;
-                sp = charSpacingRatio(chosenScaleX);
+                oneWordStacked = true;
             }
         }
     }
 
     // Apply time-aware readable height ceilings so short phrases don't bloat ink length to 84 px.
-    const double timeCapY = computeTimeAwareMaxScaleY(chosenLines.size(), usableH);
+    const double timeCapY = computeTimeAwareMaxScaleY(chosenLines.size(), m.usableH);
     if (chosenScaleY > timeCapY) {
         chosenScaleY = timeCapY;
         chosenScaleX = std::min(chosenScaleX, chosenScaleY);
-        sp = charSpacingRatio(chosenScaleX);
     }
 
-    const double minX = static_cast<double>(targetRect.left + 1);
-    const double maxX = static_cast<double>(std::max(targetRect.left + 1, targetRect.right - 2));
-    const double minY = static_cast<double>(targetRect.top + 1);
-    const double maxY = static_cast<double>(std::max(targetRect.top + 1, targetRect.bottom - 2));
+    return LayoutCandidate{std::move(chosenLines), chosenScaleX, chosenScaleY, oneWordStacked, false};
+}
+
+DrawingPlan assembleDrawingPlan(const LayoutCandidate& candidate,
+                                const ScreenRect& targetRect,
+                                const LayoutMetrics& m,
+                                GlyphSet glyphSet,
+                                GlyphLod glyphLod,
+                                bool optimizeStrokeDirection) {
+    DrawingPlan plan;
+    plan.targetRect = targetRect;
+
+    const std::vector<std::wstring>& chosenLines = candidate.lines;
+    double chosenScaleX = candidate.scaleX;
+    double chosenScaleY = candidate.scaleY;
+    const double sp = charSpacingRatio(chosenScaleX);
 
     double linePitch = (1.0 + kLineGapRatio) * chosenScaleY;
     double totalBlockH =
@@ -620,28 +659,27 @@ DrawingPlan planDrawing(const std::wstring& rawText,
 
     // Emit strokes strictly in natural reading order: top-to-bottom, left-to-right,
     // completing each glyph and word sequentially for consistent appearance and immediate readability.
-    const double centerX = targetRect.left + mapW * 0.5;
-    double startY = targetRect.top + (mapH - totalBlockH) * 0.5;
+    double startY = targetRect.top + (m.mapH - totalBlockH) * 0.5;
 
     // Account for descender/tail extents (e.g. refined 'Q' extending to 1.08 y) so tails remain unclipped.
     if (!chosenLines.empty()) {
         const double extraBottomUnits = std::max(0.0, lineMaxYRatio(chosenLines.back(), glyphSet) - 1.0);
         if (extraBottomUnits > 0.0) {
             const double actualBottom = startY + totalBlockH + extraBottomUnits * chosenScaleY;
-            if (actualBottom > maxY) {
-                const double shiftUp = std::min(std::max(0.0, startY - minY), actualBottom - maxY);
+            if (actualBottom > m.maxY) {
+                const double shiftUp = std::min(std::max(0.0, startY - m.minY), actualBottom - m.maxY);
                 startY -= shiftUp;
-                if (actualBottom - shiftUp > maxY) {
+                if (actualBottom - shiftUp > m.maxY) {
                     const double denom = totalVerticalUnits(chosenLines.size()) + extraBottomUnits;
                     if (denom > 0.0) {
-                        chosenScaleY = std::max(4.0, std::min(chosenScaleY, (maxY - startY) / denom));
+                        chosenScaleY = std::max(4.0, std::min(chosenScaleY, (m.maxY - startY) / denom));
                         linePitch = (1.0 + kLineGapRatio) * chosenScaleY;
                         totalBlockH = static_cast<double>(chosenLines.size() - 1) * linePitch + chosenScaleY;
                     }
                 }
             }
         }
-        startY = std::max(minY, startY);
+        startY = std::max(m.minY, startY);
     }
 
     plan.lines = chosenLines;
@@ -653,9 +691,9 @@ DrawingPlan planDrawing(const std::wstring& rawText,
         const std::wstring& line = chosenLines[li];
         const double lineW = measureUnits(line, sp, glyphSet) * chosenScaleX;
         const double rightOverhang = lineMaxRightOverhangUnits(line, sp, glyphSet) * chosenScaleX;
-        double cursorX = centerX - lineW * 0.5;
-        if (cursorX + lineW + rightOverhang > maxX) {
-            cursorX = std::max(minX, maxX - lineW - rightOverhang);
+        double cursorX = m.centerX - lineW * 0.5;
+        if (cursorX + lineW + rightOverhang > m.maxX) {
+            cursorX = std::max(m.minX, m.maxX - lineW - rightOverhang);
         }
         const double lineY = startY + static_cast<double>(li) * linePitch;
         bool prevGlyph = false;
@@ -678,10 +716,10 @@ DrawingPlan planDrawing(const std::wstring& rawText,
             }
 
             if (glyphLod != GlyphLod::Original && (g->ch == 'B' || g->ch == 'D')) {
-                const double renderedWidth = std::clamp(cursorX + g->width * chosenScaleX, minX, maxX) -
-                                             std::clamp(cursorX, minX, maxX);
-                const double renderedHeight = std::clamp(lineY + chosenScaleY, minY, maxY) -
-                                              std::clamp(lineY, minY, maxY);
+                const double renderedWidth = std::clamp(cursorX + g->width * chosenScaleX, m.minX, m.maxX) -
+                                             std::clamp(cursorX, m.minX, m.maxX);
+                const double renderedHeight = std::clamp(lineY + chosenScaleY, m.minY, m.maxY) -
+                                              std::clamp(lineY, m.minY, m.maxY);
                 g = &getAdaptiveGlyph(*g, renderedWidth, renderedHeight, glyphLod == GlyphLod::Forced);
             }
 
@@ -689,8 +727,8 @@ DrawingPlan planDrawing(const std::wstring& rawText,
                 Stroke ps;
                 ps.reserve(s.size());
                 for (const auto& pt : s) {
-                    const double px = std::clamp(cursorX + pt.x * chosenScaleX, minX, maxX);
-                    const double py = std::clamp(lineY + pt.y * chosenScaleY, minY, maxY);
+                    const double px = std::clamp(cursorX + pt.x * chosenScaleX, m.minX, m.maxX);
+                    const double py = std::clamp(lineY + pt.y * chosenScaleY, m.minY, m.maxY);
                     ps.push_back({px, py});
                 }
                 ps = cleanSparseVertices(ps);
@@ -719,6 +757,138 @@ DrawingPlan planDrawing(const std::wstring& rawText,
     }
     plan.strokes = std::move(allStrokes);
     return plan;
+}
+
+std::vector<LayoutCandidate> buildCostAwareCandidates(const LayoutCandidate& base,
+                                                      const std::vector<std::wstring>& rawWords,
+                                                      const std::vector<std::wstring>& words,
+                                                      const LayoutMetrics& m,
+                                                      GlyphSet glyphSet) {
+    constexpr size_t kMaxCandidates = 5;
+    std::vector<LayoutCandidate> candidates;
+    candidates.reserve(kMaxCandidates);
+    candidates.push_back(base);
+
+    auto tryAdd = [&](LayoutCandidate cand) {
+        if (candidates.size() >= kMaxCandidates) {
+            return;
+        }
+        for (const auto& existing : candidates) {
+            if (sameLayoutCandidate(existing, cand)) {
+                return;
+            }
+        }
+        candidates.push_back(std::move(cand));
+    };
+
+    const bool dense = hasDenseLayoutGlyphs(words);
+
+    if (base.oneWordStacked && words.size() >= 2 && words.size() <= 4) {
+        LayoutCandidate packed = solveLayoutCandidate(words, m, glyphSet, false);
+        const bool readable = packed.scaleX >= 22.0 && packed.scaleY >= 30.0;
+        const bool widthOk = !dense || packed.scaleX >= base.scaleX * 0.65;
+        if (readable && widthOk) {
+            tryAdd(std::move(packed));
+        }
+    }
+
+    if (words.size() > rawWords.size()) {
+        LayoutCandidate unsplit = solveLayoutCandidate(rawWords, m, glyphSet, true);
+        unsplit.eliminatesWordSplit = true;
+        if (unsplit.scaleX >= 24.0 && unsplit.scaleY >= 32.0) {
+            tryAdd(std::move(unsplit));
+        }
+    }
+
+    if (base.scaleY >= 52.0 && base.scaleX >= 34.0) {
+        const double minTrimY = std::max(dense ? 46.0 : 42.0, base.scaleY * 0.72);
+        const double trimTargets[] = {50.0, 46.0};
+        for (double targetY : trimTargets) {
+            if (targetY <= base.scaleY - 2.0 && targetY >= minTrimY) {
+                LayoutCandidate trimmed = base;
+                trimmed.scaleY = targetY;
+                trimmed.scaleX = std::min(base.scaleX, targetY);
+                if (trimmed.scaleX >= 34.0) {
+                    tryAdd(std::move(trimmed));
+                }
+            }
+        }
+    }
+
+    return candidates;
+}
+
+} // namespace
+
+DrawingPlan planDrawing(const std::wstring& rawText,
+                        const ScreenRect& targetRect,
+                        GlyphSet glyphSet,
+                        GlyphLod glyphLod,
+                        bool optimizeStrokeDirection,
+                        bool costAwareLayout) {
+    if (!targetRect.isValid(16)) {
+        DrawingPlan empty;
+        empty.targetRect = targetRect;
+        return empty;
+    }
+
+    const std::wstring text = normalizeInputText(rawText);
+    if (text.empty()) {
+        DrawingPlan empty;
+        empty.targetRect = targetRect;
+        return empty;
+    }
+
+    const std::vector<std::wstring> rawWords = splitWords(text);
+    if (rawWords.empty()) {
+        DrawingPlan empty;
+        empty.targetRect = targetRect;
+        return empty;
+    }
+
+    const LayoutMetrics metrics = makeLayoutMetrics(targetRect);
+    const std::vector<std::wstring> words = expandWordsForReadability(rawWords, metrics.usableW, metrics.usableH, glyphSet);
+    const LayoutCandidate base = solveLayoutCandidate(words, metrics, glyphSet, true);
+
+    if (!costAwareLayout) {
+        return assembleDrawingPlan(base, targetRect, metrics, glyphSet, glyphLod, optimizeStrokeDirection);
+    }
+
+    const TimingConfig costModelTiming = makeTimingPreset(TimingProfile::SamplingClosurePrecision);
+    const std::vector<LayoutCandidate> candidates =
+        buildCostAwareCandidates(base, rawWords, words, metrics, glyphSet);
+
+    DrawingPlan bestPlan = assembleDrawingPlan(base, targetRect, metrics, glyphSet, glyphLod, optimizeStrokeDirection);
+    if (candidates.size() <= 1 || bestPlan.strokes.empty()) {
+        return bestPlan;
+    }
+
+    const double baseMs = estimateExecution(bestPlan, costModelTiming).durationMs;
+    double bestMs = baseMs;
+    bool bestEliminatesSplit = false;
+
+    for (size_t i = 1; i < candidates.size(); ++i) {
+        const LayoutCandidate& cand = candidates[i];
+        DrawingPlan candPlan = assembleDrawingPlan(cand, targetRect, metrics, glyphSet, glyphLod, optimizeStrokeDirection);
+        if (candPlan.strokes.empty()) {
+            continue;
+        }
+        const double candMs = estimateExecution(candPlan, costModelTiming).durationMs;
+        const double savedMs = baseMs - candMs;
+        const double minGainMs = cand.eliminatesWordSplit ? 45.0 : 90.0;
+        if (savedMs < minGainMs) {
+            continue;
+        }
+        const bool betterSplitPriority = cand.eliminatesWordSplit && !bestEliminatesSplit;
+        const bool sameSplitPriority = cand.eliminatesWordSplit == bestEliminatesSplit;
+        if (betterSplitPriority || (sameSplitPriority && candMs < bestMs)) {
+            bestPlan = std::move(candPlan);
+            bestMs = candMs;
+            bestEliminatesSplit = cand.eliminatesWordSplit;
+        }
+    }
+
+    return bestPlan;
 }
 
 } // namespace md

@@ -543,7 +543,8 @@ bool InputOverlay::isVisible() const { return m_visible; }
 void InputOverlay::ensurePlanUpToDate() {
     if (m_planValid && m_cachedText == m_text && sameRect(m_cachedCalRect, m_calRect) &&
         m_cachedGlyphSet == m_timing.glyphSet && m_cachedGlyphLod == m_timing.glyphLod &&
-        m_cachedOptimizeStrokeDirection == m_timing.strokeDirectionOptimization) {
+        m_cachedOptimizeStrokeDirection == m_timing.strokeDirectionOptimization &&
+        m_cachedCostAwareLayout == m_timing.costAwareLayout) {
         return;
     }
     m_cachedText = m_text;
@@ -551,8 +552,9 @@ void InputOverlay::ensurePlanUpToDate() {
     m_cachedGlyphSet = m_timing.glyphSet;
     m_cachedGlyphLod = m_timing.glyphLod;
     m_cachedOptimizeStrokeDirection = m_timing.strokeDirectionOptimization;
+    m_cachedCostAwareLayout = m_timing.costAwareLayout;
     m_cachedPlan = planDrawing(m_text, m_calRect, m_timing.glyphSet, m_timing.glyphLod,
-                               m_timing.strokeDirectionOptimization);
+                               m_timing.strokeDirectionOptimization, m_timing.costAwareLayout);
     m_cachedEst = estimateExecution(m_cachedPlan, m_timing);
     m_planValid = true;
     ++m_planComputeCount;

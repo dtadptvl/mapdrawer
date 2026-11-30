@@ -2,6 +2,37 @@
 
 All notable releases and engineering iterations for **MapDrawer** use semantic versioning (`1.0.x`).
 
+## 1.0.37 — Resolution Adaptation & Layout Efficiency
+
+Live A/B follow-up testing in Dota 2 confirmed that **Stable** (`SamplingClosurePrecision`) remains the highest-quality baseline. The three 1.0.36 experiments (**Bevel Precision V2**, `'9'` **Stroke Direction**, and `18 ms` **Fast Stroke Start**) are retired from the selectable UI while preserved internally for regression testing. Release `1.0.37` shifts focus to minimap resolution independence, cost-aware layout selection, and a conservative intermediate stroke-start experiment.
+
+- **Stable** (`SamplingClosurePrecision`, default) preserves exact 1.0.36 Closure Precision behavior (`Mode 10`, `12 px / 6 ms` cruise, Glyph & Movement Precision, Active Vertex micro-retrace with up to `4 ms` surplus dwell trim, `B` closure protection, original glyph geometry and stroke order, `52 / 22 / 15 / 24 / 12 / 36 / 14 ms` transitions, `HoldCtrlThroughout=false`). INI `Version=37` migrates obsolete selections (including 1.0.36 `SamplingBevelPrecisionV2`, `SamplingStrokeDirection`, and `SamplingFastStrokeStart`) cleanly to **Stable**.
+- **Experimental A — Resolution Adaptive** (`SamplingResolutionAdaptive`) derives from Stable and normalizes spatial scheduling relative to the `217 × 218 px` calibrated reference (`±3%` snap to `1.0`, clamped `[0.55, 1.85]`). It blends minimap area scale with glyph scale on larger minimaps so long segments in large glyphs receive proper precision protection while keeping pixel-level vertex settling (`anchorOffsetPx`, `nearVertexPx`, core zones) tight and scaling cruise step downward only on smaller minimaps (never exceeding `2,000 px/s`, `>= 1.8 px` quantization floors, unchanged millisecond protection budgets). Preserves exact `217 × 218 px` schedules and lifts `290 × 290 px` / `280 × 220 px` coverage to `100.0%` while cutting `145 × 145 px` normalized geometric error across phrases.
+- **Experimental B — Cost-Aware Layout** (`SamplingCostAwareLayout`) evaluates up to `5` bounded layout candidates inside `planDrawing()` (base, packed multi-line without forced 1-word stacking, unsplit whole-word layout, and conservative height trims `50` / `46 px` only for oversized `>= 52 px` glyphs while guarding `B/D/S/5/9` density and `145 × 145 px` compact glyphs) using `estimateExecution(..., Stable)`. A candidate replaces the baseline only when savings meet `>= 90 ms` (or `>= 45 ms` when eliminating a word split). Both the live input preview and execution invoke the exact same layout path (`0.073 ms/phrase` average planning overhead across `44` calls).
+- **Experimental C — Fast Stroke Start 21** (`SamplingFastStrokeStart21`) derives directly from Stable, changing only `PostPressSettleMs: 24 → 21 ms` to save `3 ms` per stroke (`-21` to `-57 ms` per message across the corpus, `-429 ms` across `11` phrases) while keeping `-3 ms` intermediate timing for private-lobby validation.
+
+Offline scheduled milliseconds across `11` phrases: **Stable (A_Res / B_Cost / C_F21 delta)**.
+
+| Input | 217 × 218 px | 145 × 145 px | 290 × 290 px |
+|---|---:|---:|---:|
+| `BUY BKB` | 3965 (0 / −201 / −24) | 3638 (+256 / 0 / −24) | 3971 (+103 / −208 / −24) |
+| `FEEDER` | 3444 (0 / 0 / −33) | 3393 (−82 / 0 / −33) | 3459 (+246 / 0 / −33) |
+| `UNDERSTAND` | 4997 (0 / −104 / −42) | 4786 (+66 / 0 / −42) | 4932 (+335 / −106 / −42) |
+| `STOP FEEDING MID` | 6396 (0 / 0 / −54) | 6228 (−201 / 0 / −54) | 6447 (+314 / 0 / −54) |
+| `I HAVE A BIG DICK` | 5968 (0 / 0 / −57) | 5707 (−29 / 0 / −57) | 5880 (+278 / 0 / −57) |
+| `LS59LS59 UFEAGQ` | 6589 (0 / 0 / −54) | 6863 (−287 / 0 / −54) | 6758 (+287 / −96 / −54) |
+| `BDBDBDB` | 4843 (0 / 0 / −21) | 4730 (+370 / 0 / −21) | 5078 (+445 / −215 / −21) |
+| `99999999` | 3888 (0 / 0 / −24) | 3968 (+160 / 0 / −24) | 4064 (+208 / 0 / −24) |
+| `IIIIHHHH` | 3348 (0 / 0 / −48) | 3280 (−79 / 0 / −48) | 3476 (−16 / −108 / −48) |
+| `UUUULLLL` | 2568 (0 / 0 / −24) | 2576 (+52 / 0 / −24) | 2660 (+84 / 0 / −24) |
+| `EEEEFFFF` | 4192 (0 / 0 / −48) | 4244 (−156 / 0 / −48) | 4284 (+104 / 0 / −48) |
+| **Total (11 phrases)** | **50198** (**0** / **−305** / **−429**) | **49413** (**+70** / **0** / **−429**) | **51009** (**+2388** / **−733** / **−429**) |
+
+- **Resolution Adaptive highlights**: Exact bit-for-bit `217 × 218 px` match with Stable; `145 × 145 px` normalized geometric error improved across compact phrases (e.g., `BDBDBDB 0.0209 → 0.0132`, `BUY BKB 0.0141 → 0.0105`, `FEEDER 0.0144 → 0.0103`); `290 × 290 px` coverage rose to `100.0%` across all `11` phrases (lifting `FEEDER` `97.6%`, `STOP FEEDING MID` `98.8%`, `I HAVE A BIG DICK` `99.3%`, `BDBDBDB` `96.6%`) and reduced `BUY BKB` tip miss from `3.26` to `2.24 px`, with zero synthetic connectors under `Nominal`, `Delayed24`, and `Polled`.
+- **Cost-Aware Layout highlights**: Saves `-305 ms` on `217 × 218 px`, `-733 ms` on `290 × 290 px`, and `-600 ms` on `280 × 220 px` without regressions on any tested phrase; avoids naive shrink slowdowns on `217 × 218 px IIIIHHHH` and `145 × 145 px` compact glyphs, and keeps `290 × 290 px UNDERSTAND` intact on `1` line (`29.0 × 42.0 px`, `-106 ms`) instead of splitting `UNDER / STAND`.
+- **Fast Stroke Start 21 (`LeftDown22`)**: Preserves `48 ms` stroke gaps (`0` synthetic unintended connectors); worst synthetic `LeftDown22` start offset stayed bounded at `1.62–2.52 px` across the four minimap sizes.
+- **Verification**: Direct comparison against compiled `fecb7c5` (`v1.0.36`) matched **44/44** Stable plans, estimates, and full scheduled event streams bit-for-bit; `mapdrawer_tests.exe` printed `ALL UNIT TESTS PASSED.` (the live Win32 foreground canvas check skipped acquiring an accessible foreground input desktop in this headless session; `1.0.35` previously verified Win32 cleanup/restoration); and all `6/6` Release CTest suites (`unit_tests`, `sampling_lab_tests`, `lab_visual_fixture`, `lab_sampling_fixture`, `replay_zip_fixture`, `sampling_session_archive`) passed with zero build warnings.
+
 ## 1.0.36 — Closure Stabilization & Stroke Direction Optimization
 
 In the user's live 1.0.35 testing, **A — Closure Precision** delivered the best overall glyph quality and was approved for promotion. **B — Bevel Precision** produced inconsistent `D` bevel results, while **C — Fast Stroke Start** showed promising speed savings pending further live validation. HoldCtrl (`22`/`30 ms`) and Forced LOD remain retired.

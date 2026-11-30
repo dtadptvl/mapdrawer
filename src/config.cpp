@@ -62,9 +62,9 @@ bool equalsInsensitive(const std::wstring& a, const wchar_t* b) {
 constexpr TimingProfile kStableProfile = TimingProfile::SamplingClosurePrecision;
 
 bool isCurrentExperiment(TimingProfile profile) {
-    return profile == TimingProfile::SamplingBevelPrecisionV2 ||
-           profile == TimingProfile::SamplingStrokeDirection ||
-           profile == TimingProfile::SamplingFastStrokeStart;
+    return profile == TimingProfile::SamplingResolutionAdaptive ||
+           profile == TimingProfile::SamplingCostAwareLayout ||
+           profile == TimingProfile::SamplingFastStrokeStart21;
 }
 
 } // namespace
@@ -115,6 +115,9 @@ const wchar_t* timingProfileKeyName(TimingProfile profile) {
     case TimingProfile::SamplingBevelPrecisionV2: return L"SamplingBevelPrecisionV2";
     case TimingProfile::SamplingStrokeDirection: return L"SamplingStrokeDirection";
     case TimingProfile::SamplingFastStrokeStart1035: return L"SamplingFastStrokeStart1035";
+    case TimingProfile::SamplingResolutionAdaptive: return L"SamplingResolutionAdaptive";
+    case TimingProfile::SamplingCostAwareLayout: return L"SamplingCostAwareLayout";
+    case TimingProfile::SamplingFastStrokeStart21: return L"SamplingFastStrokeStart21";
     case TimingProfile::Custom:               return L"Custom";
     }
     return L"Reference1014";
@@ -247,7 +250,8 @@ TimingProfile parseTimingProfileName(const std::wstring& name) {
                                TimingProfile::SamplingForcedLod, TimingProfile::SamplingClosurePrecision,
                                TimingProfile::SamplingBevelPrecision, TimingProfile::SamplingFastStrokeStart,
                                TimingProfile::SamplingBevelPrecisionV2, TimingProfile::SamplingStrokeDirection,
-                               TimingProfile::SamplingFastStrokeStart1035}) {
+                               TimingProfile::SamplingFastStrokeStart1035, TimingProfile::SamplingResolutionAdaptive,
+                               TimingProfile::SamplingCostAwareLayout, TimingProfile::SamplingFastStrokeStart21}) {
         if (equalsInsensitive(name, timingProfileKeyName(profile))) {
             return profile;
         }
@@ -382,7 +386,9 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
         return cfg;
     }
 
-    if (isCurrentExperiment(profile)) {
+    if (profile == TimingProfile::SamplingBevelPrecisionV2 ||
+        profile == TimingProfile::SamplingStrokeDirection ||
+        profile == TimingProfile::SamplingFastStrokeStart) {
         cfg = makeTimingPreset(kStableProfile);
         cfg.profile = cfg.appliedProfile = profile;
         if (profile == TimingProfile::SamplingBevelPrecisionV2) {
@@ -390,8 +396,19 @@ TimingConfig makeTimingPreset(TimingProfile profile) {
             cfg.bevelPrecisionV2 = true;
         } else if (profile == TimingProfile::SamplingStrokeDirection) {
             cfg.strokeDirectionOptimization = true;
-        } else if (profile == TimingProfile::SamplingFastStrokeStart) {
+        } else {
             cfg.postPressSettleMs = 18;
+        }
+        return cfg;
+    }
+
+    if (isCurrentExperiment(profile)) {
+        cfg = makeTimingPreset(kStableProfile);
+        cfg.profile = cfg.appliedProfile = profile;
+        cfg.resolutionAdaptive = profile == TimingProfile::SamplingResolutionAdaptive;
+        cfg.costAwareLayout = profile == TimingProfile::SamplingCostAwareLayout;
+        if (profile == TimingProfile::SamplingFastStrokeStart21) {
+            cfg.postPressSettleMs = 21;
         }
         return cfg;
     }

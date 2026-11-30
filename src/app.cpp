@@ -36,9 +36,9 @@ constexpr UINT_PTR TIMER_HOOK_UNINSTALL = 4;
 constexpr UINT MENU_RESET_CALIB = 1001;
 constexpr UINT MENU_EXIT = 1002;
 constexpr UINT MENU_PROFILE_STABLE = 1043;
-constexpr UINT MENU_PROFILE_BEVEL_PRECISION_V2 = 1051;
-constexpr UINT MENU_PROFILE_STROKE_DIRECTION = 1052;
-constexpr UINT MENU_PROFILE_FAST_STROKE_START = 1050;
+constexpr UINT MENU_PROFILE_RESOLUTION_ADAPTIVE = 1053;
+constexpr UINT MENU_PROFILE_COST_AWARE_LAYOUT = 1054;
+constexpr UINT MENU_PROFILE_FAST_STROKE_START_21 = 1055;
 
 struct ProfileMenuEntry {
     UINT id;
@@ -49,9 +49,9 @@ struct ProfileMenuEntry {
 
 constexpr ProfileMenuEntry kStandardProfileMenuEntries[] = {
     {MENU_PROFILE_STABLE, TimingProfile::SamplingClosurePrecision, L"Stable", false},
-    {MENU_PROFILE_BEVEL_PRECISION_V2, TimingProfile::SamplingBevelPrecisionV2, L"Experimental A — Bevel Precision V2", false},
-    {MENU_PROFILE_STROKE_DIRECTION, TimingProfile::SamplingStrokeDirection, L"Experimental B — Stroke Direction", false},
-    {MENU_PROFILE_FAST_STROKE_START, TimingProfile::SamplingFastStrokeStart, L"Experimental C — Fast Stroke Start", false},
+    {MENU_PROFILE_RESOLUTION_ADAPTIVE, TimingProfile::SamplingResolutionAdaptive, L"Experimental A — Resolution Adaptive", false},
+    {MENU_PROFILE_COST_AWARE_LAYOUT, TimingProfile::SamplingCostAwareLayout, L"Experimental B — Cost-Aware Layout", false},
+    {MENU_PROFILE_FAST_STROKE_START_21, TimingProfile::SamplingFastStrokeStart21, L"Experimental C — Fast Stroke Start 21", false},
 };
 
 bool isModifierKey(DWORD vk) {
@@ -541,7 +541,8 @@ void Application::closeInputDialog(bool submit) {
             } else {
                 executeDrawAsync(planDrawing(textToDraw, calRect, m_cfg.timing.glyphSet,
                                              m_cfg.timing.glyphLod,
-                                             m_cfg.timing.strokeDirectionOptimization));
+                                             m_cfg.timing.strokeDirectionOptimization,
+                                             m_cfg.timing.costAwareLayout));
             }
             return;
         }
