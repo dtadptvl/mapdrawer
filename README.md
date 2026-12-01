@@ -101,15 +101,15 @@ build\Release\mapdrawer_tests.exe
 
 | Tray profile | INI key | Behavior |
 |---|---|---|
-| **Quality — Best Precision** | `SamplingQuality` | Keeps the finalized protection zones at vulnerable starts, reversals, compact bends, and terminal bars; unchanged original font and `9.8 px / 6 ms` cruise (`48 / 37 / 24 ms` intervals) |
-| **Balanced — Best Overall** *(default)* | `SamplingBalanced` | Mode 10 `12 px / 6 ms` cruise, precise takeoff at upright T-like junctions, exact departure-budget transfer, and existing Active Vertex and closure protection (`48 / 37 / 24 ms` intervals) |
-| **Fast — Maximum Speed** | `SamplingFastMode` | Geometry tiers reduce work on open and ordinary legs while preserving critical short turns, exposed tips, and closures; original font and Fast-specific layout scoring (`48 / 37 / 21 ms` intervals) |
+| **Quality — Best Precision** | `SamplingQuality` | Returns to exposed tips, revisits vulnerable starts, and spends more time at selected corners; unchanged `9.8 px / 6 ms` cruise (`48 / 37 / 24 ms` intervals) |
+| **Balanced — Best Overall** *(default)* | `SamplingBalanced` | Adds a short return at eligible crossbar starts; retains `12 px / 6 ms` cruise, Active Vertex and closure protection (`48 / 37 / 24 ms` intervals) |
+| **Fast — Maximum Speed** | `SamplingFastMode` | Uses fewer paced moves on straight interiors and less protection on low-risk geometry; preserves critical short turns and loop closures (`48 / 37 / 21 ms` intervals) |
 
 The intervals are release-to-move, subsequent move-to-press, and post-press. Ctrl is released between strokes in all profiles.
 
 ## Verification Scope
 
-The [1.0.42 changelog](CHANGELOG.md#1042-live-driven-engine-optimization) separates synthetic estimates, foreground Win32 checks, and private Dota 2 observations. A successful `SendInput` call does not establish when Dota processed the event.
+The [1.0.43 changelog](CHANGELOG.md#1043-maximum-fidelity--sparse-motion) separates synthetic estimates, foreground Win32 checks, and archived 1.0.42 private-lobby measurements. A successful `SendInput` call does not establish when Dota processed the event.
 
 To diagnose a private-lobby draw, launch MapDrawer with `MAPDRAWER_DRAW_TRACE` set to an absolute path to a local TSV file. The app buffers the estimate, requested/actual waits by phase, Win32 submission timings and results, and stroke-start cursor observations during each requested draw and appends them afterward. Unset the variable and restart to disable tracing. The trace does not capture the game, log idle input, or measure Dota's internal timing.
 

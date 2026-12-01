@@ -2,6 +2,25 @@
 
 All notable releases and engineering iterations for **MapDrawer** use semantic versioning (`1.0.x`).
 
+## 1.0.43: Maximum Fidelity & Sparse Motion
+
+- **Quality:** Add in-stroke returns at vulnerable starts and exposed tips. Widen precision coverage and allow up to `52 ms` of dwell at selected critical vertices instead of the usual `40 ms`. Keep the original font and `9.8 px / 6 ms` cruise. At 217 × 218, modeled B/D junction coverage in `BBBBBB DDDDDD` rose from `54.90%` to `93.14%`; closure hits rose from `405/408` to `408/408`, and worst path deviation fell from `2.63` to `1.91 px`. Segment coverage stayed at `100%` across the tested corpus. Final-sample position can still regress even when the ink reaches the tip: on `VVVVWWWW CCCCCCCC`, worst-model final-near coverage fell from `90.62%` to `25.00%`, while ink-end coverage stayed at `100%`. Longer phrases are more exposed to ink fading.
+- **Balanced (default):** Revisit eligible short crossbar starts that meet ink from a prior stroke; retain the upright return, closure handling, and original movement profile elsewhere. For `IIIIHHHH EEEEFFFF` at 217 × 218, worst-model start coverage rose from `88.44%` to `91.88%` for `312 ms` of added scheduled time. Timing across the ten-phrase corpus rose by about `0.7%` at each size.
+- **Fast:** Use wider, proportionally paced steps (up to `18 px`) only inside eligible straight legs, including safe interiors of protected loops. Keep the existing loop corner and closure schedule and the original cost-aware layout. More aggressive landing and dwell cuts caused modeled missing endpoints and were rejected. Across the ten phrases, scheduled input calls were unchanged at 145 × 145, fell from `5,048` to `5,011` at 217 × 218 and from `5,292` to `5,217` at 290 × 290. Scheduled time was essentially unchanged; the `5.0–5.8 s` actual target was not demonstrated.
+- **Shared timing:** For audited Mode 10 profiles, start near-vertex residence after a successful move submission, not before it. Preserve duplicate-pixel handling, `48 / 37 ms` transition isolation, stroke-local Ctrl, unbatched motion, and `MOVE_NOCOALESCE`. Submission success does not establish when Dota processes the move.
+
+19-stroke benchmark at 217 × 218 (scheduled, excluding final cursor restore; tracked restore is a separate Win32 call):
+
+| Profile | Scheduled 1.0.42 → 1.0.43 | Total inputs (moves) | 1.0.43 movement / dwell / transition | 1.0.42 live median |
+|---|---:|---:|---:|---:|
+| Quality | 6.820 → 7.563 s | 577 → 617 (499 → 539) | 3.351 / 2.133 / 2.079 s | 7.850 s |
+| Balanced | 5.979 → 6.031 s | 481 → 485 (403 → 407) | 2.348 / 1.604 / 2.079 s | 6.860 s |
+| Fast | 5.495 → 5.495 s | 451 → 445 (373 → 367) | 2.037 / 1.436 / 2.022 s | 6.354 s |
+
+Each scheduled row has `39` Ctrl events and `39` mouse button events. In the archived median Fast run, `439` timed submissions plus one separately logged restore consumed `918 ms` in the timed path (median `1.40 ms`, p95 `3.05 ms`). In-ink moves took `538 ms`; LEFTDOWN alone took `288 ms` without coordinate conversion. The move timer combines conversion with Win32 submission and excludes trace buffering and disk output. No matched traced/untraced live samples were collected, and the archived actual durations are not 1.0.43 results.
+
+**Verification:** The offline benchmark (`mapdrawer_tests.exe --production-benchmark`) covers ten phrases, three sizes, and all three profiles. It reports start/junction, ink reach versus final samples, essential segment coverage, closure hits, worst-path deformation, repeat spread, and a local-return timing proxy. The nominal/delayed/polled full-stream models found no unintended connectors or missing starts/endpoints; this does not validate rendering in Dota. The foreground Win32 fixture checks input cleanup, cancellation, focus loss, and restoration. A private-lobby state could not be verified, so no 1.0.43 game inputs or live timings were collected.
+
 ## 1.0.42: Live-Driven Engine Optimization
 
 - **Transitions:** Retain `48 / 37 ms` release-to-move and move-to-press with Ctrl released between strokes. The current timings, `52 / 37 ms`, and `48 / 42 ms` were compared in the private Dota 2 session on the two reported connector phrases. The reported connector was not reproduced; neither longer wait demonstrated a reliability benefit.

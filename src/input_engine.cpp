@@ -698,8 +698,10 @@ bool startsAtPriorJunction(const DrawingPlan& plan, size_t si, const TimingConfi
     const auto& stroke = plan.strokes[si];
     const double dx = stroke[1].x - stroke[0].x, dy = stroke[1].y - stroke[0].y;
     const double length = std::hypot(dx, dy);
-    // In Balanced and Fast only target upright stems where the uninked start leaves a visible junction gap.
-    if (length < 4.0 || (!timing.selectiveQualityPrecision && std::abs(dx) > 0.1 * std::abs(dy))) return false;
+    const bool upright = std::abs(dx) <= 0.1 * std::abs(dy);
+    const bool shortCrossbar = !timing.fastSelectivePrecision && stroke.size() == 2 &&
+        length <= 0.75 * plan.glyphWidthScalePx && isHorizontalLeg(stroke, 1);
+    if (length < 4.0 || !(upright || shortCrossbar || timing.selectiveQualityPrecision)) return false;
     for (size_t back = 1; back <= std::min<size_t>(si, 2); ++back) {
         if (plan.strokeGlyphs[si - back] != plan.strokeGlyphs[si]) break;
         const auto& previous = plan.strokes[si - back];
@@ -1143,13 +1145,18 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
          (segLen <= std::clamp(glyphHeightPx * 0.35, 8.0, 19.0) &&
           (entryTier != PrecisionTier::Open || exitTier != PrecisionTier::Open || isTerminalEndpoint)));
     const bool fastOrdinaryLanding = fastTiered && !fastCriticalLeg && !isTerminalEndpoint &&
-                                    exitTier == PrecisionTier::Open;
+                                     exitTier == PrecisionTier::Open;
+    const bool sparseCruise = timing.fastSelectivePrecision && !fastCriticalLeg && !loopClosureEntry && !closureEndpoint;
+    const bool qualityVulnerableEntry = timing.selectiveQualityPrecision && vi > 1 &&
+        productionVertexTier(stroke, vi - 1, entryTurnCos, glyphHeightPx, loopClosureEntry) == PrecisionTier::Critical;
+    const bool qualityVulnerableExit = timing.selectiveQualityPrecision && !isTerminalEndpoint &&
+        productionVertexTier(stroke, vi, exitTurnCos, glyphHeightPx, isBSpineJoin(stroke, vi, glyph, timing, ra.seamDistSq)) == PrecisionTier::Critical;
     const bool qualityCompactBend = timing.selectiveQualityPrecision && vi >= 2 && !isTerminalEndpoint &&
                                     entryTurnCos < 0.82 && exitTurnCos < 0.82 &&
                                     segLen <= std::min(28.0, glyphHeightPx * 0.76);
     const bool exactQualityZones = timing.selectiveQualityPrecision &&
-        (qualityRiskyStart || qualityReversalEntry || qualityReversalExit ||
-         qualityCompactBend || isShortPostTurn || isShortCrossbar || closureEndpoint || loopClosureEntry ||
+        (qualityRiskyStart || qualityReversalEntry || qualityReversalExit || qualityVulnerableEntry ||
+         qualityVulnerableExit || qualityCompactBend || isShortPostTurn || isShortCrossbar || closureEndpoint || loopClosureEntry ||
          (vi == 1 && startJunction));
 
     double entryCorePx = 0.0, entryShoulderPx = 0.0, entryStepPx = 2.5;
@@ -1299,7 +1306,7 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
             exitCorePx = std::max(exitCorePx, std::min(3.8 * z, segLen * 0.45));
             exitShoulderPx = std::max(exitShoulderPx, std::min(6.0 * z, segLen * 0.60));
         }
-        if (qualityReversalEntry) {
+        if (qualityReversalEntry || qualityVulnerableEntry) {
             entryShoulderPx = std::max(entryShoulderPx, std::min(6.0 * z, segLen * 0.36));
         }
         if (qualityRiskyStart) {
@@ -1308,12 +1315,12 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
             entryStepPx = std::min(entryStepPx, 1.2);
             entryStepMs = std::max(entryStepMs, 13);
         }
-        if (vi == 1 && startJunction) {
+        if (vi == 1 && startJunction && (timing.selectiveQualityPrecision || std::abs(x1 - x0) <= 0.1 * std::abs(y1 - y0))) {
             entryShoulderPx = std::max(entryShoulderPx, std::min(3.5 * z, segLen * 0.40));
             entryStepPx = std::min(entryStepPx, 1.2);
             if (timing.selectiveQualityPrecision) entryStepMs = std::max(entryStepMs, 13);
         }
-        if (qualityReversalExit) {
+        if (qualityReversalExit || qualityVulnerableExit) {
             exitCorePx = std::max(exitCorePx, std::min(4.5 * z, segLen * 0.40));
             exitShoulderPx = std::max(exitShoulderPx, std::min(7.0 * z, segLen * 0.55));
         }
@@ -1397,17 +1404,15 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
 
     const int targetX = static_cast<int>(std::lround(x1));
     const int targetY = static_cast<int>(std::lround(y1));
+    const bool accountSubmittedApproach = usesAuditedDeparture(timing);
     double nearVertexEnterMs = -1.0;
     double exactVertexEnterMs = -1.0;
     int departureMs = transferDeparture ? transferredDepartureMs :
                       (glyphPrecision ? applyEntryProtection : protectEntry)
                           ? movementDepartureDelayMs(segLen, isTerminalEndpoint, ra.segScale) : 0;
     transferredDepartureMs = 0;
-    if (vi == 1 && startJunction && std::abs(x1 - x0) <= 0.1 * std::abs(y1 - y0)) {
-        // Start an upright T-like join with a short in-ink return to its
-        // origin. This gives the client another chance to sample the join
-        // without lifting or starting a new stroke.
-        const double lead = std::min(1.4, segLen * 0.25) / segLen;
+    if (vi == 1 && (startJunction || (qualityRiskyStart && segLen >= 4.0))) {
+        const double lead = std::min(timing.selectiveQualityPrecision ? 2.0 : 1.4, segLen * 0.25) / segLen;
         const int leadX = static_cast<int>(std::lround(x0 + (x1 - x0) * lead));
         const int leadY = static_cast<int>(std::lround(y0 + (y1 - y0) * lead));
         if (leadX != lastSentX || leadY != lastSentY) {
@@ -1448,8 +1453,11 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
     double d = 0.0;
     while (d < segLen - 1e-6) {
         const double rem = segLen - d;
-        double stepPx = isShortPrecisionSegment ? approachPx : segCruisePx;
-        int stepMs = isShortPrecisionSegment ? approachMs : cruiseMs;
+        const bool sparseInterior = sparseCruise && !isShortPrecisionSegment &&
+            d >= entryShoulderPx + segCruisePx && rem >= exitShoulderPx + 2.0 * segCruisePx;
+        const double cruiseStride = sparseInterior ? std::min(1.5 * segCruisePx, 18.0) : segCruisePx;
+        double stepPx = isShortPrecisionSegment ? approachPx : cruiseStride;
+        int stepMs = isShortPrecisionSegment ? approachMs : static_cast<int>(std::lround(cruiseMs * cruiseStride / segCruisePx));
         bool isCruiseStep = !isShortPrecisionSegment;
 
         bool clampedToShoulder = false;
@@ -1516,7 +1524,7 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
                     nextD = d + stepPx;
                 }
             }
-        } else if ((exactQualityZones || fastTiered) && clampedToShoulder) {
+        } else if (sparseInterior || ((exactQualityZones || fastTiered) && clampedToShoulder)) {
             nextD = d + stepPx;
         } else {
             if (rem > stepPx + 1e-6) {
@@ -1584,7 +1592,8 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
         }
 
         d = nextD;
-        if (isSamplingAware && nearVertexEnterMs < 0.0 && (segLen - d) <= (isFastSampling ? ra.nearVertexPx : 2.3)) {
+        if (!accountSubmittedApproach && isSamplingAware && nearVertexEnterMs < 0.0 &&
+            (segLen - d) <= (isFastSampling ? ra.nearVertexPx : 2.3)) {
             nearVertexEnterMs = onNowMs();
         }
 
@@ -1597,6 +1606,9 @@ bool emitVelocityEnvelopeSegment(const Stroke& stroke,
             if (!onMove(px, py)) return false;
             lastSentX = px;
             lastSentY = py;
+            if (accountSubmittedApproach && nearVertexEnterMs < 0.0 && (segLen - d) <= ra.nearVertexPx) {
+                nearVertexEnterMs = onNowMs();
+            }
             if (isGeoAware && exactVertexEnterMs < 0.0 && px == targetX && py == targetY) {
                 exactVertexEnterMs = onNowMs();
             }
@@ -1855,14 +1867,13 @@ bool finishSamplingAwareBoundary(const Stroke& stroke,
                                                  (isTerminalPostTurn(vi, entryCos, isSeam, isLoop, timing) &&
                                                   segLen <= glyphPostTurnCap(stroke, vi, glyph, glyphWidthScalePx, timing, ra)))
                                               : saTarget;
-                    const double gpRetracePx = gpTarget ? ra.gpRetracePx : ra.endRetracePx;
-                    const bool qualityApexTip = timing.selectiveQualityPrecision && !isLoop &&
-                                                isQualityDiagonalReversal(stroke, vi - 1, entryCos);
+                    const bool qualityTip = timing.selectiveQualityPrecision && !isLoop;
+                    const double gpRetracePx = (gpTarget || qualityTip) ? ra.gpRetracePx : ra.endRetracePx;
                     return emitEndpointRetrace(x0, y0, x1, y1, segLen, timing,
-                                               gpTarget ? std::max(19, preD) : preD, postD,
+                                               gpTarget ? std::max(19, preD) : preD,
+                                               qualityTip ? std::max(25, postD) : postD,
                                                lastSentX, lastSentY, onMove, onWait,
-                                               gpTarget || qualityApexTip,
-                                               gpRetracePx, raRetraceStep);
+                                               gpTarget || qualityTip, gpRetracePx, raRetraceStep);
                 }
                 const bool returnToEndpoint = endpointExperiment && isEndpointPrecisionTarget(stroke, vi, segLen, geoRole);
                 return emitEndpointRetrace(x0, y0, x1, y1, segLen, timing,
@@ -1884,16 +1895,20 @@ bool finishSamplingAwareBoundary(const Stroke& stroke,
         int targetTotal = (exitCos < -0.75)
                                     ? (timing.cornerBudgetMs + 4)
                                     : (exitCos < timing.cornerCosThreshold ? timing.cornerBudgetMs : timing.bevelBudgetMs);
+        const bool qualityCritical = timing.selectiveQualityPrecision &&
+            (isQualityDiagonalReversal(stroke, vi, exitCos) ||
+             productionVertexTier(stroke, vi, exitCos, glyphHeightPx, spineJoin || nextLoopClosure) == PrecisionTier::Critical);
+        if (qualityCritical) targetTotal += 12;
         if (fastTiered) {
             if (tier == PrecisionTier::Critical) targetTotal += exitCos < timing.cornerCosThreshold ? 1 : 5;
-            else targetTotal -= 9;
+            else targetTotal -= exitCos >= 0.85 ? 13 : 9;
         }
         const int minDw = isFast
                               ? ((exitCos < timing.cornerCosThreshold)
                                      ? (timing.fastSelectivePrecision ? 15 : 16)
                                      : (timing.fastSelectivePrecision ? 8 : 9))
                               : 13;
-        const int dwell = std::clamp(targetTotal - nearInt - (isFast ? 4 : 5), minDw, 40);
+        const int dwell = std::clamp(targetTotal - nearInt - (isFast ? 4 : 5), minDw, qualityCritical ? 52 : 40);
         int departureMs = 0;
         const bool nextHasDistinctPixel =
             std::lround(stroke[vi + 1].x) != std::lround(x1) ||
