@@ -674,6 +674,16 @@ bool isQualityDiagonalReversal(const Stroke& stroke, size_t vi, double turnCos) 
            std::abs(b.x - a.x) >= 0.8 && std::abs(c.x - b.x) >= 0.8;
 }
 
+bool isFastExposedU(const Stroke& stroke, size_t vi, char glyph, double length,
+                    const TimingConfig& timing) {
+    if (!timing.fastSelectivePrecision || glyph != 'U' || vi < 2 ||
+        vi + 1 != stroke.size() || length < 12.0) return false;
+    const auto& a = stroke[vi - 1];
+    const auto& b = stroke[vi];
+    return b.y < a.y && std::abs(b.x - a.x) <= 0.12 * length &&
+           std::abs(vertexTurnCosine(stroke, vi - 1)) <= 0.30;
+}
+
 bool isHorizontalLeg(const Stroke& stroke, size_t vi) {
     return std::abs(stroke[vi].y - stroke[vi - 1].y) <= 0.05 *
            std::abs(stroke[vi].x - stroke[vi - 1].x);
@@ -1867,6 +1877,21 @@ bool finishSamplingAwareBoundary(const Stroke& stroke,
                                                  (isTerminalPostTurn(vi, entryCos, isSeam, isLoop, timing) &&
                                                   segLen <= glyphPostTurnCap(stroke, vi, glyph, glyphWidthScalePx, timing, ra)))
                                               : saTarget;
+                    // Revisit an exposed Fast U rail without slowing
+                    // ordinary movement or touching the pen-up schedule.
+                    if (isFastExposedU(stroke, vi, glyph, segLen, timing)) {
+                        const double distance = std::min(4.5, segLen * 0.30);
+                        const int vx = static_cast<int>(std::lround(x1));
+                        const int vy = static_cast<int>(std::lround(y1));
+                        const int rx = static_cast<int>(std::lround(x1 - (x1 - x0) * distance / segLen));
+                        const int ry = static_cast<int>(std::lround(y1 - (y1 - y0) * distance / segLen));
+                        if ((rx != vx || ry != vy) && vx == lastSentX && vy == lastSentY) {
+                            const int budget = std::max(48, (gpTarget ? std::max(19, preD) : preD) + postD);
+                            return onWait(15, WaitPhase::Dwell, 0.0) && onMove(rx, ry) &&
+                                   onWait(17, WaitPhase::Retrace, std::hypot(rx - vx, ry - vy)) &&
+                                   onMove(vx, vy) && onWait(budget - 32, WaitPhase::Dwell, 0.0);
+                        }
+                    }
                     const bool qualityTip = timing.selectiveQualityPrecision && !isLoop;
                     const double gpRetracePx = (gpTarget || qualityTip) ? ra.gpRetracePx : ra.endRetracePx;
                     return emitEndpointRetrace(x0, y0, x1, y1, segLen, timing,

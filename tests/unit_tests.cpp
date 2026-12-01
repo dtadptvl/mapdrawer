@@ -420,7 +420,7 @@ void testConfigPersistenceAndOverlays() {
         CHECK(reloaded.calib.valid);
         CHECK(reloaded.calib.side == md::MinimapSide::Right);
         CHECK(reloaded.timing.profile == md::TimingProfile::SamplingBalanced);
-        CHECK(reloaded.timing.version == 44);
+        CHECK(reloaded.timing.version == 45);
     CHECK(std::abs(reloaded.calib.widthRatio - cfg.calib.widthRatio) < 1e-4);
     CHECK(std::abs(reloaded.calib.marginHorizRatio - cfg.calib.marginHorizRatio) < 1e-4);
 
@@ -950,7 +950,7 @@ void testRemoteAndInjectedInputHandling() {
 
 void testAdaptiveVelocityAndTimingProfiles() {
     const md::TimingConfig defCfg;
-    CHECK(defCfg.version == 44);
+    CHECK(defCfg.version == 45);
     CHECK(defCfg.profile == md::TimingProfile::Reference1014);
     CHECK(defCfg.executionMode == md::ExecutionMode::ScheduleQpc);
     CHECK(defCfg.glyphSet == md::GlyphSet::Reference1014);
@@ -1174,7 +1174,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
 
     // 1.0.26 Experimental Geometry-Aware preset (Mode 11 + validated 1.0.22 Robust transitions):
     const md::TimingConfig sampGeoProf = md::makeTimingPreset(md::TimingProfile::SamplingGeometry);
-    CHECK(sampGeoProf.version == 44);
+    CHECK(sampGeoProf.version == 45);
     CHECK(sampGeoProf.interpolationMode == 11);
     CHECK(!sampGeoProf.holdCtrlThroughout);
     CHECK(std::abs(sampGeoProf.cruiseStepPx - 12.0) < 1e-6);
@@ -1344,7 +1344,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
             WritePrivateProfileStringW(L"Timing", L"CruiseStepPx", L"6.0", cfgPath.c_str());
             md::AppConfig migrated = md::loadConfig();
             CHECK(migrated.calib.valid && migrated.calib.side == md::MinimapSide::Left);
-            CHECK(migrated.timing.version == 44);
+            CHECK(migrated.timing.version == 45);
             CHECK(migrated.timing.profile == Profile::SamplingBalanced);
             CHECK(migrated.timing.appliedProfile == Profile::SamplingBalanced);
             CHECK(migrated.timing.interpolationMode == 10 && migrated.timing.glyphSet == md::GlyphSet::GlyphPrecision);
@@ -1366,7 +1366,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
             wchar_t keep[32]{};
             GetPrivateProfileStringW(L"Other", L"Keep", L"", keep, 32, cfgPath.c_str());
             CHECK(std::wcscmp(keep, L"untouched") == 0);
-            CHECK(GetPrivateProfileIntW(L"Timing", L"Version", 0, cfgPath.c_str()) == 44);
+            CHECK(GetPrivateProfileIntW(L"Timing", L"Version", 0, cfgPath.c_str()) == 45);
         }
         for (const auto name : {L"Legacy109Exact", L"Reference1014", L"ExpVel830", L"Fidelity1019", L"Fidelity1020", L"SamplingRobust", L"SamplingStrokeRel", L"SamplingFast", L"SamplingFast1800", L"SamplingFast2000", L"SamplingGeometry", L"SamplingMovementPrecision", L"SamplingEndpointClosurePrecision", L"SamplingMovementFast", L"SamplingMovementOptimized", L"SamplingSpeedOptimized", L"SpeedOptimized", L"SamplingGlyphPrecision", L"GlyphPrecision", L"SamplingScaleAwarePrecision", L"ScaleAwarePrecision", L"SamplingPrecisionEfficiency", L"PrecisionEfficiency", L"Balanced", L"Fast", L"HighQuality", L"Balanced1025", L"Unknown"}) {
             CHECK(md::parseTimingProfileName(name) != md::TimingProfile::Custom);
@@ -1400,7 +1400,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
             md::applyTimingPreset(discardedCfg.timing, profile);
             CHECK(md::saveConfig(discardedCfg));
             const auto loaded = md::loadConfig().timing;
-            CHECK(loaded.version == 44 && loaded.profile == profile && loaded.appliedProfile == profile);
+            CHECK(loaded.version == 45 && loaded.profile == profile && loaded.appliedProfile == profile);
             CHECK(loaded.activeVertexProtection && !loaded.holdCtrlThroughout);
             CHECK(loaded.holdCtrlMoveToPressMs == -1);
             CHECK(loaded.closurePrecision && loaded.loopClosurePrecision && loaded.closureAccountingAudit);
@@ -1411,10 +1411,10 @@ void testAdaptiveVelocityAndTimingProfiles() {
             CHECK(loaded.costAwareLayout == (profile == Profile::SamplingFastMode));
             CHECK(loaded.glyphLod == md::GlyphLod::Original);
             CHECK(loaded.postPressSettleMs == (profile == Profile::SamplingFastMode ? 21 : 24));
-            for (const auto* oldVersion : {L"40", L"41", L"42", L"43"}) {
+            for (const auto* oldVersion : {L"40", L"41", L"42", L"43", L"44"}) {
                 WritePrivateProfileStringW(L"Timing", L"Version", oldVersion, cfgPath.c_str());
                 const auto upgraded = md::loadConfig().timing;
-                CHECK(upgraded.version == 44 && upgraded.profile == profile && upgraded.appliedProfile == profile);
+                CHECK(upgraded.version == 45 && upgraded.profile == profile && upgraded.appliedProfile == profile);
             }
             WritePrivateProfileStringW(L"Timing", L"Version", L"39", cfgPath.c_str());
             CHECK(md::loadConfig().timing.profile == Profile::SamplingBalanced);
@@ -1437,7 +1437,7 @@ void testAdaptiveVelocityAndTimingProfiles() {
         CHECK(!freshCfg.timing.selectiveQualityPrecision && !freshCfg.timing.fastSelectivePrecision &&
               !freshCfg.timing.adaptiveVertexMotion && !freshCfg.timing.resolutionAdaptive &&
               !freshCfg.timing.costAwareLayout && freshCfg.timing.postPressSettleMs == 24);
-        CHECK(freshCfg.timing.version == 44 && freshCfg.timing.interpolationMode == 10);
+        CHECK(freshCfg.timing.version == 45 && freshCfg.timing.interpolationMode == 10);
         CHECK(freshCfg.timing.glyphSet == md::GlyphSet::GlyphPrecision);
         CHECK(freshCfg.timing.cruiseStepPx == 12.0);
         CHECK(freshCfg.timing.precisionExperiment == md::PrecisionExperiment::GlyphPrecision);
@@ -3101,13 +3101,13 @@ void testSamplingPrecisionProfiles() {
     const md::TimingConfig pGlyphPrecision = md::makeTimingPreset(md::TimingProfile::SamplingGlyphPrecision);
     const md::TimingConfig pScaleAware = md::makeTimingPreset(md::TimingProfile::SamplingScaleAwarePrecision);
     const md::TimingConfig pPrecisionEff = md::makeTimingPreset(md::TimingProfile::SamplingPrecisionEfficiency);
-    CHECK(pGlyphPrecision.version == 44);
+    CHECK(pGlyphPrecision.version == 45);
     CHECK(pGlyphPrecision.glyphSet == md::GlyphSet::GlyphPrecision);
     CHECK(pGlyphPrecision.precisionExperiment == md::PrecisionExperiment::GlyphPrecision);
-    CHECK(pScaleAware.version == 44);
+    CHECK(pScaleAware.version == 45);
     CHECK(pScaleAware.glyphSet == md::GlyphSet::GlyphPrecision);
     CHECK(pScaleAware.precisionExperiment == md::PrecisionExperiment::ScaleAwarePrecision);
-    CHECK(pPrecisionEff.version == 44);
+    CHECK(pPrecisionEff.version == 45);
     CHECK(pPrecisionEff.glyphSet == md::GlyphSet::GlyphPrecision);
     CHECK(pPrecisionEff.precisionExperiment == md::PrecisionExperiment::PrecisionEfficiency);
     const md::TimingConfig profiles[] = {
@@ -3163,7 +3163,7 @@ void testSamplingPrecisionProfiles() {
     }
     CHECK(md::parseTimingProfileName(L"SamplingMovementPrecision") == md::TimingProfile::SamplingMovementPrecision);
     CHECK(md::parseTimingProfileName(L"SamplingEndpointClosurePrecision") == md::TimingProfile::SamplingEndpointClosurePrecision);
-    CHECK(pMovementFast.version == 44);
+    CHECK(pMovementFast.version == 45);
     CHECK(pBalanced.precisionExperiment == md::PrecisionExperiment::None);
     CHECK(pFast2000.precisionExperiment == md::PrecisionExperiment::None);
     CHECK(pMovement.interpolationMode == 10 && pEndpoint.interpolationMode == 10);
@@ -4661,7 +4661,7 @@ void testStableClosurePromotionAndExperiments1036() {
     // 1. Verify Stable exact configuration and transition invariants.
     for (size_t pi = 0; pi < 4; ++pi) {
         const auto& c = profiles[pi].cfg;
-        CHECK(c.version == 44 && c.interpolationMode == 10);
+        CHECK(c.version == 45 && c.interpolationMode == 10);
         CHECK(c.cruiseStepPx == 12.0 && c.moveStepMs == 6);
         CHECK(c.glyphSet == md::GlyphSet::GlyphPrecision);
         CHECK(c.precisionExperiment == md::PrecisionExperiment::GlyphPrecision);
@@ -5137,7 +5137,7 @@ void testResolutionAndLayout1037() {
 
     for (size_t pi = 0; pi < 4; ++pi) {
         const auto& c = profiles[pi].cfg;
-        CHECK(c.version == 44 && c.interpolationMode == 10);
+        CHECK(c.version == 45 && c.interpolationMode == 10);
         CHECK(c.cruiseStepPx == 12.0 && c.moveStepMs == 6);
         CHECK(c.glyphSet == md::GlyphSet::GlyphPrecision);
         CHECK(c.precisionExperiment == md::PrecisionExperiment::GlyphPrecision);
@@ -5397,8 +5397,8 @@ void testAdaptiveFast1038() {
     const md::TimingConfig resCfg = md::makeTimingPreset(Profile::SamplingResolutionAdaptive);
     const md::TimingConfig adapFastCfg = md::makeTimingPreset(Profile::SamplingAdaptiveFast);
 
-    CHECK(stabCfg.version == 44 && !stabCfg.resolutionAdaptive && !stabCfg.costAwareLayout && stabCfg.postPressSettleMs == 24);
-    CHECK(adapFastCfg.version == 44 && adapFastCfg.interpolationMode == 10);
+    CHECK(stabCfg.version == 45 && !stabCfg.resolutionAdaptive && !stabCfg.costAwareLayout && stabCfg.postPressSettleMs == 24);
+    CHECK(adapFastCfg.version == 45 && adapFastCfg.interpolationMode == 10);
     CHECK(adapFastCfg.cruiseStepPx == 12.0 && adapFastCfg.moveStepMs == 6);
     CHECK(adapFastCfg.glyphSet == md::GlyphSet::GlyphPrecision);
     CHECK(adapFastCfg.precisionExperiment == md::PrecisionExperiment::GlyphPrecision);
@@ -5592,7 +5592,7 @@ void testLoopClosureAndAdaptiveVertex1039() {
     const md::TimingConfig* activeCfgs[] = {&stabCfg, &loopCfg, &avMotCfg};
     for (size_t i = 0; i < 3; ++i) {
         const auto& c = *activeCfgs[i];
-        CHECK(c.version == 44 && c.interpolationMode == 10);
+        CHECK(c.version == 45 && c.interpolationMode == 10);
         CHECK(c.cruiseStepPx == 12.0 && c.moveStepMs == 6);
         CHECK(c.glyphSet == md::GlyphSet::GlyphPrecision);
         CHECK(c.precisionExperiment == md::PrecisionExperiment::GlyphPrecision);
@@ -6043,11 +6043,11 @@ void testProductionProfiles1042() {
     const md::TimingConfig fastCfg     = md::makeTimingPreset(Profile::SamplingFastMode);
 
     // 1. Validate production profile presets, defaults, and shared pen-up transitions.
-    CHECK(md::TimingConfig{}.version == 44);
+    CHECK(md::TimingConfig{}.version == 45);
     const md::TimingConfig* prodCfgs[] = {&qualityCfg, &balancedCfg, &fastCfg};
     for (size_t i = 0; i < 3; ++i) {
         const auto& c = *prodCfgs[i];
-        CHECK(c.version == 44 && c.interpolationMode == 10);
+        CHECK(c.version == 45 && c.interpolationMode == 10);
         CHECK(c.moveStepMs == 6);
         CHECK(c.glyphSet == md::GlyphSet::GlyphPrecision);
         CHECK(c.precisionExperiment == md::PrecisionExperiment::GlyphPrecision);
@@ -6461,6 +6461,51 @@ void testProductionProfiles1042() {
     std::printf("ALL 1.0.42 PRODUCTION PROFILE CHECKS COMPLETED.\n");
 }
 
+void testFastExposedUTerminalReturn() {
+    const auto timing = md::makeTimingPreset(md::TimingProfile::SamplingFastMode);
+    for (const md::ScreenRect rect : {md::ScreenRect{10, 565, 155, 710},
+                                    md::ScreenRect{15, 847, 232, 1065},
+                                    md::ScreenRect{15, 811, 269, 1065}}) {
+        const auto plan = md::planDrawing(L"BUY BKB", rect, timing);
+        const auto match = std::find(plan.strokeGlyphs.begin(), plan.strokeGlyphs.end(), 'U');
+        CHECK(match != plan.strokeGlyphs.end());
+        if (match == plan.strokeGlyphs.end()) continue;
+        const auto u = static_cast<size_t>(match - plan.strokeGlyphs.begin());
+        const auto& tip = plan.strokes[u].back();
+        const auto& rail = plan.strokes[u][plan.strokes[u].size() - 2];
+        CHECK(rail.y > tip.y + 12.0);
+        const auto schedule = md::collectScheduledEventsForTest(plan, timing, {50, 50});
+        std::vector<md::ScheduledInputEvent> moves;
+        size_t si = 0;
+        bool held = false, checked = false;
+        for (const auto& ev : schedule) {
+            if (ev.input.type != INPUT_MOUSE) continue;
+            const DWORD flags = ev.input.mi.dwFlags;
+            if (flags & MOUSEEVENTF_LEFTDOWN) held = true;
+            if (held && si == u && (flags & MOUSEEVENTF_MOVE)) moves.push_back(ev);
+            if ((flags & MOUSEEVENTF_LEFTUP) && held) {
+                held = false;
+                if (si++ != u) continue;
+                CHECK(moves.size() >= 3);
+                if (moves.size() < 3) break;
+                const auto& arrival = moves[moves.size() - 3];
+                const auto& retrace = moves[moves.size() - 2];
+                const auto& final = moves.back();
+                const auto x = std::lround(tip.x), y = std::lround(tip.y);
+                CHECK(arrival.px == x && arrival.py == y);
+                CHECK(final.px == x && final.py == y);
+                CHECK(retrace.px == x && retrace.py > y && retrace.py <= y + 5);
+                CHECK(retrace.timestampMs - arrival.timestampMs == 15.0);
+                CHECK(final.timestampMs - retrace.timestampMs == 17.0);
+                CHECK(ev.timestampMs - final.timestampMs >= 16.0);
+                checked = true;
+                break;
+            }
+        }
+        CHECK(checked);
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -6527,6 +6572,7 @@ int main(int argc, char** argv) {
     testAdaptiveFast1038();
     testLoopClosureAndAdaptiveVertex1039();
     testProductionProfiles1042();
+    testFastExposedUTerminalReturn();
     benchmarkProductionPriorityCorpus();
 
     Gdiplus::GdiplusShutdown(token);

@@ -2,6 +2,13 @@
 
 All notable releases and engineering iterations for **MapDrawer** use semantic versioning (`1.0.x`).
 
+## 1.0.45: Fast U leg reliability
+
+- **Fast:** Retrace up to 4.5 px along an exposed upward U terminal leg, then return to the exact endpoint while the button is still down. Preserve the existing release, settling, and cleanup paths. This improves some visibly shortened U uprights; it adds time on U-heavy words and is not a general speedup.
+- **Quality and Balanced:** No engine changes. Balanced remains the default. Saved calibration and all three profile selections survive the INI version update.
+- In the paused private reference environment (217 × 218 minimap), Fast `GROUP UP` went from 3.185 to 3.218 s median, three trials per arm. Two of three pristine draws had about 20.2 px of continuous U-rail geometry outside a 6 px tolerance. None of the three candidate draws did. The repeated-U holdout's 3 px result was mixed; the change did not eliminate every tip error. At the real larger 254 × 254 HUD, the worst repeated-U rail gap at 3 px fell from 15.2 to 3.5 px in two paired trials. The 145 × 145 checks did not find a comparable candidate U-rail regression.
+- No experimental speed change advanced. Stroke-local Ctrl and the 48/37 ms interstroke guards remain unchanged.
+
 ## 1.0.44: Runtime Profiling and Fast Trials
 
 **Production timing is unchanged from 1.0.43.** The 15–20% live Fast target was not reached. On the 19-stroke reference at 217 × 218, three traced private Dota 2 trials per configuration produced:
