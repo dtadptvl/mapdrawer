@@ -2,6 +2,23 @@
 
 All notable releases and engineering iterations for **MapDrawer** use semantic versioning (`1.0.x`).
 
+## 1.0.44: Runtime Profiling and Fast Trials
+
+**Production timing is unchanged from 1.0.43.** The 15–20% live Fast target was not reached. On the 19-stroke reference at 217 × 218, three traced private Dota 2 trials per configuration produced:
+
+| Configuration | Scheduled | Scheduled moves | Live median (range) |
+|---|---:|---:|---:|
+| Balanced control | 6.031 s | 407 | 6.975 s (6.968–7.034 s) |
+| Fast control | 5.495 s | 367 | 6.335 s (6.291–6.385 s) |
+| Deadline pacing only | 5.495 s | 367 | 6.372 s (6.293–6.383 s) |
+| Sparse Precision only | 5.495 s | 367 | 6.416 s (6.352–6.420 s) |
+
+- Deadline pacing recovered 44–46 ms of wait across 43 eligible cruise events per run, with no rebases in the live trials and at least 5.005 ms from a paced submission returning to the next submission starting. That did not improve the live median. Sparse Precision removed no scheduled moves on the reference phrase; on `STOP FEEDING MID` it removed four but added 40 ms of scheduled time. Neither ships, and no combined experiment was justified.
+- The separate ordinary-corner budget candidate removed 60 ms from the reference estimate without removing calls; it was not advanced to live testing. Protected contours, departure accounting, and the 48/37 ms pen-up intervals were not changed.
+- Long LEFTDOWN calls occurred both in private Dota 2 (median 13.281 ms; p95 23.262 ms across 57 presses) and on the foreground Win32 test canvas (median 17.072 ms; p95 23.744 ms across 19). Timing was measured around the submission path, separately from post-press settling. The exact source of the latency was not isolated.
+- Added an offline trace summarizer and schedule-fingerprint and canvas-profiling test modes. INI `Version=44` retains calibration and saved production profiles.
+- All 90 plan and complete scheduled input fingerprints matched 1.0.43 across the three profiles and three calibration sizes. All six Release CTest suites passed. The final executable drew the reference on Fast in 6.374 s and completed private B/D, connector, and loop spot checks; no visible connectors in the reviewed captures. Some early ink faded in the longer loop run and was checked in a mid-draw capture.
+
 ## 1.0.43: Maximum Fidelity & Sparse Motion
 
 - **Quality:** Add in-stroke returns at vulnerable starts and exposed tips. Widen precision coverage and allow up to `52 ms` of dwell at selected critical vertices instead of the usual `40 ms`. Keep the original font and `9.8 px / 6 ms` cruise. At 217 × 218, modeled B/D junction coverage in `BBBBBB DDDDDD` rose from `54.90%` to `93.14%`; closure hits rose from `405/408` to `408/408`, and worst path deviation fell from `2.63` to `1.91 px`. Segment coverage stayed at `100%` across the tested corpus. Final-sample position can still regress even when the ink reaches the tip: on `VVVVWWWW CCCCCCCC`, worst-model final-near coverage fell from `90.62%` to `25.00%`, while ink-end coverage stayed at `100%`. Longer phrases are more exposed to ink fading.

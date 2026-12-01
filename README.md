@@ -79,7 +79,7 @@ build\Release\mapdrawer_tests.exe
 
 - `src/font.*`: Geometric glyph vector table (`A-Z`, `0-9`, punctuation) supporting `GlyphSet::Reference1014`, `GlyphSet::Targeted1019` (2-stroke `'A'`, strengthened `'P'`/`'R'`/`'?'`, footless single-stroke `'1'`), and `GlyphSet::GlyphPrecision` (`Targeted1019` plus lower extended `'Q'` diagonal tail), `13`-point rounded-bevel `'B'`, rectangular `'O'`/`'0'`, and uppercase text normalization.
 - `src/layout.*`: Smart readability-aware word wrapping (`UNDER / STAND`, `UNBELI / EVABLE`, short/medium words intact), piecewise binary-search sizing across the `26.0 px` threshold, bounded vertical scaling (`<= 1.45x`), readable time-budget height ceilings (`{68, 60, 54} px` on 1080p), active `GlyphSet` propagation through measurement/wrapping/balancing/placement, unclipped descender/tail bounds checking (refined `'Q'` tail `y=1.08`), bounded `estimateExecution()`-driven Cost-Aware Layout candidate evaluation, near-collinear cleanup, and sequential reading order.
-- `src/config.*`: INI persistence (`Version=42`). Upgrades retain the existing production profile and calibration. Legacy or obsolete selections migrate to **Balanced — Best Overall** (`SamplingBalanced`).
+- `src/config.*`: INI persistence (`Version=44`). Upgrades retain the existing production profile and calibration. Legacy or obsolete selections migrate to **Balanced — Best Overall** (`SamplingBalanced`).
 - `src/dota_window.*`: Foreground `dota2.exe` identification and client-area tracking.
 - `src/hook_input.*`: `dwExtraInfo` self-input tagging (`selfInputExtraInfo`), external/remote-injected hook acceptance, hook-level `ModifierTracker`, and `VK_PACKET`/zero-scancode translation.
 - `src/input_engine.*`: Shared Mode 10 planner and tagged `SendInput` scheduler.
@@ -109,9 +109,11 @@ The intervals are release-to-move, subsequent move-to-press, and post-press. Ctr
 
 ## Verification Scope
 
-The [1.0.43 changelog](CHANGELOG.md#1043-maximum-fidelity--sparse-motion) separates synthetic estimates, foreground Win32 checks, and archived 1.0.42 private-lobby measurements. A successful `SendInput` call does not establish when Dota processed the event.
+The [1.0.44 changelog](CHANGELOG.md#1044-runtime-profiling-and-fast-trials) records the controlled live Fast trials. Production drawing schedules and transitions remain those of 1.0.43. A successful `SendInput` call does not establish when Dota processed the event.
 
 To diagnose a private-lobby draw, launch MapDrawer with `MAPDRAWER_DRAW_TRACE` set to an absolute path to a local TSV file. The app buffers the estimate, requested/actual waits by phase, Win32 submission timings and results, and stroke-start cursor observations during each requested draw and appends them afterward. Unset the variable and restart to disable tracing. The trace does not capture the game, log idle input, or measure Dota's internal timing.
+
+Run `py -3 tools/profile_draw_trace.py PATH_TO_TRACE.tsv` to get wait totals and per-event median, p95, and maximum submission latency for each draw. The tool reads existing files only.
 
 ## Private-Lobby A/B Testing
 
