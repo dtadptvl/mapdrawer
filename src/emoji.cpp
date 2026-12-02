@@ -85,9 +85,11 @@ const std::array<EmojiDef, kEmojiCount>& emojiCatalog() {
             {{.23,.43},{.32,.36},{.40,.40}},{{.55,.45},{.65,.36},{.75,.43}},grin,
             laughTear,transform(laughTear,1,0,-1,1)})),.53},
         {"neutral",L"\U0001F610",L"Neutral",expression({leftEye,rightEye,{{.31,.66},{.69,.66}}}),.45},
-        {"smirk",L"\U0001F60F",L"Smirk",expression({
-            {{.22,.43},{.41,.37}},{{.58,.43},{.77,.37}},
-            {{.32,.67},{.48,.72},{.65,.66},{.76,.55}}}),.46},
+        {"bullseye",L"\U0001F3AF",L"Bullseye",{
+            {{.45,.10},{.64,.15},{.78,.29},{.83,.48},{.78,.67},{.64,.81},{.45,.86},
+             {.26,.81},{.12,.67},{.07,.48},{.12,.29},{.26,.15},{.45,.10}},
+            {{.45,.28},{.59,.34},{.65,.48},{.59,.62},{.45,.68},{.31,.62},{.25,.48},{.31,.34},{.45,.28}},
+            {{.98,.02},{.45,.48}},{{.50,.31},{.45,.48},{.62,.46}}},.53},
         {"sleepy",L"\U0001F634",L"Sleeping",expression({
             {{.23,.38},{.32,.46},{.43,.38}},{{.57,.38},{.68,.46},{.77,.38}},
             {{.46,.64},{.54,.64},{.58,.71},{.54,.78},{.46,.78},{.42,.71},{.46,.64}},
@@ -144,9 +146,9 @@ EmojiPins normalizeEmojiPins(const EmojiPins& saved) {
     EmojiPins out;
     std::array<bool,kEmojiCount> used{};
     for (size_t i=0; i<out.size(); ++i) {
-        const int id=emojiIndex(saved[i]);
+        const int id=emojiIndex(saved[i]=="smirk" ? "bullseye" : saved[i]);
         if (id>=0 && !used[static_cast<size_t>(id)]) {
-            out[i]=saved[i];
+            out[i]=emojiCatalog()[static_cast<size_t>(id)].id;
             used[static_cast<size_t>(id)]=true;
         }
     }

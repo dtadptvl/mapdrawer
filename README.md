@@ -19,7 +19,19 @@ Use **`MapDrawerSamplingLab.exe`**, not the production tray utility, to run a sa
 
 ### Draw an emoji
 
-Open the usual overlay with **Ctrl + Shift + Enter**. Click one of the six pinned reactions, or click **More** to see all 30. The icons use the Windows color emoji font; the green vector preview is the geometry the game will receive. Nothing is drawn by selection or by Enter in emoji mode. Click **Draw** to confirm, or **Esc** to cancel. Type or click the text field to return to text mode; text you previously entered remains available. One emoji is drawn at a time.
+Open the overlay with **Ctrl + Shift + Enter**. It starts in the text field. Press **Right** for pin 1, **Down** for pin 4, or **Left** for More. The arrows move the visible focus without moving the cursor. Selection only changes the preview; **Enter** draws the focused emoji or opens the library if More is focused. A separate Enter press confirms an emoji after the library opens.
+
+| Default pin or action | Keys after opening |
+|---|---|
+| 👍 Like | Right, Enter |
+| 👎 Dislike | Right, Right, Enter |
+| ❤️ Love | Down, Left, Enter |
+| 😂 Haha | Down, Enter |
+| 😢 Sad | Down, Right, Enter |
+| 😡 Angry | Left, Left, Enter |
+| Browse all 30 | Left, Enter |
+
+The pinned row wraps, including More. The library grid stops at its left, right, and bottom edges. **Up** from the first grid row closes the library and focuses More; **Up** again returns to text. Typing or clicking the text field also returns to text with your previous input intact. **Esc** cancels from any position. The mouse workflow remains **click an emoji → click Draw**.
 
 To change a pin, open **More → Edit Pins**, choose a slot, and choose an emoji from the grid. Choosing an emoji already pinned swaps the two slots. **Reset** restores Like, Dislike, Love, Haha, Sad, and Angry. Pins are saved locally under `[Emoji] Pins` as stable identifiers. The original text-only workflow remains **Ctrl + Shift + Enter → type → Enter**.
 
@@ -41,7 +53,7 @@ While the text input overlay is open:
 | `A-Z`, `0-9`, punctuation, `Space` | Append uppercase character (intercepted before reaching Dota 2) |
 | `Backspace` | Delete last character (`Ctrl + Backspace` deletes last word) |
 | `Ctrl + U` / `Ctrl + Delete` | Clear input text |
-| `Enter` | Close dialog and draw on the minimap |
+| `Enter` | Draw text or the focused emoji, or open More |
 | `Esc` | Cancel without drawing |
 
 While drag calibration is active:
@@ -88,7 +100,7 @@ build\Release\mapdrawer_tests.exe
 ## Architecture & Configuration
 
 - `src/emoji.*`: Handcrafted normalized vector catalog, neutral emoji drawing plans and stable pin IDs. Color glyphs are a separate presentation rendered with Windows DirectWrite and Direct2D. No web service, downloads, or font installation is required on supported Windows versions.
-- The picker is non-activating. Its temporary mouse hook consumes paired clicks over the picker but leaves input elsewhere alone. It starts drawing only once the matching Draw release is received. The existing keyboard hook still handles text and Esc.
+- The picker is non-activating. Its temporary mouse hook consumes paired clicks over the picker but leaves input elsewhere alone; mouse Draw starts after the matching release. The keyboard picker does not depend on the mouse hook.
 
 - `src/font.*`: Geometric glyph vector table (`A-Z`, `0-9`, punctuation) supporting `GlyphSet::Reference1014`, `GlyphSet::Targeted1019` (2-stroke `'A'`, strengthened `'P'`/`'R'`/`'?'`, footless single-stroke `'1'`), and `GlyphSet::GlyphPrecision` (`Targeted1019` plus lower extended `'Q'` diagonal tail), `13`-point rounded-bevel `'B'`, rectangular `'O'`/`'0'`, and uppercase text normalization.
 - `src/layout.*`: Smart readability-aware word wrapping (`UNDER / STAND`, `UNBELI / EVABLE`, short/medium words intact), piecewise binary-search sizing across the `26.0 px` threshold, bounded vertical scaling (`<= 1.45x`), readable time-budget height ceilings (`{68, 60, 54} px` on 1080p), active `GlyphSet` propagation through measurement/wrapping/balancing/placement, unclipped descender/tail bounds checking (refined `'Q'` tail `y=1.08`), bounded `estimateExecution()`-driven Cost-Aware Layout candidate evaluation, near-collinear cleanup, and sequential reading order.

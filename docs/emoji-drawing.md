@@ -1,12 +1,12 @@
-# Emoji Drawing in MapDrawer 1.1.0
+# Emoji Drawing in MapDrawer 1.1.1
 
-Press **Ctrl + Shift + Enter** to open the overlay. Click a pinned reaction or choose from **More**. The picker uses the Windows color emoji font; the green preview shows the actual minimap strokes, not an outline traced from that artwork. Click **Draw** to start the emoji or press **Esc** to cancel. Typing switches back to text mode and keeps your earlier text. Enter still submits text, but not an emoji.
+Press **Ctrl + Shift + Enter** to open the overlay in Type message. **Right** focuses the first pin, **Down** focuses the fourth, and **Left** focuses More. Enter draws the focused emoji, or opens the library when More is focused. The library starts on Like; use arrows to move and a distinct Enter press to draw. **Up** above the first grid row closes the library and returns to More. **Up** from the pinned row returns to text. Typing resumes your previous text, and **Esc** cancels. Mouse selection and **Draw** still work.
 
 To customize pins, open **More → Edit Pins**, click a slot, and choose a replacement. Already-pinned items swap positions. **Reset** restores the first six entries below. Pins use stable IDs, independent of calibration and the selected timing profile.
 
 ## Catalog and live reference timing
 
-Balanced at the 217 × 218 minimap in a paused private Dota 2 lobby. Scheduled and actual times exclude selection. The first six are pinned by default. The captures were judged visually against the actual plans; the numbers are not an estimate of Dota's internal registration rate.
+Balanced at the 217 × 218 minimap in a paused private Dota 2 lobby. Scheduled and actual times exclude selection. The first six are pinned by default. Measurements for unchanged designs are from 1.1.0; Bullseye was measured in 1.1.1.
 
 | Emoji | Name | ID | Strokes | Vertices | Scheduled | Live median |
 |---|---|---|---:|---:|---:|---:|
@@ -25,7 +25,7 @@ Balanced at the 217 × 218 minimap in a paused private Dota 2 lobby. Scheduled a
 | 😭 | Sobbing | `sobbing` | 6 | 31 | 2.253 s | 2.590 s |
 | 🤣 | Rolling laugh | `rofl` | 6 | 40 | 2.631 s | 3.006 s |
 | 😐 | Neutral | `neutral` | 4 | 19 | 1.399 s | 1.603 s |
-| 😏 | Smirk | `smirk` | 4 | 21 | 1.501 s | 1.723 s |
+| 🎯 | Bullseye | `bullseye` | 4 | 27 | 1.848 s | 2.113 s |
 | 😴 | Sleeping | `sleepy` | 5 | 30 | 2.120 s | 2.439 s |
 | 😅 | Sweat smile | `sweat` | 5 | 33 | 2.299 s | 2.654 s |
 | 💀 | Skull | `skull` | 6 | 32 | 2.335 s | 2.775 s |
@@ -41,7 +41,7 @@ Balanced at the 217 × 218 minimap in a paused private Dota 2 lobby. Scheduled a
 | 💯 | Hundred | `hundred` | 5 | 25 | 2.044 s | 2.347 s |
 | 💤 | Zzz | `zzz` | 3 | 12 | 1.108 s | 1.304 s |
 
-No catalog entries were removed. The initial Haha and Rolling laugh used short, open tear marks that resembled horns in the first captures. Closed droplets outside the cheek perimeter replaced those marks, and the two final forms were redrawn. Rolling laugh also has a tilted face and asymmetric eyes. The final vector designs use neither raster tracing nor artwork in the drawing plan.
+Bullseye replaces Smirk, which was hard to distinguish from the other faces on the minimap. The target uses two concentric polygonal rings and an inward arrow. The final build took 2.113 s on the reference left minimap and 2.118 s on the 254 × 254 right minimap, one timed draw at each size. Saved Smirk pins are migrated in place. The other 29 geometries are unchanged. Selection uses Windows color emoji; drawing uses separate handcrafted strokes.
 
 ## Verification scope
 

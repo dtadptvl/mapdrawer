@@ -2,6 +2,12 @@
 
 All notable releases and engineering iterations for **MapDrawer** use semantic versioning (`1.0.x`).
 
+## 1.1.1: Keyboard-first emoji picker
+
+- Added arrow navigation and one-press Enter confirmation for a focused emoji. Enter on More opens the library without drawing. Holding Enter cannot confirm the newly focused cell.
+- Replaced Smirk with Bullseye in the same catalog position. A saved Smirk pin becomes Bullseye in the same slot. The 29 other emoji and six defaults are unchanged.
+- Preserved mouse selection, Draw, pin editing, text input, calibration, and all three timing profiles. The drawing engine and Sampling Lab are unchanged.
+
 ## 1.1.0: Emoji Drawing
 
 - Added 30 original minimap emoji drawings, with individual previews and explicit Draw confirmation. The selection icons are rendered in full color from the Windows emoji font.

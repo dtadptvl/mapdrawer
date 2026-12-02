@@ -502,7 +502,8 @@ void InputOverlay::rebuildLayout() {
     const int maxW = std::max(200, dotaBounds.width() - 16);
     const int maxH = std::max(180, dotaBounds.height() - 16);
     const int dlgW = std::min(366, maxW);
-    const int cellH = std::clamp((maxH - 145) / 6, 21, 42);
+    // Keep the last grid row above the footer on a short client.
+    const int cellH = std::clamp((maxH - 183) / 5, 12, 42);
     const int dlgH = std::min(m_library ? 429 + 5*cellH : 377, maxH);
 
     int x = calRect.left + (calRect.width() - dlgW) / 2;
@@ -518,8 +519,7 @@ void InputOverlay::rebuildLayout() {
 
     m_dialogRect = {x, y, x + dlgW, y + dlgH};
     m_actionRects.fill({});
-    m_previewTop = m_mouseAvailable ? 135 : 79;
-    if (!m_mouseAvailable) return;
+    m_previewTop = 135;
     m_actionRects[TextField] = {12,32,dlgW-12,66};
     const int available = dlgW-24;
     const int moreWidth = available < 240 ? 36 : 49;
@@ -528,8 +528,10 @@ void InputOverlay::rebuildLayout() {
         m_actionRects[FirstPin+i] = {12+i*slotW,73,10+(i+1)*slotW,108};
     m_actionRects[MoreEmojis] = {dlgW-12-moreWidth,73,dlgW-12,108};
     if (m_library) {
-        m_actionRects[EditPins] = {dlgW-94,114,dlgW-12,137};
-        if (m_editing) m_actionRects[ResetPins] = {dlgW-152,114,dlgW-98,137};
+        if (m_mouseAvailable) {
+            m_actionRects[EditPins] = {dlgW-94,114,dlgW-12,137};
+            if (m_editing) m_actionRects[ResetPins] = {dlgW-152,114,dlgW-98,137};
+        }
         const int gw = (dlgW-24)/6;
         for (int i=0;i<kEmojiCount;++i) {
             const int cx = 12+(i%6)*gw, cy = 142+(i/6)*cellH;
@@ -537,7 +539,7 @@ void InputOverlay::rebuildLayout() {
         }
         m_previewTop = 148+5*cellH;
     }
-    if (isEmoji() && !m_editing) m_actionRects[ConfirmDraw] = {dlgW-89,dlgH-32,dlgW-12,dlgH-7};
+    if (m_mouseAvailable && isEmoji() && !m_editing) m_actionRects[ConfirmDraw] = {dlgW-89,dlgH-32,dlgW-12,dlgH-7};
 }
 
 void InputOverlay::beginSession(const EmojiPins& pins, bool mouseAvailable) {
@@ -545,7 +547,7 @@ void InputOverlay::beginSession(const EmojiPins& pins, bool mouseAvailable) {
     m_mouseAvailable = mouseAvailable;
     m_library = m_editing = m_pinSaveError = false;
     m_pinSlot = -1;
-    m_selectedEmoji = kNoEmoji;
+    m_focus = TextField;
     m_planValid = false;
 }
 
@@ -567,7 +569,7 @@ bool InputOverlay::containsPoint(POINT p) const {
 }
 
 int InputOverlay::hitAction(POINT p) const {
-    if (!containsPoint(p)) return NoAction;
+    if (!m_mouseAvailable || !containsPoint(p)) return NoAction;
     p.x-=m_dialogRect.left; p.y-=m_dialogRect.top;
     for (size_t i=1;i<m_actionRects.size();++i) {
         const auto& r=m_actionRects[i];
@@ -576,21 +578,81 @@ int InputOverlay::hitAction(POINT p) const {
     return NoAction;
 }
 
+int InputOverlay::selectedEmoji() const {
+    if (m_editing) return kNoEmoji;
+    if (m_focus>=FirstPin && m_focus<FirstPin+6)
+        return emojiIndex(m_pins[static_cast<size_t>(m_focus-FirstPin)]);
+    if (m_library && m_focus>=FirstEmoji && m_focus<FirstEmoji+kEmojiCount)
+        return m_focus-FirstEmoji;
+    return kNoEmoji;
+}
+
+void InputOverlay::setFocus(int action) {
+    if (m_focus==action) return;
+    m_focus=action;
+    m_planValid=false;
+    m_caretOn=true;
+}
+
+void InputOverlay::moveFocus(UINT arrow) {
+    if (!m_visible || m_editing) return;
+    int next=m_focus;
+    if (m_focus==TextField) {
+        if (arrow==VK_RIGHT) next=FirstPin;
+        else if (arrow==VK_LEFT) next=MoreEmojis;
+        else if (arrow==VK_DOWN) next=FirstPin+3;
+    } else if (m_focus==MoreEmojis || (m_focus>=FirstPin && m_focus<FirstPin+6)) {
+        const int pos=m_focus==MoreEmojis ? 6 : m_focus-FirstPin;
+        if (arrow==VK_UP) next=TextField;
+        else if (arrow==VK_DOWN && m_library) next=FirstEmoji+(pos%6);
+        else if (arrow==VK_LEFT || arrow==VK_RIGHT) {
+            const int wrap=(pos+(arrow==VK_LEFT ? 6 : 1))%7;
+            next=wrap==6 ? MoreEmojis : FirstPin+wrap;
+        }
+    } else if (m_library && m_focus>=FirstEmoji && m_focus<FirstEmoji+kEmojiCount) {
+        const int index=m_focus-FirstEmoji;
+        if (arrow==VK_LEFT && index%6>0) --next;
+        if (arrow==VK_RIGHT && index%6<5 && index+1<kEmojiCount) ++next;
+        if (arrow==VK_DOWN && index+6<kEmojiCount) next+=6;
+        if (arrow==VK_UP) {
+            if (index>=6) next-=6;
+            else { m_library=false; next=MoreEmojis; }
+        }
+    }
+    if (next!=m_focus) {
+        if (next==MoreEmojis) m_library=false;
+        setFocus(next);
+        render();
+    }
+}
+
+InputConfirmation InputOverlay::confirmFocus() {
+    if (!m_visible || m_editing) return InputConfirmation::None;
+    if (m_focus==MoreEmojis) {
+        if (!m_library) applyAction(MoreEmojis);
+        else { setFocus(FirstEmoji); render(); }
+        return InputConfirmation::None;
+    }
+    if (isEmoji()) return InputConfirmation::Emoji;
+    return m_focus==TextField ? InputConfirmation::Text : InputConfirmation::None;
+}
+
 bool InputOverlay::applyAction(int action) {
-    if (!m_visible || !m_mouseAvailable) return false;
+    if (!m_visible) return false;
     bool pinsChanged=false;
     m_pinSaveError=false;
     if (action == TextField) {
-        m_selectedEmoji=kNoEmoji;
         m_editing=false;
         m_pinSlot=-1;
-        m_planValid=false;
+        setFocus(TextField);
     } else if (action == MoreEmojis) {
         m_library=!m_library;
         if (!m_library) { m_editing=false; m_pinSlot=-1; }
-    } else if (action==EditPins && m_library) {
+        setFocus(m_library ? FirstEmoji : MoreEmojis);
+    } else if (action==EditPins && m_library && m_mouseAvailable) {
         m_editing=!m_editing;
         m_pinSlot=-1;
+        setFocus(m_editing ? MoreEmojis : FirstEmoji);
     } else if (action==ResetPins && m_editing) {
         pinsChanged=m_pins!=defaultEmojiPins();
         m_pins=defaultEmojiPins();
@@ -598,7 +660,7 @@ bool InputOverlay::applyAction(int action) {
     } else if (action>=FirstPin && action<FirstPin+6) {
         const int slot=action-FirstPin;
         if (m_editing) m_pinSlot=slot;
-        else { m_selectedEmoji=emojiIndex(m_pins[static_cast<size_t>(slot)]); m_planValid=false; }
+        else setFocus(action);
     } else if (action>=FirstEmoji && action<FirstEmoji+kEmojiCount && m_library) {
         const int emoji=action-FirstEmoji;
         if (m_editing) {
@@ -607,8 +669,7 @@ bool InputOverlay::applyAction(int action) {
                 m_pinSlot=-1;
             }
         } else {
-            m_selectedEmoji=emoji;
-            m_planValid=false;
+            setFocus(action);
         }
     }
     render();
@@ -622,22 +683,22 @@ void InputOverlay::revertPins(const EmojiPins& pins) {
 }
 
 void InputOverlay::updateText(const std::wstring& text) {
-    if (m_text != text || isEmoji()) {
+    if (m_text != text) {
         m_text = text;
-        m_selectedEmoji = kNoEmoji;
         m_planValid = false;
     }
     m_editing=false;
     m_pinSlot=-1;
+    setFocus(TextField);
     m_caretOn = true;
-    if (m_visible && !isEmoji() && !m_editing) {
+    if (m_visible) {
         render();
     }
 }
 
 void InputOverlay::toggleCaret() {
     m_caretOn = !m_caretOn;
-    if (m_visible && !isEmoji() && !m_editing) {
+    if (m_visible && m_focus==TextField && !m_editing) {
         render();
     }
 }
@@ -659,7 +720,10 @@ void InputOverlay::ensurePlanUpToDate() {
     m_cachedText = m_text;
     m_cachedCalRect = m_calRect;
     // showForMinimap invalidates the cache whenever it installs a timing configuration.
-    m_cachedPlan = isEmoji() ? planEmoji(m_selectedEmoji,m_calRect) : planDrawing(m_text, m_calRect, m_timing);
+    const int emoji=selectedEmoji();
+    if (emoji!=kNoEmoji) m_cachedPlan=planEmoji(emoji,m_calRect);
+    else if (m_focus==TextField) m_cachedPlan=planDrawing(m_text,m_calRect,m_timing);
+    else m_cachedPlan=DrawingPlan{};
     m_cachedEst = estimateExecution(m_cachedPlan, m_timing);
     m_planValid = true;
     ++m_planComputeCount;
@@ -716,7 +780,9 @@ void InputOverlay::render() {
     fillAndStrokeRounded(g, static_cast<Gdiplus::REAL>(pad), static_cast<Gdiplus::REAL>(boxY),
                          static_cast<Gdiplus::REAL>(w - pad * 2), static_cast<Gdiplus::REAL>(boxH), 6.0f,
                          Gdiplus::Color(255, 10, 13, 18),
-                         Gdiplus::Color(210, 74, 138, 224), 1.3f);
+                         m_focus==TextField && !m_editing ? Gdiplus::Color(255, 91, 161, 248)
+                                                        : Gdiplus::Color(255, 66, 80, 97),
+                         m_focus==TextField && !m_editing ? 1.8f : 1.2f);
 
     Gdiplus::StringFormat sfInput;
     sfInput.SetAlignment(Gdiplus::StringAlignmentNear);
@@ -724,7 +790,7 @@ void InputOverlay::render() {
     sfInput.SetTrimming(Gdiplus::StringTrimmingNone);
     sfInput.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
 
-    const bool showCaret=m_caretOn && !isEmoji() && !m_editing;
+    const bool showCaret=m_caretOn && m_focus==TextField && !m_editing;
     std::wstring displayStr = m_text;
     if (displayStr.empty()) {
         Gdiplus::StringFormat sfPh;
@@ -760,7 +826,7 @@ void InputOverlay::render() {
         if (r.width()<=0) return;
         fillAndStrokeRounded(g,float(r.left),float(r.top),float(r.width()),float(r.height()),5.f,
             active?Gdiplus::Color(255,54,49,29):Gdiplus::Color(255,25,32,42),
-            active?Gdiplus::Color(255,246,202,98):Gdiplus::Color(255,66,80,97),1.2f);
+            active?Gdiplus::Color(255,246,202,98):Gdiplus::Color(255,66,80,97),active?1.8f:1.2f);
         if (label) centered(label,r,metaFont,active?goldBrush:textBrush);
     };
     auto icon = [&](int action,int emoji,bool active,bool labeled) {
@@ -777,21 +843,21 @@ void InputOverlay::render() {
             centered(name,{r.left,r.bottom-13,r.right,r.bottom-1},tiny,textBrush);
         }
     };
-    if (m_mouseAvailable) {
+    {
         for (int i=0;i<6;++i) {
             const int emoji=emojiIndex(m_pins[static_cast<size_t>(i)]);
-            icon(FirstPin+i,emoji,m_editing ? i==m_pinSlot : emoji==m_selectedEmoji,false);
+            icon(FirstPin+i,emoji,m_editing ? i==m_pinSlot : m_focus==FirstPin+i,false);
         }
-        button(MoreEmojis,m_library?L"Hide":L"More",m_library);
+        button(MoreEmojis,m_library?L"Hide":L"More",!m_editing && m_focus==MoreEmojis);
         if (m_library) {
-            button(EditPins,m_editing?L"Done":L"Edit Pins",m_editing);
+            button(EditPins,m_editing?L"Done":L"Edit Pins",false);
             if (m_editing) button(ResetPins,L"Reset",false);
-            for (int i=0;i<kEmojiCount;++i) icon(FirstEmoji+i,i,!m_editing && i==m_selectedEmoji,true);
+            for (int i=0;i<kEmojiCount;++i) icon(FirstEmoji+i,i,!m_editing && m_focus==FirstEmoji+i,true);
         }
         const wchar_t* status=L"Pinned reactions";
         if (m_pinSaveError) status=L"Could not save pins";
         else if (m_editing) status=m_pinSlot<0 ? L"Choose a pin" : L"Choose replacement";
-        else if (isEmoji()) status=emojiCatalog()[static_cast<size_t>(m_selectedEmoji)].name;
+        else if (isEmoji()) status=emojiCatalog()[static_cast<size_t>(selectedEmoji())].name;
         const int statusW=m_library ? (m_editing?w-170:w-108) : w-24;
         g.DrawString(status,-1,&metaFont,Gdiplus::RectF(12.f,116.f,float(statusW),17.f),nullptr,
                      (isEmoji() || m_editing)?&goldBrush:&dimBrush);
@@ -865,14 +931,15 @@ void InputOverlay::render() {
     Gdiplus::StringFormat sfFoot;
     sfFoot.SetAlignment(Gdiplus::StringAlignmentCenter);
     sfFoot.SetLineAlignment(Gdiplus::StringAlignmentCenter);
-    const wchar_t* hint = m_editing ? L"Esc: Cancel" : isEmoji() ? L"Esc: Cancel    |    Click Draw to confirm"
-                                                              : L"Enter: Draw    |    Esc: Cancel";
-    const int footW=isEmoji() && !m_editing ? w-108 : w-pad*2;
+    const wchar_t* hint = m_editing ? L"Esc: Cancel" :
+        m_focus==MoreEmojis ? L"Enter to open  \u00b7  Esc to cancel" :
+        isEmoji() ? L"Arrow keys to select  \u00b7  Enter to draw" : L"Enter to draw  \u00b7  \u2193 Emojis";
+    const int footW=m_mouseAvailable && isEmoji() ? w-108 : w-pad*2;
     g.DrawString(hint, -1, &hintFont,
                  Gdiplus::RectF(static_cast<Gdiplus::REAL>(pad), static_cast<Gdiplus::REAL>(h - footerH - 2),
                                 static_cast<Gdiplus::REAL>(footW), static_cast<Gdiplus::REAL>(footerH)),
                  &sfFoot, &dimBrush);
-    button(ConfirmDraw,L"Draw",true);
+    button(ConfirmDraw,L"Draw",false);
 
     g.Flush(Gdiplus::FlushIntentionSync);
     m_surface.commit(m_hwnd, m_dialogRect.left, m_dialogRect.top);

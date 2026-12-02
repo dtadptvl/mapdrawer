@@ -94,6 +94,7 @@ enum InputAction : int {
     NoAction = 0, TextField = 1, MoreEmojis = 2, EditPins = 3, ResetPins = 4, ConfirmDraw = 5,
     FirstPin = 10, FirstEmoji = 32
 };
+enum class InputConfirmation { None, Text, Emoji };
 
 class InputOverlay {
 public:
@@ -113,8 +114,12 @@ public:
     bool containsPoint(POINT pt) const;
     int hitAction(POINT pt) const;
     bool applyAction(int action);
+    void moveFocus(UINT arrow);
+    InputConfirmation confirmFocus();
+    int focusedAction() const { return m_focus; }
+    bool libraryOpen() const { return m_library; }
     void revertPins(const EmojiPins& pins);
-    bool isEmoji() const { return m_selectedEmoji != kNoEmoji; }
+    bool isEmoji() const { return selectedEmoji() != kNoEmoji; }
     bool isEditing() const { return m_editing; }
     const EmojiPins& pins() const { return m_pins; }
 
@@ -126,6 +131,8 @@ public:
 private:
     static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     void ensurePlanUpToDate();
+    int selectedEmoji() const;
+    void setFocus(int action);
     void rebuildLayout();
     void render();
 
@@ -142,7 +149,7 @@ private:
     bool m_editing = false;
     bool m_pinSaveError = false;
     int m_pinSlot = -1;
-    int m_selectedEmoji = kNoEmoji;
+    int m_focus = TextField;
     int m_previewTop = 119;
     std::array<ScreenRect, FirstEmoji + kEmojiCount> m_actionRects{};
     EmojiPins m_pins = defaultEmojiPins();

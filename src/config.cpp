@@ -895,7 +895,9 @@ AppConfig loadConfig() {
         if (end == std::wstring::npos) break;
         pinStart = end + 1;
     }
+    const bool needsSmirkMigration=std::find(cfg.emojiPins.begin(),cfg.emojiPins.end(),"smirk")!=cfg.emojiPins.end();
     cfg.emojiPins = normalizeEmojiPins(cfg.emojiPins);
+    if (needsSmirkMigration) saveEmojiPins(cfg.emojiPins);
 
     int valid = getIniInt(L"Calibration", L"Valid", 0, path);
     if (valid == 1) {

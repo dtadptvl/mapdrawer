@@ -17,15 +17,19 @@ constexpr UINT WM_APP_TRAY = WM_APP + 1;
 constexpr UINT WM_APP_EXECUTE_DRAW = WM_APP + 2;
 constexpr UINT WM_APP_CALIB_DONE = WM_APP + 3;
 constexpr UINT WM_APP_CALIB_CANCEL = WM_APP + 4;
-constexpr UINT WM_APP_INPUT_SUBMIT = WM_APP + 5;
-constexpr UINT WM_APP_INPUT_CANCEL = WM_APP + 6;
-constexpr UINT WM_APP_INPUT_REPAINT = WM_APP + 7;
+constexpr UINT WM_APP_INPUT_KEY = WM_APP + 5;
 constexpr UINT WM_APP_CALIB_UPDATE = WM_APP + 8;
 constexpr UINT WM_APP_DRAW_FINISHED = WM_APP + 9;
 constexpr UINT WM_APP_FOREGROUND_PING = WM_APP + 10;
 constexpr UINT WM_APP_HOTKEY_DRAW = WM_APP + 11;
 constexpr UINT WM_APP_HOTKEY_CALIBRATE = WM_APP + 12;
 constexpr UINT WM_APP_INPUT_POINTER = WM_APP + 13;
+
+// Values below this range represent an ordinary decoded UTF-16 character.
+enum PickerKey : WPARAM {
+    PickerConfirm=0x10000, PickerCancel, PickerBackspace, PickerWordBackspace, PickerClear,
+    PickerLeft, PickerUp, PickerRight, PickerDown
+};
 
 constexpr int HOTKEY_DRAW = 1;
 constexpr int HOTKEY_CALIBRATE = 2;
@@ -515,21 +519,22 @@ void Application::openInputDialog() {
     m_inputTarget = fg;
     ++m_inputSession;
     m_inputText.clear();
+    installKeyboardHook();
+    m_pickerEnter.begin((GetAsyncKeyState(VK_RETURN)&0x8000)!=0);
     installMouseHook();
     m_inputOverlay.beginSession(m_cfg.emojiPins,m_mouseHook!=nullptr);
     m_inputOverlay.showForMinimap(calRect, dotaClient, m_inputText, m_cfg.timing);
     SetTimer(m_hwnd, TIMER_INPUT_CARET, 500, nullptr);
-    installKeyboardHook();
 }
 
-void Application::closeInputDialog(bool submit, bool clickedDraw) {
+void Application::closeInputDialog(bool submit, bool submitEmoji) {
     if (!m_inputOpen) {
         return;
     }
     DrawingPlan previewPlan;
     if (submit) {
-        if (m_inputOverlay.isEditing() || m_inputOverlay.isEmoji()!=clickedDraw) return;
-        if (clickedDraw && (m_pickerClicks.pending() || (GetAsyncKeyState(VK_LBUTTON)&0x8000))) return;
+        if (m_inputOverlay.isEditing() || m_inputOverlay.isEmoji()!=submitEmoji) return;
+        if (submitEmoji && (m_pickerClicks.pending() || (GetAsyncKeyState(VK_LBUTTON)&0x8000))) return;
         HWND fg=nullptr;
         if (isDotaForeground(&fg) && fg==m_inputTarget) {
             const auto dotaClient=getWindowClientScreenRect(fg);
@@ -604,6 +609,12 @@ void Application::installKeyboardHook() {
 
 void Application::uninstallKeyboardHookIfIdle() {
     if (m_kbHook && !m_hotkeyFallbackHook && !m_inputOpen && !m_calibrating) {
+        // Retain an owned Enter until its matching release. Don't poll while
+        // it is held: the up event posts the cleanup message below.
+        if (m_swallowKeyUp[VK_RETURN]) {
+            KillTimer(m_hwnd,TIMER_HOOK_UNINSTALL);
+            return;
+        }
         bool anyPendingUp = false;
         for (bool b : m_swallowKeyUp) {
             if (b) {
@@ -617,6 +628,7 @@ void Application::uninstallKeyboardHookIfIdle() {
             KillTimer(m_hwnd, TIMER_HOOK_UNINSTALL);
             ZeroMemory(m_swallowKeyUp, sizeof(m_swallowKeyUp));
             m_modTracker.reset();
+            m_pickerEnter.release();
         }
     }
 }
@@ -757,6 +769,7 @@ LRESULT CALLBACK Application::lowLevelKeyboardProc(int nCode, WPARAM wParam, LPA
     const DWORD vk = kb->vkCode;
     const bool isDown = (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN);
     const bool isUp = (wParam == WM_KEYUP || wParam == WM_SYSKEYUP);
+    if (isUp && vk==VK_RETURN) app.m_pickerEnter.release();
 
     if (isModifierKey(vk) && (isDown || isUp)) {
         app.m_modTracker.onHookKeyEvent(vk, isDown);
@@ -768,6 +781,7 @@ LRESULT CALLBACK Application::lowLevelKeyboardProc(int nCode, WPARAM wParam, LPA
         PostMessageW(app.m_hwnd, WM_APP_FOREGROUND_PING, 0, 0);
         return 1;
     }
+    if (isDown && vk==VK_RETURN && app.m_swallowKeyUp[VK_RETURN] && !app.m_inputOpen) return 1;
 
     if (!app.m_calibrating && !app.m_inputOpen && !app.m_hotkeyFallbackHook) {
         return CallNextHookEx(nullptr, nCode, wParam, lParam);
@@ -775,7 +789,7 @@ LRESULT CALLBACK Application::lowLevelKeyboardProc(int nCode, WPARAM wParam, LPA
 
     if (!isDotaInputSafeForHook()) {
         if (app.m_calibrating) PostMessageW(app.m_hwnd, WM_APP_CALIB_CANCEL, 0, 0);
-        if (app.m_inputOpen) PostMessageW(app.m_hwnd, WM_APP_INPUT_CANCEL, 0, 0);
+        if (app.m_inputOpen) PostMessageW(app.m_hwnd, WM_APP_INPUT_KEY, PickerCancel, app.m_inputSession);
         return CallNextHookEx(nullptr, nCode, wParam, lParam);
     }
 
@@ -794,7 +808,7 @@ LRESULT CALLBACK Application::lowLevelKeyboardProc(int nCode, WPARAM wParam, LPA
     if (app.m_hotkeyFallbackHook && isDown && ctrlDown && shiftDown && !altDown) {
         if (vk == VK_RETURN && !app.m_drawHotkeyRegistered && !app.m_inputOpen) {
             if (vk < 256) app.m_swallowKeyUp[vk] = true;
-            PostMessageW(app.m_hwnd, WM_APP_HOTKEY_DRAW, 0, 0);
+            if (app.m_pickerEnter.press()) PostMessageW(app.m_hwnd, WM_APP_HOTKEY_DRAW, 0, 0);
             return 1;
         }
         if (vk == VK_DELETE && !app.m_calibHotkeyRegistered && !app.m_calibrating) {
@@ -828,45 +842,21 @@ LRESULT CALLBACK Application::lowLevelKeyboardProc(int nCode, WPARAM wParam, LPA
             return CallNextHookEx(nullptr, nCode, wParam, lParam);
         }
 
+        auto postKey=[&](WPARAM key) -> LRESULT {
+            if (vk < 256) app.m_swallowKeyUp[vk] = true;
+            PostMessageW(app.m_hwnd,WM_APP_INPUT_KEY,key,app.m_inputSession);
+            return 1;
+        };
         if (vk == VK_RETURN) {
-            if (vk < 256) app.m_swallowKeyUp[vk] = true;
-            PostMessageW(app.m_hwnd, WM_APP_INPUT_SUBMIT, 0, 0);
-            return 1;
+            const bool previouslyDown=(GetAsyncKeyState(VK_RETURN)&0x8000)!=0;
+            app.m_swallowKeyUp[VK_RETURN]=true;
+            return app.m_pickerEnter.press(ctrlDown && shiftDown,previouslyDown) ? postKey(PickerConfirm) : 1;
         }
-        if (vk == VK_ESCAPE) {
-            if (vk < 256) app.m_swallowKeyUp[vk] = true;
-            PostMessageW(app.m_hwnd, WM_APP_INPUT_CANCEL, 0, 0);
-            return 1;
-        }
-        if (vk == VK_BACK) {
-            if (vk < 256) app.m_swallowKeyUp[vk] = true;
-            if (ctrlDown) {
-                while (!app.m_inputText.empty() && app.m_inputText.back() == L' ') {
-                    app.m_inputText.pop_back();
-                }
-                while (!app.m_inputText.empty() && app.m_inputText.back() != L' ') {
-                    app.m_inputText.pop_back();
-                }
-            } else if (!app.m_inputText.empty()) {
-                app.m_inputText.pop_back();
-            }
-            PostMessageW(app.m_hwnd, WM_APP_INPUT_REPAINT, 0, 0);
-            return 1;
-        }
-        if (ctrlDown && (vk == 'U' || vk == VK_DELETE)) {
-            if (vk < 256) app.m_swallowKeyUp[vk] = true;
-            app.m_inputText.clear();
-            PostMessageW(app.m_hwnd, WM_APP_INPUT_REPAINT, 0, 0);
-            return 1;
-        }
-        if (vk == VK_SPACE) {
-            if (vk < 256) app.m_swallowKeyUp[vk] = true;
-            if (app.m_inputText.size() < 120) {
-                app.m_inputText.push_back(L' ');
-                PostMessageW(app.m_hwnd, WM_APP_INPUT_REPAINT, 0, 0);
-            }
-            return 1;
-        }
+        if (vk==VK_ESCAPE) return postKey(PickerCancel);
+        if (vk==VK_BACK) return postKey(ctrlDown ? PickerWordBackspace : PickerBackspace);
+        if (ctrlDown && (vk=='U' || vk==VK_DELETE)) return postKey(PickerClear);
+        if (vk>=VK_LEFT && vk<=VK_DOWN) return postKey(PickerLeft+(vk-VK_LEFT));
+        if (vk==VK_SPACE) return postKey(L' ');
 
         // Translate virtual key (including VK_PACKET / zero-scancode remote input) using Dota's layout
         HWND fg = GetForegroundWindow();
@@ -876,10 +866,7 @@ LRESULT CALLBACK Application::lowLevelKeyboardProc(int nCode, WPARAM wParam, LPA
         const wchar_t outCh = decodeSupportedKeyboardChar(
             vk, kb->scanCode, shiftDown, ctrlDown, altDown, capsLockOn, layout);
 
-        if (outCh != 0 && app.m_inputText.size() < 120) {
-            app.m_inputText.push_back(outCh);
-            PostMessageW(app.m_hwnd, WM_APP_INPUT_REPAINT, 0, 0);
-        }
+        if (outCh!=0) return postKey(static_cast<WPARAM>(outCh));
 
         // Swallow all printable, Unicode-packet, numeric, OEM, and navigation keys so typing never hits Dota
         const bool isTypingOrNav =
@@ -889,10 +876,9 @@ LRESULT CALLBACK Application::lowLevelKeyboardProc(int nCode, WPARAM wParam, LPA
             (vk >= VK_NUMPAD0 && vk <= VK_DIVIDE) ||
             (vk >= VK_OEM_1 && vk <= VK_OEM_8) ||
             vk == VK_OEM_102 || vk == VK_TAB ||
-            vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP || vk == VK_DOWN ||
             vk == VK_HOME || vk == VK_END || vk == VK_PRIOR || vk == VK_NEXT ||
             vk == VK_INSERT || vk == VK_DELETE;
-        if (isTypingOrNav || outCh != 0) {
+        if (isTypingOrNav) {
             if (vk < 256) app.m_swallowKeyUp[vk] = true;
             return 1;
         }
@@ -953,18 +939,31 @@ LRESULT CALLBACK Application::mainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
         }
         return 0;
 
-    case WM_APP_INPUT_SUBMIT:
-        app.closeInputDialog(true);
-        return 0;
-
-    case WM_APP_INPUT_CANCEL:
-        app.closeInputDialog(false);
-        return 0;
-
-    case WM_APP_INPUT_REPAINT:
-        if (app.m_inputOpen) {
-            app.m_inputOverlay.updateText(app.m_inputText);
+    case WM_APP_INPUT_KEY:
+        if (!app.m_inputOpen || static_cast<uint32_t>(lParam)!=app.m_inputSession) return 0;
+        if (wParam==PickerCancel) { app.closeInputDialog(false); return 0; }
+        if (GetForegroundWindow()!=app.m_inputTarget) return 0;
+        if (wParam==PickerConfirm) {
+            const auto confirmation=app.m_inputOverlay.confirmFocus();
+            if (confirmation!=InputConfirmation::None)
+                app.closeInputDialog(true,confirmation==InputConfirmation::Emoji);
+            return 0;
         }
+        if (wParam>=PickerLeft && wParam<=PickerDown) {
+            app.m_inputOverlay.moveFocus(static_cast<UINT>(VK_LEFT+wParam-PickerLeft));
+            return 0;
+        }
+        if (wParam==PickerWordBackspace) {
+            while (!app.m_inputText.empty() && app.m_inputText.back()==L' ') app.m_inputText.pop_back();
+            while (!app.m_inputText.empty() && app.m_inputText.back()!=L' ') app.m_inputText.pop_back();
+        } else if (wParam==PickerBackspace) {
+            if (!app.m_inputText.empty()) app.m_inputText.pop_back();
+        } else if (wParam==PickerClear) {
+            app.m_inputText.clear();
+        } else if (wParam>0 && wParam<0x10000) {
+            if (app.m_inputText.size()<120) app.m_inputText.push_back(static_cast<wchar_t>(wParam));
+        } else return 0;
+        app.m_inputOverlay.updateText(app.m_inputText);
         return 0;
 
     case WM_APP_INPUT_POINTER:

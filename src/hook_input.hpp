@@ -39,6 +39,29 @@ inline bool shouldProcessKeyboardHookEvent(const KBDLLHOOKSTRUCT& kb) noexcept {
     return !isSelfInjectedExtraInfo(kb.dwExtraInfo);
 }
 
+// WH_KEYBOARD_LL does not provide a repeat bit. Keep the down edge across
+// picker state changes and seed it when RegisterHotKey opened on a held Enter.
+class PickerEnterGate {
+public:
+    void begin(bool held) noexcept {
+        if (held && !m_down) m_seeded=m_down=true;
+    }
+    bool press(bool openingChord = false, bool wasAsyncDown = true) noexcept {
+        // An opener can release during hook installation. Only the seeded
+        // edge may be recovered from Windows' pre-event asynchronous state.
+        // A down we actually consumed must always wait for its observed up.
+        if (m_seeded && !wasAsyncDown) m_down=false;
+        m_seeded=false;
+        const bool first=!m_down;
+        m_down=true;
+        return first && !openingChord;
+    }
+    void release() noexcept { m_seeded=m_down=false; }
+private:
+    bool m_down=false;
+    bool m_seeded=false;
+};
+
 // Own complete button pairs without capturing anything outside the picker.
 // A consumed down must have its up consumed even if the overlay has closed,
 // and only a matching left up in the same session can activate a control.

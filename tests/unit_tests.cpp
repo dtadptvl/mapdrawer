@@ -439,6 +439,14 @@ void testConfigPersistenceAndOverlays() {
     CHECK(md::loadConfig().emojiPins==pins);
     CHECK(WritePrivateProfileStringW(L"Emoji",L"Pins",L"broken-key,love,love,haha,,",cfgPath.c_str())!=FALSE);
     CHECK(md::loadConfig().emojiPins==md::normalizeEmojiPins({"broken-key","love","love","haha","",""}));
+    CHECK(WritePrivateProfileStringW(L"Emoji",L"Pins",L"love,dislike,smirk,haha,star,angry",cfgPath.c_str())!=FALSE);
+    const auto migrated=md::loadConfig();
+    const md::EmojiPins targetPins{"love","dislike","bullseye","haha","star","angry"};
+    CHECK(migrated.emojiPins==targetPins);
+    CHECK(migrated.calib.side==reloaded.calib.side && migrated.timing.profile==reloaded.timing.profile);
+    wchar_t persisted[128]{};
+    GetPrivateProfileStringW(L"Emoji",L"Pins",L"",persisted,128,cfgPath.c_str());
+    CHECK(std::wstring_view(persisted)==L"love,dislike,bullseye,haha,star,angry");
 
     if (hadBackup) {
         HANDLE h = CreateFileW(cfgPath.c_str(), GENERIC_WRITE, 0, nullptr,
@@ -6651,6 +6659,134 @@ void printEmojiMetrics() {
     }
 }
 
+void testKeyboardEmojiNavigation() {
+    CHECK(md::emojiIndex("smirk")==md::kNoEmoji);
+    CHECK(md::emojiIndex("bullseye")==15);
+    md::PickerEnterGate enter;
+    enter.begin(true);  // RegisterHotKey delivered while the opening Enter is still down.
+    CHECK(!enter.press());
+    CHECK(!enter.press());
+    enter.release();
+    CHECK(!enter.press(true)); // Ctrl+Shift+Enter is not confirmation, even with the dialog open.
+    CHECK(!enter.press());     // Releasing Ctrl/Shift alone doesn't re-arm it.
+    enter.release();
+    CHECK(enter.press());
+    enter.begin(false);        // A new session doesn't re-arm a physically owned press.
+    CHECK(!enter.press());
+    enter.release();
+    enter.begin(true);
+    CHECK(enter.press(false,false)); // Missed opener up, but async state confirms a new press.
+    CHECK(!enter.press(false,false)); // Our own suppressed down stays held regardless of async state.
+    enter.release();
+
+    md::initOverlayGraphics();
+    md::InputOverlay input;
+    const auto module=GetModuleHandleW(nullptr);
+    const HWND foreground=GetForegroundWindow();
+    POINT cursorBefore{},cursorAfter{};
+    CHECK(GetCursorPos(&cursorBefore)!=FALSE);
+    constexpr md::ScreenRect map{15,847,232,1065}, client{0,0,1920,1080};
+    const auto cfg=md::makeTimingPreset(md::TimingProfile::SamplingBalanced);
+    CHECK(input.create(module));
+    auto start=[&](const md::EmojiPins& pins,bool mouse) {
+        input.beginSession(pins,mouse);
+        input.showForMinimap(map,client,L"GO",cfg);
+        CHECK(input.focusedAction()==md::TextField && !input.isEmoji() && !input.libraryOpen());
+    };
+    auto expect=[&](int action,int emoji) {
+        CHECK(input.focusedAction()==action);
+        CHECK(input.isEmoji()==(emoji!=md::kNoEmoji));
+        if (emoji!=md::kNoEmoji)
+            CHECK(planFingerprint(input.cachedPlan())==planFingerprint(md::planEmoji(emoji,map)));
+    };
+
+    start(md::defaultEmojiPins(),true);
+    const auto text=planFingerprint(input.cachedPlan());
+    input.moveFocus(VK_UP);
+    CHECK(input.confirmFocus()==md::InputConfirmation::Text);
+    struct Shortcut { UINT first,second; int slot; };
+    for (const auto entry : {Shortcut{VK_RIGHT,0,0},{VK_RIGHT,VK_RIGHT,1},{VK_DOWN,VK_LEFT,2},
+                             {VK_DOWN,0,3},{VK_DOWN,VK_RIGHT,4},{VK_LEFT,VK_LEFT,5}}) {
+        start(md::defaultEmojiPins(),true);
+        input.moveFocus(entry.first);
+        if (entry.second) input.moveFocus(entry.second);
+        expect(md::FirstPin+entry.slot,entry.slot);
+        CHECK(input.confirmFocus()==md::InputConfirmation::Emoji);
+        input.moveFocus(VK_DOWN);
+        expect(md::FirstPin+entry.slot,entry.slot);
+        input.moveFocus(VK_UP);
+        expect(md::TextField,md::kNoEmoji);
+        CHECK(planFingerprint(input.cachedPlan())==text);
+    }
+    input.moveFocus(VK_LEFT);
+    expect(md::MoreEmojis,md::kNoEmoji);
+    CHECK(input.cachedPlan().strokes.empty());
+    input.moveFocus(VK_RIGHT);
+    expect(md::FirstPin,0);
+    input.moveFocus(VK_LEFT);
+    expect(md::MoreEmojis,md::kNoEmoji);
+
+    // Keyboard access doesn't depend on successful installation of WH_MOUSE_LL.
+    const md::EmojiPins custom{"star","dislike","love","smirk","sad","angry"};
+    start(custom,false);
+    input.moveFocus(VK_RIGHT);
+    expect(md::FirstPin,md::emojiIndex("star"));
+    input.moveFocus(VK_UP);
+    input.moveFocus(VK_DOWN);
+    expect(md::FirstPin+3,md::emojiIndex("bullseye"));
+    input.moveFocus(VK_UP);
+    input.moveFocus(VK_LEFT);
+    CHECK(enter.press());
+    CHECK(input.confirmFocus()==md::InputConfirmation::None);
+    CHECK(input.libraryOpen());
+    expect(md::FirstEmoji,0);
+    for (int i=0;i<30;++i) CHECK(!enter.press());
+    enter.release();
+    CHECK(enter.press() && input.confirmFocus()==md::InputConfirmation::Emoji);
+    enter.release();
+    input.moveFocus(VK_LEFT);
+    expect(md::FirstEmoji,0);
+    for (int row=0;row<5;++row) {
+        for (int col=0;col<6;++col) {
+            const int index=6*row+col;
+            expect(md::FirstEmoji+index,index);
+            input.moveFocus(VK_RIGHT); // Clamps at the last column.
+        }
+        if (row<4) {
+            for (int col=0;col<5;++col) input.moveFocus(VK_LEFT);
+            input.moveFocus(VK_DOWN);
+        }
+    }
+    input.moveFocus(VK_DOWN);
+    expect(md::FirstEmoji+29,29);
+    for (int row=0;row<5;++row) input.moveFocus(VK_UP);
+    expect(md::MoreEmojis,md::kNoEmoji);
+    CHECK(!input.libraryOpen() && input.cachedPlan().strokes.empty());
+    input.moveFocus(VK_UP);
+    CHECK(planFingerprint(input.cachedPlan())==text);
+    CHECK(input.hitAction({0,0})==md::NoAction);
+
+    start(custom,true);
+    input.applyAction(md::FirstPin+3);
+    expect(md::FirstPin+3,md::emojiIndex("bullseye"));
+    input.moveFocus(VK_LEFT);
+    expect(md::FirstPin+2,2);
+    input.updateText(L"GO!");
+    expect(md::TextField,md::kNoEmoji);
+    CHECK(planFingerprint(input.cachedPlan())==planFingerprint(md::planDrawing(L"GO!",map,cfg)));
+    input.applyAction(md::MoreEmojis);
+    input.applyAction(md::FirstEmoji+15);
+    expect(md::FirstEmoji+15,15);
+    input.moveFocus(VK_RIGHT);
+    expect(md::FirstEmoji+16,16);
+    CHECK(GetForegroundWindow()==foreground);
+    CHECK(GetCursorPos(&cursorAfter)!=FALSE);
+    CHECK(cursorBefore.x==cursorAfter.x && cursorBefore.y==cursorAfter.y);
+    input.destroy();
+    md::shutdownOverlayGraphics();
+    std::printf("Keyboard picker: shortcut positions, all 30 cells, mouse-off operation, Enter edges, and pointer stability verified.\n");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -6660,6 +6796,7 @@ int main(int argc, char** argv) {
     }
     if (argc == 2 && std::strcmp(argv[1], "--emoji-offline") == 0) {
         testEmojiCatalogAndPicker();
+        testKeyboardEmojiNavigation();
         return g_failures == 0 ? 0 : 1;
     }
     if (argc == 2 && std::strcmp(argv[1], "--canvas-profile") == 0) {
@@ -6727,6 +6864,7 @@ int main(int argc, char** argv) {
     testProductionProfiles1042();
     testFastExposedUTerminalReturn();
     testEmojiCatalogAndPicker();
+    testKeyboardEmojiNavigation();
     benchmarkProductionPriorityCorpus();
 
     Gdiplus::GdiplusShutdown(token);
