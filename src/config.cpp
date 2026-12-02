@@ -1,4 +1,5 @@
 #include "config.hpp"
+#include "emoji.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -882,6 +883,19 @@ std::wstring getConfigFilePath() {
 AppConfig loadConfig() {
     AppConfig cfg;
     const std::wstring path = getConfigFilePath();
+    const std::wstring rawPins = getIniString(L"Emoji", L"Pins", L"", path);
+    size_t pinStart = 0;
+    for (auto& pin : cfg.emojiPins) {
+        if (pinStart > rawPins.size()) break;
+        const size_t end = rawPins.find(L',', pinStart);
+        const auto token = rawPins.substr(pinStart, end == std::wstring::npos ? end : end - pinStart);
+        if (std::all_of(token.begin(), token.end(), [](wchar_t c) { return c >= 32 && c <= 126; })) {
+            for (const wchar_t c : token) pin.push_back(static_cast<char>(c));
+        }
+        if (end == std::wstring::npos) break;
+        pinStart = end + 1;
+    }
+    cfg.emojiPins = normalizeEmojiPins(cfg.emojiPins);
 
     int valid = getIniInt(L"Calibration", L"Valid", 0, path);
     if (valid == 1) {
@@ -993,6 +1007,17 @@ bool saveConfig(const AppConfig& cfg) {
     writeIniInt(L"Timing", L"WaitModifiersMs", cfg.timing.waitModifiersMs, path);
 
     return true;
+}
+
+bool saveEmojiPins(const EmojiPins& pins) {
+    const auto path = getConfigFilePath();
+    ensureParentDir(path);
+    std::wstring serialized;
+    for (const auto& pin : normalizeEmojiPins(pins)) {
+        if (!serialized.empty()) serialized += L',';
+        serialized.append(pin.begin(), pin.end());
+    }
+    return WritePrivateProfileStringW(L"Emoji", L"Pins", serialized.c_str(), path.c_str()) != FALSE;
 }
 
 bool clearCalibration(AppConfig& cfg) {

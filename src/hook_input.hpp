@@ -39,6 +39,34 @@ inline bool shouldProcessKeyboardHookEvent(const KBDLLHOOKSTRUCT& kb) noexcept {
     return !isSelfInjectedExtraInfo(kb.dwExtraInfo);
 }
 
+// Own complete button pairs without capturing anything outside the picker.
+// A consumed down must have its up consumed even if the overlay has closed,
+// and only a matching left up in the same session can activate a control.
+class PickerClickGuard {
+public:
+    struct Result { bool consume = false; int activate = 0; };
+    bool pending() const noexcept { return m_owned != 0; }
+    Result handle(unsigned button, bool down, bool inside, int action, uint32_t session) noexcept {
+        if (button>=5) return {};
+        const unsigned mask=1u << button;
+        if (down) {
+            if ((m_owned & mask)!=0) return {true,0};
+            if (!inside) return {};
+            m_owned |= mask;
+            if (button==0) { m_action=action; m_session=session; }
+            return {true,0};
+        }
+        if ((m_owned & mask)==0) return {};
+        m_owned &= ~mask;
+        const bool matched = button==0 && inside && m_action==action && m_session==session;
+        return {true,matched && !pending() ? action : 0};
+    }
+private:
+    unsigned m_owned=0;
+    int m_action=0;
+    uint32_t m_session=0;
+};
+
 using AsyncKeyDownQueryFn = bool (*)(int vk);
 bool defaultAsyncKeyDown(int vk) noexcept;
 

@@ -1,6 +1,6 @@
 # Dota 2 Minimap Drawer (`MapDrawer`)
 
-An ultra-lightweight native C++17 / Win32 utility that converts typed text into simulated `Ctrl + Left-Drag` drawing strokes on the Dota 2 minimap — delivered as a single portable Windows executable with zero external runtime dependencies.
+An offline native C++17/Win32 utility that converts text or one selected emoji into `Ctrl + Left-Drag` strokes on the Dota 2 minimap. It ships as one portable Windows executable with no separately installed runtime.
 
 ## Sampling research (private lobby only)
 
@@ -8,7 +8,7 @@ Use **`MapDrawerSamplingLab.exe`**, not the production tray utility, to run a sa
 
 ## Features
 
-- **Silent System Tray Utility**: Runs in the background (`~0%` idle CPU, `< 2.5 MB` private RAM) using event-driven `SetWinEventHook` foreground tracking and dynamic `RegisterHotKey` registration (no polling loops).
+- **Silent System Tray Utility**: Runs in the background using event-driven `SetWinEventHook` foreground tracking and dynamic `RegisterHotKey` registration (no polling loops).
 - **Focus-Safe Non-Activating Overlays**: Every overlay uses `WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED` so Dota 2 never loses focus, minimizes, or triggers Alt-Tab.
 - **On-Screen Drag Calibration**: Supports both left-sided and right-sided minimaps, persists calibration to `%LOCALAPPDATA%\Dota2MinimapDrawer\config.ini`, and adapts automatically when resolution or window dimensions change.
 - **Real-Time Input Preview**: Intercepts typing cleanly via a temporary `WH_KEYBOARD_LL` hook while open (preventing unintended in-game actions), automatically uppercases Latin letters/digits, and renders the exact stroke geometry used for execution.
@@ -16,6 +16,16 @@ Use **`MapDrawerSamplingLab.exe`**, not the production tray utility, to run a sa
 - **Safe input execution**: The preview shares the exact drawing plan and time estimate. The tagged Win32 input path aborts on focus loss or an unsafe stroke start, releases simulated inputs, and restores the cursor after a completed draw. See the [changelog](CHANGELOG.md) for verification.
 
 ## Hotkeys & Controls
+
+### Draw an emoji
+
+Open the usual overlay with **Ctrl + Shift + Enter**. Click one of the six pinned reactions, or click **More** to see all 30. The icons use the Windows color emoji font; the green vector preview is the geometry the game will receive. Nothing is drawn by selection or by Enter in emoji mode. Click **Draw** to confirm, or **Esc** to cancel. Type or click the text field to return to text mode; text you previously entered remains available. One emoji is drawn at a time.
+
+To change a pin, open **More → Edit Pins**, choose a slot, and choose an emoji from the grid. Choosing an emoji already pinned swaps the two slots. **Reset** restores Like, Dislike, Love, Haha, Sad, and Angry. Pins are saved locally under `[Emoji] Pins` as stable identifiers. The original text-only workflow remains **Ctrl + Shift + Enter → type → Enter**.
+
+[See the complete emoji catalog and the live timing results](docs/emoji-drawing.md).
+
+### Keyboard controls
 
 Hotkeys are registered **only while `dota2.exe` is the foreground window**:
 
@@ -73,9 +83,12 @@ copy /Y build\Release\MapDrawer.exe MapDrawer.exe
 build\Release\mapdrawer_tests.exe
 ```
 
-`MapDrawer.exe` statically links the MSVC CRT (`/MT`) and embeds `assets/app_icon.ico` + Per-Monitor DPI Awareness V2 manifest, importing only standard Windows system DLLs (`KERNEL32`, `USER32`, `GDI32`, `SHELL32`, `WINMM`, `gdiplus`).
+`MapDrawer.exe` statically links the MSVC CRT (`/MT`) and embeds `assets/app_icon.ico` + Per-Monitor DPI Awareness V2 manifest, importing only standard Windows system DLLs (`KERNEL32`, `USER32`, `GDI32`, `SHELL32`, `WINMM`, `gdiplus`, `d2d1`, `dwrite`, `windowscodecs`, and `ole32`).
 
 ## Architecture & Configuration
+
+- `src/emoji.*`: Handcrafted normalized vector catalog, neutral emoji drawing plans and stable pin IDs. Color glyphs are a separate presentation rendered with Windows DirectWrite and Direct2D. No web service, downloads, or font installation is required on supported Windows versions.
+- The picker is non-activating. Its temporary mouse hook consumes paired clicks over the picker but leaves input elsewhere alone. It starts drawing only once the matching Draw release is received. The existing keyboard hook still handles text and Esc.
 
 - `src/font.*`: Geometric glyph vector table (`A-Z`, `0-9`, punctuation) supporting `GlyphSet::Reference1014`, `GlyphSet::Targeted1019` (2-stroke `'A'`, strengthened `'P'`/`'R'`/`'?'`, footless single-stroke `'1'`), and `GlyphSet::GlyphPrecision` (`Targeted1019` plus lower extended `'Q'` diagonal tail), `13`-point rounded-bevel `'B'`, rectangular `'O'`/`'0'`, and uppercase text normalization.
 - `src/layout.*`: Smart readability-aware word wrapping (`UNDER / STAND`, `UNBELI / EVABLE`, short/medium words intact), piecewise binary-search sizing across the `26.0 px` threshold, bounded vertical scaling (`<= 1.45x`), readable time-budget height ceilings (`{68, 60, 54} px` on 1080p), active `GlyphSet` propagation through measurement/wrapping/balancing/placement, unclipped descender/tail bounds checking (refined `'Q'` tail `y=1.08`), bounded `estimateExecution()`-driven Cost-Aware Layout candidate evaluation, near-collinear cleanup, and sequential reading order.

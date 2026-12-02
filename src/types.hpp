@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -211,9 +212,12 @@ struct TimingConfig {
     int waitModifiersMs = 150;
 };
 
+using EmojiPins = std::array<std::string, 6>;
+
 struct AppConfig {
     CalibrationData calib;
     TimingConfig timing;
+    EmojiPins emojiPins;
 };
 
 struct DrawingPlan {

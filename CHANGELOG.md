@@ -2,7 +2,14 @@
 
 All notable releases and engineering iterations for **MapDrawer** use semantic versioning (`1.0.x`).
 
+## 1.1.0: Emoji Drawing
+
+- Added 30 original minimap emoji drawings, with individual previews and explicit Draw confirmation. The selection icons are rendered in full color from the Windows emoji font.
+- Added six persistent customizable pins, swap-on-duplicate behavior, and Reset. Existing calibration and timing profile selections retain their 1.0.45 interpretation.
+- Kept the 1.0.45 text planner and drawing engine unchanged. The picker leaves Dota in the foreground and consumes its button pairs only while the overlay is open.
+
 ## 1.0.45: Fast U leg reliability
+
 
 - **Fast:** Retrace up to 4.5 px along an exposed upward U terminal leg, then return to the exact endpoint while the button is still down. Preserve the existing release, settling, and cleanup paths. This improves some visibly shortened U uprights; it adds time on U-heavy words and is not a general speedup.
 - **Quality and Balanced:** No engine changes. Balanced remains the default. Saved calibration and all three profile selections survive the INI version update.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "input_engine.hpp"
+#include "emoji.hpp"
 #include "types.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -89,6 +90,11 @@ private:
 
 // Renders the non-activating text input dialog with live cached vector stroke preview
 // and exact execution duration estimate.
+enum InputAction : int {
+    NoAction = 0, TextField = 1, MoreEmojis = 2, EditPins = 3, ResetPins = 4, ConfirmDraw = 5,
+    FirstPin = 10, FirstEmoji = 32
+};
+
 class InputOverlay {
 public:
     bool create(HINSTANCE hInst);
@@ -101,6 +107,16 @@ public:
     void toggleCaret();
     void hide();
     bool isVisible() const;
+    void beginSession(const EmojiPins& pins, bool mouseAvailable);
+    void updatePlacement(const ScreenRect& calRect, const ScreenRect& dotaBounds);
+    bool matchesPlacement(const ScreenRect& calRect, const ScreenRect& dotaBounds) const;
+    bool containsPoint(POINT pt) const;
+    int hitAction(POINT pt) const;
+    bool applyAction(int action);
+    void revertPins(const EmojiPins& pins);
+    bool isEmoji() const { return m_selectedEmoji != kNoEmoji; }
+    bool isEditing() const { return m_editing; }
+    const EmojiPins& pins() const { return m_pins; }
 
     // Returns the cached DrawingPlan used for the preview, allowing live execution
     // to reuse the exact same geometry without recomputing if targetRect matches.
@@ -110,6 +126,7 @@ public:
 private:
     static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     void ensurePlanUpToDate();
+    void rebuildLayout();
     void render();
 
     HWND m_hwnd = nullptr;
@@ -120,6 +137,15 @@ private:
     ScreenRect m_dialogRect{};
     std::wstring m_text;
     TimingConfig m_timing{};
+    bool m_mouseAvailable = true;
+    bool m_library = false;
+    bool m_editing = false;
+    bool m_pinSaveError = false;
+    int m_pinSlot = -1;
+    int m_selectedEmoji = kNoEmoji;
+    int m_previewTop = 119;
+    std::array<ScreenRect, FirstEmoji + kEmojiCount> m_actionRects{};
+    EmojiPins m_pins = defaultEmojiPins();
 
     bool m_planValid = false;
     std::wstring m_cachedText;

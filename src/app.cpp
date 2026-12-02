@@ -25,6 +25,7 @@ constexpr UINT WM_APP_DRAW_FINISHED = WM_APP + 9;
 constexpr UINT WM_APP_FOREGROUND_PING = WM_APP + 10;
 constexpr UINT WM_APP_HOTKEY_DRAW = WM_APP + 11;
 constexpr UINT WM_APP_HOTKEY_CALIBRATE = WM_APP + 12;
+constexpr UINT WM_APP_INPUT_POINTER = WM_APP + 13;
 
 constexpr int HOTKEY_DRAW = 1;
 constexpr int HOTKEY_CALIBRATE = 2;
@@ -61,6 +62,10 @@ bool isModifierKey(DWORD vk) {
 
 bool isDotaInputSafeForHook() {
     return isDotaForeground();
+}
+
+bool sameDrawRect(const ScreenRect& a,const ScreenRect& b) {
+    return a.left==b.left && a.top==b.top && a.right==b.right && a.bottom==b.bottom;
 }
 
 void trimWorkingSetWhenIdle() {
@@ -404,6 +409,13 @@ void Application::handleDotaLocationChanged() {
     }
     ScreenRect r = getWindowClientScreenRect(fg);
     if (!r.isValid(200)) {
+        if (m_inputOpen) closeInputDialog(false);
+        return;
+    }
+    if (m_inputOpen) {
+        const auto cal=resolveCalibratedRect(m_cfg.calib,r);
+        if (fg!=m_inputTarget || !cal.isValid(36)) closeInputDialog(false);
+        else m_inputOverlay.updatePlacement(cal,r);
         return;
     }
     if (m_hintOverlay.isVisible() && !m_cfg.calib.valid) {
@@ -438,8 +450,8 @@ void Application::beginCalibration() {
 }
 
 void Application::finishCalibration(bool accepted, POINT startPt, POINT endPt) {
-    uninstallMouseHook();
     m_calibrating = false;
+    uninstallMouseHookIfIdle();
     m_calibDragging = false;
     m_calibOverlay.hide();
     uninstallKeyboardHookIfIdle();
@@ -477,7 +489,7 @@ void Application::cancelCalibration() {
 }
 
 void Application::openInputDialog() {
-    if (!isDotaForeground() || m_isDrawing.load(std::memory_order_relaxed)) {
+    if (m_inputOpen || !isDotaForeground() || m_isDrawing.load(std::memory_order_relaxed)) {
         return;
     }
     if (m_calibrating) {
@@ -500,47 +512,53 @@ void Application::openInputDialog() {
     KillTimer(m_hwnd, TIMER_HINT_AUTOHIDE);
 
     m_inputOpen = true;
+    m_inputTarget = fg;
+    ++m_inputSession;
     m_inputText.clear();
+    installMouseHook();
+    m_inputOverlay.beginSession(m_cfg.emojiPins,m_mouseHook!=nullptr);
     m_inputOverlay.showForMinimap(calRect, dotaClient, m_inputText, m_cfg.timing);
     SetTimer(m_hwnd, TIMER_INPUT_CARET, 500, nullptr);
     installKeyboardHook();
 }
 
-void Application::closeInputDialog(bool submit) {
+void Application::closeInputDialog(bool submit, bool clickedDraw) {
     if (!m_inputOpen) {
         return;
     }
-    m_inputOpen = false;
-    KillTimer(m_hwnd, TIMER_INPUT_CARET);
-    DrawingPlan previewPlan = m_inputOverlay.cachedPlan();
-    m_inputOverlay.hide();
-
-    std::wstring textToDraw;
+    DrawingPlan previewPlan;
     if (submit) {
-        textToDraw = normalizeInputText(m_inputText);
+        if (m_inputOverlay.isEditing() || m_inputOverlay.isEmoji()!=clickedDraw) return;
+        if (clickedDraw && (m_pickerClicks.pending() || (GetAsyncKeyState(VK_LBUTTON)&0x8000))) return;
+        HWND fg=nullptr;
+        if (isDotaForeground(&fg) && fg==m_inputTarget) {
+            const auto dotaClient=getWindowClientScreenRect(fg);
+            const auto cal=resolveCalibratedRect(m_cfg.calib,dotaClient);
+            if (cal.isValid(36)) {
+                if (!m_inputOverlay.matchesPlacement(cal,dotaClient)) {
+                    // Present the updated preview. Require a new confirmation.
+                    m_inputOverlay.updatePlacement(cal,dotaClient);
+                    return;
+                }
+                previewPlan=m_inputOverlay.cachedPlan();
+            }
+        }
     }
+    m_inputOpen = false;
+    m_inputTarget = nullptr;
+    ++m_inputSession;
+    KillTimer(m_hwnd, TIMER_INPUT_CARET);
+    m_inputOverlay.hide();
+    uninstallMouseHookIfIdle();
     m_inputText.clear();
 
     // Keep keyboard hook alive briefly until swallowed Enter/Esc keyup passes
     m_hookReleaseDeadline = GetTickCount() + 260;
     SetTimer(m_hwnd, TIMER_HOOK_UNINSTALL, 40, nullptr);
 
-    if (submit && !textToDraw.empty() && isDotaForeground()) {
-        HWND fg = GetForegroundWindow();
-        ScreenRect dotaClient = getWindowClientScreenRect(fg);
-        ScreenRect calRect = resolveCalibratedRect(m_cfg.calib, dotaClient);
-        if (calRect.isValid(36)) {
-            if (previewPlan.targetRect.left == calRect.left &&
-                previewPlan.targetRect.top == calRect.top &&
-                previewPlan.targetRect.right == calRect.right &&
-                previewPlan.targetRect.bottom == calRect.bottom &&
-                !previewPlan.strokes.empty()) {
-                executeDrawAsync(std::move(previewPlan));
-            } else {
-                executeDrawAsync(planDrawing(textToDraw, calRect, m_cfg.timing));
-            }
-            return;
-        }
+    if (!previewPlan.strokes.empty()) {
+        executeDrawAsync(std::move(previewPlan));
+        return;
     }
 
     updatePersistentStatusOverlay();
@@ -561,9 +579,15 @@ void Application::executeDrawAsync(DrawingPlan plan) {
     }
 
     const TimingConfig timing = m_cfg.timing;
+    const auto calibration=m_cfg.calib;
+    const HWND drawTarget=GetForegroundWindow();
     HWND notifyWnd = m_hwnd;
-    m_drawThread = std::thread([this, plan = std::move(plan), timing, notifyWnd]() {
-        executeDrawingPlan(plan, timing, m_abortDraw, false);
+    m_drawThread = std::thread([this, plan = std::move(plan), timing, notifyWnd,calibration,drawTarget]() {
+        HWND fg=nullptr;
+        if (isDotaForeground(&fg) && fg==drawTarget &&
+            sameDrawRect(plan.targetRect,resolveCalibratedRect(calibration,getWindowClientScreenRect(fg)))) {
+            executeDrawingPlan(plan, timing, m_abortDraw, false);
+        }
         m_isDrawing.store(false, std::memory_order_release);
         if (notifyWnd) {
             PostMessageW(notifyWnd, WM_APP_DRAW_FINISHED, 0, 0);
@@ -610,6 +634,10 @@ void Application::uninstallMouseHook() {
     }
 }
 
+void Application::uninstallMouseHookIfIdle() {
+    if (!m_inputOpen && !m_calibrating && !m_pickerClicks.pending()) uninstallMouseHook();
+}
+
 void CALLBACK Application::winEventProc(HWINEVENTHOOK /*hook*/, DWORD event, HWND hwnd,
                                       LONG idObject, LONG idChild, DWORD /*dwEventThread*/, DWORD /*dwmsEventTime*/) {
     auto& app = Application::instance();
@@ -625,7 +653,7 @@ void CALLBACK Application::winEventProc(HWINEVENTHOOK /*hook*/, DWORD event, HWN
 
 LRESULT CALLBACK Application::lowLevelMouseProc(int nCode, WPARAM wParam, LPARAM lParam) {
     auto& app = Application::instance();
-    if (nCode < 0 || !app.m_calibrating) {
+    if (nCode < 0 || (!app.m_calibrating && !app.m_inputOpen && !app.m_pickerClicks.pending())) {
         return CallNextHookEx(nullptr, nCode, wParam, lParam);
     }
 
@@ -633,6 +661,37 @@ LRESULT CALLBACK Application::lowLevelMouseProc(int nCode, WPARAM wParam, LPARAM
     if (!shouldProcessMouseHookEvent(*ms)) {
         return CallNextHookEx(nullptr, nCode, wParam, lParam);
     }
+
+    unsigned button=5;
+    bool down=false;
+    switch (wParam) {
+    case WM_LBUTTONDOWN: down=true; [[fallthrough]];
+    case WM_LBUTTONUP: button=0; break;
+    case WM_RBUTTONDOWN: down=true; [[fallthrough]];
+    case WM_RBUTTONUP: button=1; break;
+    case WM_MBUTTONDOWN: down=true; [[fallthrough]];
+    case WM_MBUTTONUP: button=2; break;
+    case WM_XBUTTONDOWN: down=true; [[fallthrough]];
+    case WM_XBUTTONUP: button=HIWORD(ms->mouseData)==XBUTTON1 ? 3u : 4u; break;
+    default: break;
+    }
+    if (app.m_inputOpen || app.m_pickerClicks.pending()) {
+        const bool wheel=wParam==WM_MOUSEWHEEL || wParam==WM_MOUSEHWHEEL;
+        if (button<5 || wheel) {
+            const bool inside=app.m_inputOpen && GetForegroundWindow()==app.m_inputTarget &&
+                app.m_inputOverlay.containsPoint(ms->pt) &&
+                GetAncestor(WindowFromPoint(ms->pt),GA_ROOT)==app.m_inputTarget;
+            if (wheel && inside) return 1;
+            const int hit=inside ? app.m_inputOverlay.hitAction(ms->pt) : NoAction;
+            const auto result=app.m_pickerClicks.handle(button,down,inside,hit,app.m_inputSession);
+            if (result.consume) {
+                if (!down) PostMessageW(app.m_hwnd,WM_APP_INPUT_POINTER,
+                    static_cast<WPARAM>(result.activate),static_cast<LPARAM>(app.m_inputSession));
+                return 1;
+            }
+        }
+    }
+    if (!app.m_calibrating) return CallNextHookEx(nullptr,nCode,wParam,lParam);
 
     if (!isDotaInputSafeForHook()) {
         PostMessageW(app.m_hwnd, WM_APP_CALIB_CANCEL, 0, 0);
@@ -906,6 +965,21 @@ LRESULT CALLBACK Application::mainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
         if (app.m_inputOpen) {
             app.m_inputOverlay.updateText(app.m_inputText);
         }
+        return 0;
+
+    case WM_APP_INPUT_POINTER:
+        if (app.m_inputOpen && wParam!=NoAction && static_cast<uint32_t>(lParam)==app.m_inputSession &&
+            GetForegroundWindow()==app.m_inputTarget) {
+            const int action=static_cast<int>(wParam);
+            if (action==ConfirmDraw) {
+                app.closeInputDialog(true,true);
+            } else if (app.m_inputOverlay.applyAction(action)) {
+                const auto pins=app.m_inputOverlay.pins();
+                if (saveEmojiPins(pins)) app.m_cfg.emojiPins=pins;
+                else app.m_inputOverlay.revertPins(app.m_cfg.emojiPins);
+            }
+        }
+        app.uninstallMouseHookIfIdle();
         return 0;
 
     case WM_APP_FOREGROUND_PING:

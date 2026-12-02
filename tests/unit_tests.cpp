@@ -1,5 +1,7 @@
 #include "config.hpp"
 #include "dota_window.hpp"
+#include "emoji.hpp"
+#include "emoji_icons.hpp"
 #include "font.hpp"
 #include "hook_input.hpp"
 #include "input_engine.hpp"
@@ -423,6 +425,20 @@ void testConfigPersistenceAndOverlays() {
         CHECK(reloaded.timing.version == 45);
     CHECK(std::abs(reloaded.calib.widthRatio - cfg.calib.widthRatio) < 1e-4);
     CHECK(std::abs(reloaded.calib.marginHorizRatio - cfg.calib.marginHorizRatio) < 1e-4);
+
+    // 1.0.45 uses the same timing schema and has no Emoji section.
+    CHECK(WritePrivateProfileStringW(L"Emoji",nullptr,nullptr,cfgPath.c_str())!=FALSE);
+    CHECK(md::loadConfig().emojiPins==md::defaultEmojiPins());
+    auto pins=md::defaultEmojiPins();
+    CHECK(md::replaceEmojiPin(pins,0,md::emojiIndex("wow")));
+    CHECK(md::saveEmojiPins(pins));
+    reloaded=md::loadConfig();
+    CHECK(reloaded.emojiPins==pins);
+    CHECK(reloaded.calib.side==md::MinimapSide::Right && reloaded.timing.version==45);
+    CHECK(md::saveConfig(reloaded));
+    CHECK(md::loadConfig().emojiPins==pins);
+    CHECK(WritePrivateProfileStringW(L"Emoji",L"Pins",L"broken-key,love,love,haha,,",cfgPath.c_str())!=FALSE);
+    CHECK(md::loadConfig().emojiPins==md::normalizeEmojiPins({"broken-key","love","love","haha","",""}));
 
     if (hadBackup) {
         HANDLE h = CreateFileW(cfgPath.c_str(), GENERIC_WRITE, 0, nullptr,
@@ -6506,9 +6522,146 @@ void testFastExposedUTerminalReturn() {
     }
 }
 
+void testEmojiCatalogAndPicker() {
+    const auto& catalog=md::emojiCatalog();
+    CHECK(catalog.size()==30);
+    for (size_t e=0;e<catalog.size();++e) {
+        const int index=static_cast<int>(e);
+        CHECK(md::emojiIndex(catalog[e].id)==index);
+        CHECK(md::emojiIconHasInk(index));
+    }
+    for (int index : {0,1,2,3,4,5,20,25}) CHECK(md::emojiIconHasColor(index));
+    CHECK(md::emojiIndex("not-a-catalog-id")==md::kNoEmoji);
+    CHECK(md::planEmoji(md::kNoEmoji,{0,0,217,218}).strokes.empty());
+    CHECK(md::planEmoji(0,{0,0,0,36}).strokes.empty());
+    CHECK(md::defaultEmojiPins()==(md::EmojiPins{"like","dislike","love","haha","sad","angry"}));
+    md::EmojiPins pins{"invalid","like","like","haha","","star"};
+    const auto repaired=md::normalizeEmojiPins(pins);
+    auto sorted=repaired;
+    std::sort(sorted.begin(),sorted.end());
+    CHECK(std::adjacent_find(sorted.begin(),sorted.end())==sorted.end());
+    CHECK(repaired[1]=="like" && repaired[5]=="star");
+    for (const auto& pin : repaired) CHECK(md::emojiIndex(pin)>=0);
+    pins=md::defaultEmojiPins();
+    CHECK(md::replaceEmojiPin(pins,0,md::emojiIndex("sad")));
+    CHECK(pins[0]=="sad" && pins[4]=="like");
+    CHECK(md::replaceEmojiPin(pins,5,md::emojiIndex("wow")));
+    CHECK(pins[5]=="wow");
+    CHECK(!md::replaceEmojiPin(pins,6,0));
+
+    md::PickerClickGuard click;
+    CHECK(!click.handle(0,true,false,0,1).consume);
+    CHECK(!click.handle(0,false,true,md::ConfirmDraw,1).consume);
+    auto r=click.handle(0,true,true,md::ConfirmDraw,1);
+    CHECK(r.consume && !r.activate && click.pending());
+    r=click.handle(0,false,true,md::ConfirmDraw,1);
+    CHECK(r.consume && r.activate==md::ConfirmDraw && !click.pending());
+    click.handle(0,true,true,md::ConfirmDraw,1);
+    r=click.handle(0,false,false,0,1);
+    CHECK(r.consume && !r.activate && !click.pending());
+    click.handle(0,true,true,md::ConfirmDraw,1);
+    r=click.handle(0,false,true,md::ConfirmDraw,2);
+    CHECK(r.consume && !r.activate);
+    click.handle(0,true,true,md::ConfirmDraw,2);
+    CHECK(click.handle(1,true,true,md::ConfirmDraw,2).consume);
+    CHECK(!click.handle(0,false,true,md::ConfirmDraw,2).activate && click.pending());
+    CHECK(click.handle(1,false,false,0,3).consume && !click.pending());
+
+    constexpr md::ScreenRect maps[]={{10,565,155,710},{15,847,232,1065},{1648,811,1902,1065},{10,100,230,240}};
+    constexpr SyntheticClientLagConfig lags[]={{"nominal",0,0,0,0,0,0},
+        {"delayed",6,8,7,10,12,0},{"polled",6,8,7,10,12,16}};
+    const md::TimingProfile profiles[]={md::TimingProfile::SamplingQuality,md::TimingProfile::SamplingBalanced,
+                                         md::TimingProfile::SamplingFastMode};
+    for (size_t i=0;i<catalog.size();++i) {
+        const int e=static_cast<int>(i);
+        double aspect=-1;
+        for (const auto& map : maps) {
+            const auto plan=md::planEmoji(e,map);
+            CHECK(plan.lines.empty() && plan.strokeGlyphs.empty());
+            CHECK(plan.strokes.size()==catalog[i].paths.size());
+            CHECK(plan.glyphHeightPx>0 && plan.glyphWidthScalePx>=0);
+            const double a=plan.glyphWidthScalePx/plan.glyphHeightPx;
+            if (aspect>=0) CHECK(std::abs(a-aspect)<1e-9);
+            aspect=a;
+            for (const auto& stroke : plan.strokes) {
+                CHECK(stroke.size()>=2);
+                for (size_t j=0;j<stroke.size();++j) {
+                    const auto pt=stroke[j];
+                    CHECK(std::isfinite(pt.x) && std::isfinite(pt.y));
+                    CHECK(pt.x>=map.left+2 && pt.x<map.right-2 && pt.y>=map.top+2 && pt.y<map.bottom-2);
+                    if (j) CHECK(std::lround(pt.x)!=std::lround(stroke[j-1].x) ||
+                                 std::lround(pt.y)!=std::lround(stroke[j-1].y));
+                }
+            }
+            for (auto profile : profiles) {
+                const auto cfg=md::makeTimingPreset(profile);
+                CHECK(md::estimateExecution(plan,cfg).durationMs>0);
+                checkProductionTransitions(plan,cfg);
+                for (const auto& lag : lags)
+                    CHECK(evaluateFullStreamTransitionRobustness(plan,cfg,lag).unintendedConnectorCount==0);
+            }
+        }
+    }
+
+    md::initOverlayGraphics();
+    md::InputOverlay input;
+    const HWND fg=GetForegroundWindow();
+    CHECK(input.create(GetModuleHandleW(nullptr)));
+    const auto cfg=md::makeTimingPreset(md::TimingProfile::SamplingBalanced);
+    input.beginSession(md::defaultEmojiPins(),true);
+    input.showForMinimap(maps[1],{0,0,1920,1080},L"GO",cfg);
+    const auto textPlan=planFingerprint(input.cachedPlan());
+    input.applyAction(md::MoreEmojis);
+    for (size_t i=0;i<catalog.size();++i) {
+        const int e=static_cast<int>(i);
+        input.applyAction(md::FirstEmoji+e);
+        CHECK(input.isEmoji() && input.cachedPlan().strokeGlyphs.empty());
+        CHECK(planFingerprint(input.cachedPlan())==planFingerprint(md::planEmoji(e,maps[1])));
+    }
+    input.updatePlacement(maps[2],{0,0,1920,1080});
+    CHECK(planFingerprint(input.cachedPlan())==planFingerprint(md::planEmoji(29,maps[2])));
+    input.updatePlacement(maps[1],{0,0,1920,1080});
+    input.applyAction(md::TextField);
+    CHECK(!input.isEmoji() && planFingerprint(input.cachedPlan())==textPlan);
+    input.applyAction(md::EditPins);
+    CHECK(input.isEditing());
+    input.applyAction(md::FirstPin);
+    CHECK(input.applyAction(md::FirstEmoji+2));
+    CHECK(input.pins()[0]=="love" && input.pins()[2]=="like");
+    CHECK(input.applyAction(md::ResetPins) && input.pins()==md::defaultEmojiPins());
+    CHECK(GetForegroundWindow()==fg);
+    input.destroy();
+    md::shutdownOverlayGraphics();
+    std::printf("Emoji catalog, color icons, picker latch and 360 full-profile layouts verified.\n");
+}
+
+void printEmojiMetrics() {
+    std::printf("id,profile,strokes,vertices,scheduled_ms\n");
+    const auto& catalog=md::emojiCatalog();
+    for (size_t i=0;i<catalog.size();++i) {
+        const auto plan=md::planEmoji(static_cast<int>(i),{15,847,232,1065});
+        size_t vertices=0;
+        for (const auto& s : plan.strokes) vertices+=s.size();
+        for (const auto profile : {md::TimingProfile::SamplingQuality, md::TimingProfile::SamplingBalanced,
+                                   md::TimingProfile::SamplingFastMode}) {
+            const auto cfg=md::makeTimingPreset(profile);
+            std::printf("%s,%d,%zu,%zu,%.3f\n",catalog[i].id,static_cast<int>(profile),plan.strokes.size(),
+                        vertices,md::estimateExecution(plan,cfg).durationMs);
+        }
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::strcmp(argv[1], "--emoji-metrics") == 0) {
+        printEmojiMetrics();
+        return 0;
+    }
+    if (argc == 2 && std::strcmp(argv[1], "--emoji-offline") == 0) {
+        testEmojiCatalogAndPicker();
+        return g_failures == 0 ? 0 : 1;
+    }
     if (argc == 2 && std::strcmp(argv[1], "--canvas-profile") == 0) {
         testSimulatedCanvasExecution(true);
         return g_failures == 0 ? 0 : 1;
@@ -6573,6 +6726,7 @@ int main(int argc, char** argv) {
     testLoopClosureAndAdaptiveVertex1039();
     testProductionProfiles1042();
     testFastExposedUTerminalReturn();
+    testEmojiCatalogAndPicker();
     benchmarkProductionPriorityCorpus();
 
     Gdiplus::GdiplusShutdown(token);

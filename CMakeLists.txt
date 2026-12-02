@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(MapDrawer VERSION 1.0.45 LANGUAGES CXX RC)
+project(MapDrawer VERSION 1.1.0 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -19,6 +19,7 @@ add_library(mapdrawer_core STATIC
     src/dota_window.cpp
     src/hook_input.cpp
     src/input_engine.cpp
+    src/emoji.cpp
 )
 target_include_directories(mapdrawer_core PUBLIC src)
 target_link_libraries(mapdrawer_core PUBLIC user32 gdi32 winmm)
@@ -27,9 +28,10 @@ add_executable(MapDrawer WIN32
     src/main.cpp
     src/app.cpp
     src/overlay_windows.cpp
+    src/emoji_icons.cpp
     resources/app.rc
 )
-target_link_libraries(MapDrawer PRIVATE mapdrawer_core shell32 gdiplus)
+target_link_libraries(MapDrawer PRIVATE mapdrawer_core shell32 gdiplus d2d1 dwrite windowscodecs ole32)
 
 if(MSVC)
     target_compile_options(mapdrawer_core PRIVATE /W4 /WX /utf-8 /EHsc $<$<CONFIG:Release>:/O1 /Os /GL>)
@@ -41,8 +43,9 @@ enable_testing()
 add_executable(mapdrawer_tests
     tests/unit_tests.cpp
     src/overlay_windows.cpp
+    src/emoji_icons.cpp
 )
-target_link_libraries(mapdrawer_tests PRIVATE mapdrawer_core gdiplus)
+target_link_libraries(mapdrawer_tests PRIVATE mapdrawer_core gdiplus d2d1 dwrite windowscodecs ole32)
 if(MSVC)
     target_compile_options(mapdrawer_tests PRIVATE /W4 /WX /utf-8 /EHsc)
 endif()

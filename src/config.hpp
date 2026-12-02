@@ -8,6 +8,7 @@ namespace md {
 std::wstring getConfigFilePath();
 AppConfig loadConfig();
 bool saveConfig(const AppConfig& cfg);
+bool saveEmojiPins(const EmojiPins& pins);
 bool clearCalibration(AppConfig& cfg);
 
 // Built-in timing preset construction and selection helpers for controlled comparison.

@@ -1,4 +1,5 @@
 #include "overlay_windows.hpp"
+#include "emoji_icons.hpp"
 #include "layout.hpp"
 
 #include <objidl.h>
@@ -476,6 +477,7 @@ void InputOverlay::destroy() {
     }
     m_visible = false;
     m_planValid = false;
+    shutdownEmojiIcons();
 }
 
 void InputOverlay::showForMinimap(const ScreenRect& calRect,
@@ -489,11 +491,19 @@ void InputOverlay::showForMinimap(const ScreenRect& calRect,
     m_timing = timing;
     m_caretOn = true;
     m_planValid = false;
+    m_visible = true;
+    render();
+    showTopmostNoActivate(m_hwnd);
+}
 
+void InputOverlay::rebuildLayout() {
+    const auto& dotaBounds = m_dotaBounds;
+    const auto& calRect = m_calRect;
     const int maxW = std::max(200, dotaBounds.width() - 16);
     const int maxH = std::max(180, dotaBounds.height() - 16);
-    const int dlgW = std::min(300, maxW);
-    const int dlgH = std::min(340, maxH);
+    const int dlgW = std::min(366, maxW);
+    const int cellH = std::clamp((maxH - 145) / 6, 21, 42);
+    const int dlgH = std::min(m_library ? 429 + 5*cellH : 377, maxH);
 
     int x = calRect.left + (calRect.width() - dlgW) / 2;
     x = std::clamp(x, dotaBounds.left + 8, std::max(dotaBounds.left + 8, dotaBounds.right - dlgW - 8));
@@ -507,25 +517,127 @@ void InputOverlay::showForMinimap(const ScreenRect& calRect,
     }
 
     m_dialogRect = {x, y, x + dlgW, y + dlgH};
+    m_actionRects.fill({});
+    m_previewTop = m_mouseAvailable ? 135 : 79;
+    if (!m_mouseAvailable) return;
+    m_actionRects[TextField] = {12,32,dlgW-12,66};
+    const int available = dlgW-24;
+    const int moreWidth = available < 240 ? 36 : 49;
+    const int slotW = (available-moreWidth-5)/6;
+    for (int i=0;i<6;++i)
+        m_actionRects[FirstPin+i] = {12+i*slotW,73,10+(i+1)*slotW,108};
+    m_actionRects[MoreEmojis] = {dlgW-12-moreWidth,73,dlgW-12,108};
+    if (m_library) {
+        m_actionRects[EditPins] = {dlgW-94,114,dlgW-12,137};
+        if (m_editing) m_actionRects[ResetPins] = {dlgW-152,114,dlgW-98,137};
+        const int gw = (dlgW-24)/6;
+        for (int i=0;i<kEmojiCount;++i) {
+            const int cx = 12+(i%6)*gw, cy = 142+(i/6)*cellH;
+            m_actionRects[FirstEmoji+i] = {cx,cy,cx+gw-3,cy+cellH-3};
+        }
+        m_previewTop = 148+5*cellH;
+    }
+    if (isEmoji() && !m_editing) m_actionRects[ConfirmDraw] = {dlgW-89,dlgH-32,dlgW-12,dlgH-7};
+}
+
+void InputOverlay::beginSession(const EmojiPins& pins, bool mouseAvailable) {
+    m_pins = normalizeEmojiPins(pins);
+    m_mouseAvailable = mouseAvailable;
+    m_library = m_editing = m_pinSaveError = false;
+    m_pinSlot = -1;
+    m_selectedEmoji = kNoEmoji;
+    m_planValid = false;
+}
+
+bool InputOverlay::matchesPlacement(const ScreenRect& calRect, const ScreenRect& dotaBounds) const {
+    return sameRect(m_calRect,calRect) && sameRect(m_dotaBounds,dotaBounds);
+}
+
+void InputOverlay::updatePlacement(const ScreenRect& calRect, const ScreenRect& dotaBounds) {
+    if (!m_visible || matchesPlacement(calRect,dotaBounds)) return;
+    m_calRect=calRect;
+    m_dotaBounds=dotaBounds;
+    m_planValid=false;
     render();
-    showTopmostNoActivate(m_hwnd);
-    m_visible = true;
+}
+
+bool InputOverlay::containsPoint(POINT p) const {
+    return m_visible && p.x>=m_dialogRect.left && p.x<m_dialogRect.right &&
+           p.y>=m_dialogRect.top && p.y<m_dialogRect.bottom;
+}
+
+int InputOverlay::hitAction(POINT p) const {
+    if (!containsPoint(p)) return NoAction;
+    p.x-=m_dialogRect.left; p.y-=m_dialogRect.top;
+    for (size_t i=1;i<m_actionRects.size();++i) {
+        const auto& r=m_actionRects[i];
+        if (p.x>=r.left && p.x<r.right && p.y>=r.top && p.y<r.bottom) return static_cast<int>(i);
+    }
+    return NoAction;
+}
+
+bool InputOverlay::applyAction(int action) {
+    if (!m_visible || !m_mouseAvailable) return false;
+    bool pinsChanged=false;
+    m_pinSaveError=false;
+    if (action == TextField) {
+        m_selectedEmoji=kNoEmoji;
+        m_editing=false;
+        m_pinSlot=-1;
+        m_planValid=false;
+    } else if (action == MoreEmojis) {
+        m_library=!m_library;
+        if (!m_library) { m_editing=false; m_pinSlot=-1; }
+    } else if (action==EditPins && m_library) {
+        m_editing=!m_editing;
+        m_pinSlot=-1;
+    } else if (action==ResetPins && m_editing) {
+        pinsChanged=m_pins!=defaultEmojiPins();
+        m_pins=defaultEmojiPins();
+        m_pinSlot=-1;
+    } else if (action>=FirstPin && action<FirstPin+6) {
+        const int slot=action-FirstPin;
+        if (m_editing) m_pinSlot=slot;
+        else { m_selectedEmoji=emojiIndex(m_pins[static_cast<size_t>(slot)]); m_planValid=false; }
+    } else if (action>=FirstEmoji && action<FirstEmoji+kEmojiCount && m_library) {
+        const int emoji=action-FirstEmoji;
+        if (m_editing) {
+            if (m_pinSlot>=0) {
+                pinsChanged=replaceEmojiPin(m_pins,static_cast<size_t>(m_pinSlot),emoji);
+                m_pinSlot=-1;
+            }
+        } else {
+            m_selectedEmoji=emoji;
+            m_planValid=false;
+        }
+    }
+    render();
+    return pinsChanged;
+}
+
+void InputOverlay::revertPins(const EmojiPins& pins) {
+    m_pins=pins;
+    m_pinSaveError=true;
+    if (m_visible) render();
 }
 
 void InputOverlay::updateText(const std::wstring& text) {
-    if (m_text != text) {
+    if (m_text != text || isEmoji()) {
         m_text = text;
+        m_selectedEmoji = kNoEmoji;
         m_planValid = false;
     }
+    m_editing=false;
+    m_pinSlot=-1;
     m_caretOn = true;
-    if (m_visible) {
+    if (m_visible && !isEmoji() && !m_editing) {
         render();
     }
 }
 
 void InputOverlay::toggleCaret() {
     m_caretOn = !m_caretOn;
-    if (m_visible) {
+    if (m_visible && !isEmoji() && !m_editing) {
         render();
     }
 }
@@ -547,13 +659,14 @@ void InputOverlay::ensurePlanUpToDate() {
     m_cachedText = m_text;
     m_cachedCalRect = m_calRect;
     // showForMinimap invalidates the cache whenever it installs a timing configuration.
-    m_cachedPlan = planDrawing(m_text, m_calRect, m_timing);
+    m_cachedPlan = isEmoji() ? planEmoji(m_selectedEmoji,m_calRect) : planDrawing(m_text, m_calRect, m_timing);
     m_cachedEst = estimateExecution(m_cachedPlan, m_timing);
     m_planValid = true;
     ++m_planComputeCount;
 }
 
 void InputOverlay::render() {
+    rebuildLayout();
     const int w = m_dialogRect.width();
     const int h = m_dialogRect.height();
     if (w <= 0 || h <= 0) return;
@@ -611,11 +724,12 @@ void InputOverlay::render() {
     sfInput.SetTrimming(Gdiplus::StringTrimmingNone);
     sfInput.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
 
+    const bool showCaret=m_caretOn && !isEmoji() && !m_editing;
     std::wstring displayStr = m_text;
     if (displayStr.empty()) {
         Gdiplus::StringFormat sfPh;
         sfPh.SetLineAlignment(Gdiplus::StringAlignmentCenter);
-        g.DrawString(m_caretOn ? L"| TYPE MESSAGE..." : L"  TYPE MESSAGE...", -1, &inputFont,
+        g.DrawString(showCaret ? L"| TYPE MESSAGE..." : L"  TYPE MESSAGE...", -1, &inputFont,
                      Gdiplus::RectF(static_cast<Gdiplus::REAL>(pad + 8), static_cast<Gdiplus::REAL>(boxY),
                                     static_cast<Gdiplus::REAL>(w - pad * 2 - 16), static_cast<Gdiplus::REAL>(boxH)),
                      &sfPh, &dimBrush);
@@ -623,7 +737,7 @@ void InputOverlay::render() {
         if (displayStr.size() > 26) {
             displayStr = L"..." + displayStr.substr(displayStr.size() - 24);
         }
-        if (m_caretOn) {
+        if (showCaret) {
             displayStr.push_back(L'|');
         }
         g.DrawString(displayStr.c_str(), -1, &inputFont,
@@ -632,9 +746,60 @@ void InputOverlay::render() {
                      &sfInput, &textBrush);
     }
 
+    auto centered = [&](const wchar_t* label,const ScreenRect& r,const Gdiplus::Font& font,
+                        const Gdiplus::SolidBrush& brush) {
+        Gdiplus::StringFormat format;
+        format.SetAlignment(Gdiplus::StringAlignmentCenter);
+        format.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+        format.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+        format.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
+        g.DrawString(label,-1,&font,Gdiplus::RectF(float(r.left),float(r.top),float(r.width()),float(r.height())), &format,&brush);
+    };
+    auto button = [&](int action,const wchar_t* label,bool active) {
+        const auto& r=m_actionRects[static_cast<size_t>(action)];
+        if (r.width()<=0) return;
+        fillAndStrokeRounded(g,float(r.left),float(r.top),float(r.width()),float(r.height()),5.f,
+            active?Gdiplus::Color(255,54,49,29):Gdiplus::Color(255,25,32,42),
+            active?Gdiplus::Color(255,246,202,98):Gdiplus::Color(255,66,80,97),1.2f);
+        if (label) centered(label,r,metaFont,active?goldBrush:textBrush);
+    };
+    auto icon = [&](int action,int emoji,bool active,bool labeled) {
+        if (emoji<0) return;
+        const auto& r=m_actionRects[static_cast<size_t>(action)];
+        button(action,nullptr,active);
+        const auto* name=emojiCatalog()[static_cast<size_t>(emoji)].name;
+        const int size=std::min(r.width()-3,r.height()-(labeled?11:2));
+        if (size<=0) return;
+        if (!drawEmojiIcon(g,emoji,r.left+(r.width()-size)/2,r.top+1,size)) {
+            centered(name,r,metaFont,textBrush);
+        } else if (labeled && r.height()>=30) {
+            const Gdiplus::Font tiny(&ff,9.f,Gdiplus::FontStyleRegular,Gdiplus::UnitPixel);
+            centered(name,{r.left,r.bottom-13,r.right,r.bottom-1},tiny,textBrush);
+        }
+    };
+    if (m_mouseAvailable) {
+        for (int i=0;i<6;++i) {
+            const int emoji=emojiIndex(m_pins[static_cast<size_t>(i)]);
+            icon(FirstPin+i,emoji,m_editing ? i==m_pinSlot : emoji==m_selectedEmoji,false);
+        }
+        button(MoreEmojis,m_library?L"Hide":L"More",m_library);
+        if (m_library) {
+            button(EditPins,m_editing?L"Done":L"Edit Pins",m_editing);
+            if (m_editing) button(ResetPins,L"Reset",false);
+            for (int i=0;i<kEmojiCount;++i) icon(FirstEmoji+i,i,!m_editing && i==m_selectedEmoji,true);
+        }
+        const wchar_t* status=L"Pinned reactions";
+        if (m_pinSaveError) status=L"Could not save pins";
+        else if (m_editing) status=m_pinSlot<0 ? L"Choose a pin" : L"Choose replacement";
+        else if (isEmoji()) status=emojiCatalog()[static_cast<size_t>(m_selectedEmoji)].name;
+        const int statusW=m_library ? (m_editing?w-170:w-108) : w-24;
+        g.DrawString(status,-1,&metaFont,Gdiplus::RectF(12.f,116.f,float(statusW),17.f),nullptr,
+                     (isEmoji() || m_editing)?&goldBrush:&dimBrush);
+    }
+
     // Real-time preview viewport scaled proportionally to calibrated minimap aspect ratio
-    const int availTop = boxY + boxH + 10;
-    const int footerH = 26;
+    const int availTop = m_previewTop;
+    const int footerH = 34;
     const int availW = std::max(40, w - pad * 2);
     const int availH = std::max(40, h - availTop - footerH - 6);
 
@@ -651,6 +816,7 @@ void InputOverlay::render() {
     const int prevX = (w - prevW) / 2;
     const int prevY = availTop + (availH - prevH) / 2;
 
+    if (h-availTop-footerH >= 35) {
     fillAndStrokeRounded(g, static_cast<Gdiplus::REAL>(prevX), static_cast<Gdiplus::REAL>(prevY),
                          static_cast<Gdiplus::REAL>(prevW), static_cast<Gdiplus::REAL>(prevH), 6.0f,
                          Gdiplus::Color(255, 13, 19, 24),
@@ -695,14 +861,20 @@ void InputOverlay::render() {
         }
     }
 
+    }
     Gdiplus::StringFormat sfFoot;
     sfFoot.SetAlignment(Gdiplus::StringAlignmentCenter);
     sfFoot.SetLineAlignment(Gdiplus::StringAlignmentCenter);
-    g.DrawString(L"Enter: Draw    |    Esc: Cancel", -1, &hintFont,
+    const wchar_t* hint = m_editing ? L"Esc: Cancel" : isEmoji() ? L"Esc: Cancel    |    Click Draw to confirm"
+                                                              : L"Enter: Draw    |    Esc: Cancel";
+    const int footW=isEmoji() && !m_editing ? w-108 : w-pad*2;
+    g.DrawString(hint, -1, &hintFont,
                  Gdiplus::RectF(static_cast<Gdiplus::REAL>(pad), static_cast<Gdiplus::REAL>(h - footerH - 2),
-                                static_cast<Gdiplus::REAL>(w - pad * 2), static_cast<Gdiplus::REAL>(footerH)),
+                                static_cast<Gdiplus::REAL>(footW), static_cast<Gdiplus::REAL>(footerH)),
                  &sfFoot, &dimBrush);
+    button(ConfirmDraw,L"Draw",true);
 
+    g.Flush(Gdiplus::FlushIntentionSync);
     m_surface.commit(m_hwnd, m_dialogRect.left, m_dialogRect.top);
 }
 

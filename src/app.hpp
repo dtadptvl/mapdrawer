@@ -47,13 +47,14 @@ private:
     void cancelCalibration();
 
     void openInputDialog();
-    void closeInputDialog(bool submit);
+    void closeInputDialog(bool submit, bool clickedDraw = false);
     void executeDrawAsync(DrawingPlan plan);
 
     void installKeyboardHook();
     void uninstallKeyboardHookIfIdle();
     void installMouseHook();
     void uninstallMouseHook();
+    void uninstallMouseHookIfIdle();
 
     void showStartupHintIfNeeded();
     void updatePersistentStatusOverlay();
@@ -87,6 +88,9 @@ private:
     ScreenRect m_calibDotaRect{};
 
     bool m_inputOpen = false;
+    HWND m_inputTarget = nullptr;
+    uint32_t m_inputSession = 0;
+    PickerClickGuard m_pickerClicks;
     std::wstring m_inputText;
     bool m_swallowKeyUp[256] = {};
     ModifierTracker m_modTracker;
